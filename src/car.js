@@ -292,24 +292,26 @@ function initUi() {
   renderPanel();
 }
 
-// 「前方」連點計數。車機會把快速連點當成「雙擊縮放」送來（onScale ×2），
-// 所以雙擊也算 2 下；4 秒內累積 5 下就開 YouTube，第 2 下起在按鈕上顯示進度
-let taps = [], tapLblTimer = 0;
+// 「前方」連點計數。車機會把快速連點當成「雙擊縮放」送來（onScale ×2），所以雙擊算 2 下。
+// 計數方式：每一下只要跟「上一下」間隔 2.5 秒內就繼續累加（不會因為點得慢，前面的被丟掉而卡在 4/5）；
+// 停超過 2.5 秒才歸零。第 2 下起在按鈕上顯示進度
+let tapCount = 0, tapLast = 0, tapLblTimer = 0;
 function tapMain(n) {
   const now = Date.now();
-  taps = taps.filter((t) => now - t < 4000);
-  for (let i = 0; i < n; i++) taps.push(now);
+  if (now - tapLast > 2500) tapCount = 0;
+  tapLast = now;
+  tapCount += n;
   const b = document.querySelector('.tabs [data-tab=main]');
   clearTimeout(tapLblTimer);
-  if (taps.length >= 5) {
-    taps = [];
+  if (tapCount >= 5) {
+    tapCount = 0; tapLast = 0;
     b.textContent = '前方';
     if (N?.openYouTube) N.openYouTube();
     else showAlert({ title: 'YouTube', body: '只能在車機（Android Auto）上使用' });
     return;
   }
-  b.textContent = taps.length >= 2 ? `${taps.length} / 5` : "前方";
-  tapLblTimer = setTimeout(() => { taps = []; b.textContent = '前方'; }, 4000);
+  b.textContent = tapCount >= 2 ? `${tapCount} / 5` : '前方';
+  tapLblTimer = setTimeout(() => { tapCount = 0; b.textContent = '前方'; }, 2600);
 }
 
 function setFollow(on) {
