@@ -13,6 +13,7 @@ const REFRESH_MS = 60_000;
 const AHEAD_KM = 5; // 點選國道路段時，看「前方幾公里」的車道平均
 const $ = (s) => document.querySelector(s);
 const state = {
+  lastRefresh: 0, refreshing: false,
   traffic: null, dir: 'S', map: null, roadLayer: null, tunnelLayer: null, camLayer: null, renderer: null,
   openSpec: null, sectionRenderer: null, openCam: null, camRenderer: null, camSnapTimer: null,
 };
@@ -103,10 +104,20 @@ async function init() {
     if (spec) openSection(spec);
   });
   await refresh();
-  setInterval(refresh, REFRESH_MS);
+  // 背景暫停：App 切到背景 / 螢幕關閉時不更新（省 TDX 用量與流量、電量），回到前景立刻補抓
+  setInterval(() => { if (!document.hidden) refresh(); }, REFRESH_MS);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && Date.now() - state.lastRefresh > REFRESH_MS - 5000) refresh();
+  });
 }
 
 async function refresh() {
+  if (state.refreshing) return;
+  state.refreshing = true;
+  try { await doRefresh(); } finally { state.refreshing = false; state.lastRefresh = Date.now(); }
+}
+
+async function doRefresh() {
   try {
     state.traffic = await getTraffic({ forceDemo: FORCE_DEMO });
   } catch (e) {
