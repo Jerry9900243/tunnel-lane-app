@@ -480,6 +480,14 @@ function initSettings() {
       $('#stResult').innerHTML = `❌ ${esc(e.message || e)}`;
     } finally { $('#stTest').disabled = false; }
   });
+  // 行車模式的勾選：一勾就立刻存（以前要按最下面「儲存」才存，按 ✕ 關掉就沒記住）
+  for (const id of ['#dvAuto', '#dvNotify', '#dvBg', '#dvVoice']) {
+    $(id).addEventListener('change', () => {
+      const before = JSON.stringify(getDrive());
+      saveDrive(readDrive());
+      if (JSON.stringify(getDrive()) !== before && id !== '#dvVoice') startTracking();
+    });
+  }
   $('#stSave').addEventListener('click', async () => {
     saveTdxSettings(read());
     const before = JSON.stringify(getDrive());
