@@ -130,11 +130,7 @@ public class YouTubePanel extends FrameLayout {
         web.loadUrl(YtWeb.HOME);
     }
 
-    public void setMoving(boolean m) {
-        if (m == moving) return;
-        moving = m;
-        overlay.setVisibility(m ? VISIBLE : GONE);
-    }
+    
 
     /** 車機拖曳 → 捲動 YouTube 頁面（CSS px） */
     public void scroll(float dx, float dy) {
