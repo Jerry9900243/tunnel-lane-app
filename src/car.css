@@ -86,3 +86,10 @@ button { font: inherit; color: inherit; border: 0; cursor: pointer; }
 .alert { font-size: clamp(16px, 4vh, 21px); }
 .alert small { font-size: clamp(12px, 3vh, 15px); }
 .mbtn { height: clamp(42px, 10vh, 52px); font-size: clamp(14px, 3.4vh, 17px); }
+
+/* 不在國道上：大字 GPS 時速 */
+.speedo { display:flex; align-items:baseline; justify-content:center; gap:8px; }
+.speedo b { font-size: clamp(64px, 24vh, 140px); font-weight:900; line-height:1; font-variant-numeric: tabular-nums; color:#fff; }
+.speedo span { font-size: clamp(16px, 5vh, 28px); color:#94a3b8; font-weight:700; }
+.speedo-sub { margin-top: clamp(6px, 2vh, 14px); font-size: clamp(12px, 3vh, 15px); color:#94a3b8; line-height:1.5; }
+.empty { align-content: center; }

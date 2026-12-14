@@ -7,7 +7,7 @@ import './car.css';
 import L from 'leaflet';
 import { TunnelRenderer } from './tunnel-renderer.js';
 import { config, getTraffic } from './data/index.js';
-import { matchRoad, aheadAdvice, Notifier, looksDriving } from './driving.js';
+import { matchRoad, aheadAdvice, Notifier, looksDriving, distKm } from './driving.js';
 import { level, laneName, esc, tunnelById, roadDirLabel, getSection } from './shared.js';
 
 const N = window.LaneNative || null;
@@ -65,12 +65,8 @@ function installNativeFetch() {
 // ── 給原生端呼叫的介面 ───────────────────────────────
 window.__car = {
   // 車機上未被系統按鈕遮住的區域（CSS px）
-  area(l, t, r, b) {
-    const st = document.documentElement.style;
-    st.setProperty('--il', `${l}px`); st.setProperty('--it', `${t}px`);
-    st.setProperty('--ir', `${r}px`); st.setProperty('--ib', `${b}px`);
-    setTimeout(() => { state.map?.invalidateSize(); state.renderer?.resize(); }, 50);
-  },
+  // 車機的系統按鈕會浮在地圖上方；版面不跟著縮（否則點一下畫面整個變小）
+  area() {},
   scroll(dx, dy) { if (!state.map) return; setFollow(false); state.map.panBy([dx, dy], { animate: false }); },
   scale(x, y, f) {
     if (!state.map || !f) return;
@@ -142,6 +138,12 @@ function onLocation(loc) {
   if (!Number.isFinite(loc.lat) || !Number.isFinite(loc.lon)) return;
   if (loc.heading != null && loc.heading < 0) loc.heading = null;
   if (loc.speed != null && loc.speed < 0) loc.speed = null;
+  loc.t = Date.now();
+  // 沒有 GPS 速度時，用前後兩點距離 ÷ 時間估算
+  const prev = state.loc;
+  if (loc.speed == null && prev && loc.t - prev.t > 500 && loc.t - prev.t < 10_000) {
+    loc.speed = (distKm(prev, loc) * 1000) / ((loc.t - prev.t) / 1000);
+  }
   state.loc = loc;
   evaluate();
   if (MODE === 'car') { updateCarMarker(); renderPanel(); }
@@ -353,9 +355,14 @@ function renderMain() {
   const empty = $('#emptyMsg');
   if (!sec) {
     empty.hidden = false;
-    empty.innerHTML = !state.traffic ? '載入路況中…' : state.loc
-      ? '目前不在國道／省道上<br>開上國道後會自動顯示前方車道車速<br><small style="color:#94a3b8">點地圖上的彩色路段可查看任一路段</small>'
-      : `等待 GPS 定位…${diagHtml()}`;
+    if (state.loc) {
+      const kmh = state.loc.speed != null ? Math.round(state.loc.speed * 3.6) : null;
+      empty.innerHTML = `<div class="speedo"><b>${kmh ?? '–'}</b><span>km/h</span></div>
+        <div class="speedo-sub">目前不在國道／省道上<br>開上國道後自動顯示前方車道車速</div>`;
+    } else {
+      empty.innerHTML = !state.traffic ? '載入路況中…' : `等待 GPS 定位…${diagHtml()}`;
+    }
+    $('#rec').hidden = !!state.loc; $('#laneRow').hidden = !!state.loc;
     state.renderer?.stop(); state.renderer = null; state.rendererKey = '';
     $('#rec').className = 'rec same'; $('#rec').textContent = '—';
     $('#laneRow').innerHTML = '';
@@ -363,6 +370,7 @@ function renderMain() {
     return;
   }
   empty.hidden = true;
+  $('#rec').hidden = false; $('#laneRow').hidden = false;
   const { lanes } = sec.sum;
   const n = sec.sum.laneCount || Math.max(2, ...lanes.map((l) => l.laneId + 1));
   const speeds = Array.from({ length: n }, (_, i) => lanes.find((l) => l.laneId === i)?.avgSpeed ?? null);
