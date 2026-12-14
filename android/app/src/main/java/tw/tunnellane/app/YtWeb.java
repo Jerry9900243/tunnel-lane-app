@@ -27,6 +27,15 @@ public final class YtWeb {
             + "Object.defineProperty(document,'visibilityState',{get:function(){return 'visible'}});"
             + "document.addEventListener('visibilitychange',function(e){e.stopImmediatePropagation()},true);}catch(e){}";
 
+    // 畫質：YouTube 依播放器大小自動選畫質，車機畫面小常被選到 360p 而糊。
+    // 1) 記住的畫質偏好設成 720p  2) 播放時每幾秒檢查，有 720p 就切到 720p（沒有就選 480p）
+    private static final String QUALITY_JS =
+            "(function(){try{var n=Date.now();localStorage.setItem('yt-player-quality',JSON.stringify({data:JSON.stringify({quality:720,previousQuality:480}),expiration:n+31536000000,creation:n}));}catch(e){}"
+            + "setInterval(function(){try{var p=document.getElementById('movie_player');if(!p||!p.getAvailableQualityLevels)return;"
+            + "var l=p.getAvailableQualityLevels()||[];var w=['hd720','large','medium'].filter(function(x){return l.indexOf(x)>=0})[0];"
+            + "if(!w||(p.getPlaybackQuality&&p.getPlaybackQuality()===w))return;"
+            + "if(p.setPlaybackQualityRange)p.setPlaybackQualityRange(w,w);if(p.setPlaybackQuality)p.setPlaybackQuality(w);}catch(e){}},2500);})();";
+
     @SuppressLint("SetJavaScriptEnabled")
     public static void configure(WebView w) {
         WebSettings s = w.getSettings();
@@ -47,6 +56,8 @@ public final class YtWeb {
             }
             if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
                 WebViewCompat.addDocumentStartJavaScript(w, KEEP_VISIBLE_JS, Collections.singleton("*"));
+                java.util.Set<String> yt = new java.util.HashSet<>(java.util.Arrays.asList("https://m.youtube.com", "https://www.youtube.com"));
+                WebViewCompat.addDocumentStartJavaScript(w, QUALITY_JS, yt);
             }
         } catch (Exception ignored) { }
         w.setWebViewClient(new WebViewClient() {

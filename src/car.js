@@ -9,6 +9,7 @@ import 'leaflet-rotate';
 import { TunnelRenderer } from './tunnel-renderer.js';
 import { config, getTraffic } from './data/index.js';
 import { matchRoad, aheadAdvice, Notifier, looksDriving, distKm, RoadLock, GpsFilter } from './driving.js';
+import { SpeedLimits } from './speedlimit.js';
 import { level, laneName, esc, tunnelById, roadDirLabel, getSection } from './shared.js';
 
 const N = window.LaneNative || null;
@@ -32,6 +33,7 @@ const state = {
 const notifier = new Notifier();
 const gpsFilter = new GpsFilter();
 const roadLock = new RoadLock();
+const limits = new SpeedLimits();
 
 // ── 原生 HTTP：GET 走同源代理（串流、無 CORS），POST（TDX 登入）走 JS bridge ──
 function installNativeFetch() {
@@ -194,6 +196,7 @@ function onLocation(loc) {
   if (shown && distKm(shown, loc) < 0.2) loc.err = [shown.lat - loc.lat, shown.lon - loc.lon];
   state.loc = loc;
   evaluate();
+  state.limit = limits.lookup(loc, !!state.match);
   if (MODE === 'car') { updateCarMarker(); renderPanel(); }
 }
 
@@ -249,9 +252,13 @@ function initUi() {
   const setTiles = () => {
     if (base) map.removeLayer(base);
     const o = state.sharp ? { updateWhenIdle: false, keepBuffer: 3, tileSize: 256, zoomOffset: 0, maxZoom: 20, maxNativeZoom: 19 } : { updateWhenIdle: false, keepBuffer: 3, tileSize: 512, zoomOffset: -1, maxZoom: 20, maxNativeZoom: 20 };
+    // 地圖重設視角時 Leaflet 預設會先把所有圖磚清空再重載 → 畫面閃一下（變成底色）。
+    // 改成保留舊圖磚，新的載好才換掉
+    const NoFlash = L.TileLayer.extend({ getEvents() { const e = L.TileLayer.prototype.getEvents.call(this); delete e.viewprereset; return e; } });
+    const tl = (url, opt) => new NoFlash(url, opt);
     base = useOsm
-      ? L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { ...o, attribution: '© OpenStreetMap' })
-      : L.tileLayer('https://wmts.nlsc.gov.tw/wmts/EMAP/default/GoogleMapsCompatible/{z}/{y}/{x}', { ...o, attribution: '© 內政部國土測繪中心' });
+      ? tl('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { ...o, attribution: '© OpenStreetMap' })
+      : tl('https://wmts.nlsc.gov.tw/wmts/EMAP/default/GoogleMapsCompatible/{z}/{y}/{x}', { ...o, attribution: '© 內政部國土測繪中心' });
     base.on('tileerror', () => { if (!useOsm && ++tileErrors === 6) { useOsm = true; setTiles(); } });
     base.addTo(map);
     base.bringToBack();
@@ -287,6 +294,7 @@ function initUi() {
   });
   renderSharp();
   setInterval(renderGpsWeak, 2000);
+  window.addEventListener('resize', () => placeBadge());
   renderNorth();
   renderVoice();
   renderPanel();
@@ -353,10 +361,16 @@ function displayPos(now) {
   return { lat, lon };
 }
 
+// 依車速分 4 段縮放；換段要超過門檻 ±6 km/h 才換（車速在門檻附近時不會一直縮放 → 不閃）
+const ZOOM_BANDS = [[0, 17.6], [30, 17], [70, 16.5], [100, 16.2]];
 function targetZoom() {
   const loc = state.loc;
   const kmh = loc?.speed != null ? loc.speed * 3.6 : 0;
-  return Math.max(12, Math.min(19.5, (kmh < 30 ? 17.6 : kmh < 70 ? 17 : kmh < 100 ? 16.5 : 16.2) + state.zoomBias));
+  let b = state.zoomBand ?? 0;
+  while (b < ZOOM_BANDS.length - 1 && kmh > ZOOM_BANDS[b + 1][0] + 6) b++;
+  while (b > 0 && kmh < ZOOM_BANDS[b][0] - 6) b--;
+  state.zoomBand = b;
+  return Math.max(12, Math.min(19.5, ZOOM_BANDS[b][1] + state.zoomBias));
 }
 
 // 每個畫面呼叫一次；force = 立刻對準（按「目前位置」、改縮放時）
@@ -573,8 +587,7 @@ function renderHeader(sec) {
   const title = sec?.title?.replace(/^\S+\s/, '') || '';
   setText($('#hTitle'), state.manual ? `${title}（查看中）` : title);
   const lv = level(sec?.sum?.avg);
-  const kmh = state.loc?.speed != null && !state.manual && m ? `・時速 ${Math.round(state.loc.speed * 3.6)}` : '';
-  setHtml($('#hSub'), sec ? `${spec.kind === 'tunnel' ? '隧道全段' : '前方 5 公里'}・<b style="--c:${lv?.color || '#fff'}">${lv?.label || '無資料'} ${sec.sum.avg ?? '–'} km/h</b>${kmh}` : '');
+  setHtml($('#hSub'), sec ? `${spec.kind === 'tunnel' ? '隧道全段' : '前方 5 公里'}・<b style="--c:${lv?.color || '#fff'}">${lv?.label || '無資料'} ${sec.sum.avg ?? '–'} km/h</b>` : '');
 }
 
 function renderMain() {
@@ -582,24 +595,39 @@ function renderMain() {
   const sec = spec && state.traffic ? getSection(state.traffic, spec, state.dir) : null;
   renderHeader(sec);
   const empty = $('#emptyMsg');
+  const wrap = $('.cv-wrap');
   if (!sec) {
-    empty.hidden = false;
     if (state.loc) {
-      const kmh = state.loc.speed != null ? Math.round(state.loc.speed * 3.6) : null;
-      setHtml(empty, `<div class="speedo"><b>${kmh ?? '–'}</b><span>km/h</span></div>
-        <div class="speedo-sub">目前不在國道／省道上<br>開上國道後自動顯示前方車道車速</div>`);
+      // 平面道路：車道動畫淡出 → 時速＋限速雙圓放大到中間
+      empty.hidden = false; empty.className = 'empty sub';
+      setHtml(empty, '目前不在國道／省道上・開上後自動顯示前方車道車速');
+      wrap.classList.add('off', 'free');
+      $('#tunnelAhead').hidden = true;
+      if (state.renderer && !state.fadeT) {
+        $('#rec').style.opacity = '0'; $('#laneRow').style.opacity = '0';
+        state.fadeT = setTimeout(() => {
+          state.fadeT = 0;
+          state.renderer?.stop(); state.renderer = null; state.rendererKey = '';
+          $('#rec').hidden = true; $('#laneRow').hidden = true;
+          placeBadge();
+        }, 650);
+      } else if (!state.renderer) { $('#rec').hidden = true; $('#laneRow').hidden = true; }
+      updateBadge(false);
     } else {
+      empty.hidden = false; empty.className = 'empty';
       setHtml(empty, !state.traffic ? '載入路況中…' : `等待 GPS 定位…${diagHtml()}`);
+      $('#rec').hidden = true; $('#laneRow').hidden = true;
+      $('#tunnelAhead').hidden = true;
+      $('#spdBadge').hidden = true;
     }
-    $('#rec').hidden = !!state.loc; $('#laneRow').hidden = !!state.loc;
-    state.renderer?.stop(); state.renderer = null; state.rendererKey = '';
-    $('#rec').className = 'rec same'; setText($('#rec'), '—');
-    setHtml($('#laneRow'), '');
-    $('#tunnelAhead').hidden = true;
     return;
   }
+  // 上了國道／快速道路：雙圓縮到動畫右上角，車道動畫淡入
+  if (state.fadeT) { clearTimeout(state.fadeT); state.fadeT = 0; }
   empty.hidden = true;
+  wrap.classList.remove('free');
   $('#rec').hidden = false; $('#laneRow').hidden = false;
+  $('#rec').style.opacity = ''; $('#laneRow').style.opacity = '';
   const { lanes } = sec.sum;
   const n = sec.sum.laneCount || Math.max(2, ...lanes.map((l) => l.laneId + 1));
   const speeds = Array.from({ length: n }, (_, i) => lanes.find((l) => l.laneId === i)?.avgSpeed ?? null);
@@ -612,7 +640,10 @@ function renderMain() {
     syncAnim();
     state.renderer.start();
     state.rendererKey = key;
-  } else state.renderer.setLanes(speeds, rec?.laneId ?? null);
+    // 下一個畫面再拿掉 off → 淡入
+    requestAnimationFrame(() => requestAnimationFrame(() => { if (state.renderer) wrap.classList.remove('off'); }));
+  } else { state.renderer.setLanes(speeds, rec?.laneId ?? null); wrap.classList.remove('off'); }
+  updateBadge(!!state.loc);
 
   const recEl = $('#rec');
   if (!rec) { recEl.className = 'rec same'; setText(recEl, '此路段目前沒有車道資料'); }
@@ -649,6 +680,50 @@ function renderMain() {
       setText(ta, `${nt.dist > 0.2 ? `前方 ${nt.dist.toFixed(1)} 公里` : "目前在"} ${nt.t.name}・${lv?.label || '無資料'} ${nt.d?.avg ?? '–'} km/h${nt.d?.recommend?.laneId != null ? `・建議${laneName(nt.d.recommend.laneId, nt.d.laneCount)}` : ''}`);
     } else ta.hidden = true;
   }
+}
+
+// ── 時速＋限速雙圓 ──
+// big = 平面道路時放在左側中間；small = 有車流畫面時縮在動畫右上角。用 transform 動畫移動／縮放
+function updateBadge(small) {
+  const b = $('#spdBadge');
+  if (!state.loc) { b.hidden = true; return; }
+  const first = b.hidden;
+  b.hidden = false;
+  const kmh = state.loc.speed != null ? Math.round(state.loc.speed * 3.6) : null;
+  setText($('#spdNum'), kmh == null ? '–' : String(kmh));
+  const lim = state.limit;
+  const limEl = $('#spdLim');
+  limEl.hidden = lim == null;
+  if (lim != null) { setText($('#limNum'), String(lim)); limEl.classList.toggle('w3', lim >= 100); }
+  b.classList.toggle('over', lim != null && kmh != null && kmh > lim);
+  state.badgeSmall = small;
+  if (first) b.classList.add('noanim');
+  placeBadge();
+  if (first) requestAnimationFrame(() => b.classList.remove('noanim'));
+}
+
+function placeBadge() {
+  const b = $('#spdBadge'), wrap = $('.cv-wrap');
+  if (!b || b.hidden || !wrap) return;
+  const W = wrap.clientWidth, H = wrap.clientHeight;
+  if (!W || !H) return;
+  const two = !$('#spdLim').hidden;
+  const k = two ? 2.12 : 1;
+  // 大尺寸：依左側區塊大小自適應
+  const D = Math.max(60, Math.round(Math.min(H * 0.62, (W - 28) / k, 190)));
+  if (state.badgeD !== D) { state.badgeD = D; b.style.setProperty('--d', `${D}px`); }
+  const bw = D * k;
+  let x, y, sc;
+  if (state.badgeSmall) {
+    const d = Math.max(38, Math.min(60, H * 0.24));
+    sc = d / D;
+    x = W - bw * sc - 8; y = 8;
+  } else {
+    sc = 1;
+    x = (W - bw) / 2; y = Math.max(6, (H - D) / 2 - Math.min(16, H * 0.05));
+  }
+  const tf = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) scale(${sc.toFixed(4)})`;
+  if (b.style.transform !== tf) b.style.transform = tf;
 }
 
 function nextTunnels(m, maxKm) {
