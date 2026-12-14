@@ -28,38 +28,61 @@ const angDiff = (a, b) => Math.abs(((a - b + 540) % 360) - 180);
 
 /**
  * 判斷目前位置在哪條路、哪個方向。
- * loc: { lat, lon, speed (m/s|null), heading (deg|null) }
- * hist: 上一次的比對結果（用里程變化推方向）
+ * loc: { lat, lon, speed (m/s|null), heading (deg|null), acc (m|null) }
+ * hist: 上一次的比對結果（用里程變化推方向；已在路上時放寬一點避免進出跳動）
+ *
+ * 用「到道路線（偵測點連線）的垂直距離」判斷，而不是到偵測點的距離：
+ * 偵測點常相隔 1 公里以上，舊做法離路 400 公尺也會被當成在路上。
  */
+const ON_ROAD_KM = 0.09;       // 基本容許距離 90m
+const STAY_EXTRA_KM = 0.06;    // 已在這條路上：多容許 60m（避免進出跳動）
 export function matchRoad(roads, loc, hist) {
   let best = null;
+  const kx = 111.32 * Math.cos(rad(loc.lat)), ky = 110.57;
+  const accKm = Math.min(Number.isFinite(loc.acc) ? loc.acc : 20, 50) / 1000;
+  const moving = loc.heading != null && loc.speed != null && loc.speed > 3;
   for (const r of Object.values(roads || {})) {
+    const maxGap = r.kind === 'highway' ? 6 : 4;
+    const stay = hist?.road === r.name ? STAY_EXTRA_KM : 0;
     for (const g of ['S', 'N']) {
       const pts = r.dirs[g];
-      for (let i = 0; i < pts.length; i++) {
-        const p = pts[i];
-        if (!Number.isFinite(p.lat)) continue;
-        const d = distKm(loc, p);
-        if (d > MATCH_RADIUS_KM) continue;
-        // 行進方向與道路方向（此點 → 下一點）比對
-        const nb = pts[i + 1] || null, pb = pts[i - 1] || null;
-        let roadBrg = null;
-        if (nb && Number.isFinite(nb.lat) && distKm(p, nb) < 6) roadBrg = bearing(p, nb);
-        else if (pb && Number.isFinite(pb.lat) && distKm(pb, p) < 6) roadBrg = bearing(pb, p);
-        let score = d;
-        let dirOk = null;
-        if (loc.heading != null && loc.speed != null && loc.speed > 3 && roadBrg != null) {
-          const diff = angDiff(loc.heading, roadBrg);
-          dirOk = diff < 60;
-          score += diff < 60 ? 0 : 5; // 反方向大幅扣分
+      for (let i = 0; i < pts.length - 1; i++) {
+        const a = pts[i], b = pts[i + 1];
+        if (!Number.isFinite(a.lat) || !Number.isFinite(b.lat)) continue;
+        if (Number.isFinite(a.km) && Number.isFinite(b.km) && Math.abs(a.km - b.km) > maxGap) continue;
+        const ax = (a.lon - loc.lon) * kx, ay = (a.lat - loc.lat) * ky;
+        const bx = (b.lon - loc.lon) * kx, by = (b.lat - loc.lat) * ky;
+        const dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy;
+        if (!len2) continue;
+        const t = Math.max(0, Math.min(1, -(ax * dx + ay * dy) / len2));
+        const d = Math.hypot(ax + t * dx, ay + t * dy);
+        // 偵測點之間是直線；只有在「彎道」處實際道路才會偏離直線 → 依轉彎角度給額外空間（弧高 ≈ 長度 × 角度 / 8，最多 150m）
+        const segLen = Math.sqrt(len2);
+        const brg = bearing(a, b);
+        const pa = pts[i - 1], nb = pts[i + 2];
+        const turnA = pa && Number.isFinite(pa.lat) ? angDiff(bearing(pa, a), brg) : 0;
+        const turnB = nb && Number.isFinite(nb.lat) ? angDiff(brg, bearing(b, nb)) : 0;
+        const bend = Math.min(0.15, (segLen * rad(Math.min(90, Math.max(turnA, turnB)))) / 4);
+        const allow = ON_ROAD_KM + bend + accKm * 0.5 + stay;
+        if (d > allow) continue;
+        let score = d / allow, dirOk = null;
+        if (moving) {
+          const diff = angDiff(loc.heading, brg);
+          dirOk = diff < 45;
+          if (diff >= 45 && diff <= 135) continue; // 橫越（例如從高架下方的路口穿過）
+          if (!dirOk) score += 5;                  // 反方向
         }
-        if (!best || score < best.score) best = { score, road: r, dir: g, idx: i, point: p, dist: d, dirOk };
+        if (!best || score < best.score) {
+          const idx = t < 0.5 ? i : i + 1;
+          best = { score, road: r, dir: g, idx, point: pts[idx], dist: d, dirOk };
+        }
       }
     }
   }
-  if (!best || best.score > MATCH_RADIUS_KM + 0.01) {
+  if (!best) return null;
+  if (best.score >= 5) {
     // 沒有 GPS 方向時，用里程變化推斷（同一條路，里程遞增 = S 組）
-    if (best && best.dirOk === null && hist?.road === best.road.name && Number.isFinite(hist.km) && Number.isFinite(best.point.km)) {
+    if (best.dirOk === null && hist?.road === best.road.name && Number.isFinite(hist.km) && Number.isFinite(best.point.km)) {
       const dk = best.point.km - hist.km;
       if (Math.abs(dk) > 0.2) {
         const g = dk > 0 ? 'S' : 'N';
@@ -68,15 +91,89 @@ export function matchRoad(roads, loc, hist) {
         if (i >= 0) return { road: best.road, dir: g, idx: i, point: pts[i], dist: distKm(loc, pts[i]), dirKnown: true };
       }
     }
-    return best ? { road: best.road, dir: best.dir, idx: best.idx, point: best.point, dist: best.dist, dirKnown: false } : null;
+    return { road: best.road, dir: best.dir, idx: best.idx, point: best.point, dist: best.dist, dirKnown: false };
+  }
+  if (best.dirOk === null && hist?.road === best.road.name && Number.isFinite(hist.km) && Number.isFinite(best.point.km)) {
+    const dk = best.point.km - hist.km;
+    if (Math.abs(dk) > 0.2) {
+      const g = dk > 0 ? 'S' : 'N';
+      if (g !== best.dir) {
+        const pts = best.road.dirs[g];
+        const i = nearestIdx(pts, loc);
+        if (i >= 0) return { road: best.road, dir: g, idx: i, point: pts[i], dist: distKm(loc, pts[i]), dirKnown: true };
+      }
+      return { road: best.road, dir: best.dir, idx: best.idx, point: best.point, dist: best.dist, dirKnown: true };
+    }
   }
   return { road: best.road, dir: best.dir, idx: best.idx, point: best.point, dist: best.dist, dirKnown: best.dirOk === true };
+}
+
+/**
+ * 路線鎖定：避免「在路旁 / 高架下方」被誤判在快速道路上
+ *  - 連續 3 筆定位都在同一條路上才算上路（約 3 秒）
+ *  - 高架 vs 平面道路：GPS 分不出高度。若已判定在快速道路上，但自己車速一直 < 20，
+ *    該處偵測器卻顯示 ≥ 55 順暢，持續 25 秒 → 判斷其實在下面的平面道路，先不算在路上，
+ *    等車速回到 45 以上、或該處路況也真的變慢，再恢復
+ */
+export class RoadLock {
+  constructor() { this.cand = null; this.count = 0; this.road = null; this.slowSince = 0; this.below = null; }
+  update(m, loc, now = Date.now()) {
+    if (!m) { this.cand = null; this.count = 0; this.road = null; this.slowSince = 0; return null; }
+    const name = m.road.name;
+    if (this.road !== name) {
+      if (this.cand === name) this.count++; else { this.cand = name; this.count = 1; }
+      if (this.count < 3) return null;
+      this.road = name; this.slowSince = 0;
+    }
+    const kmh = loc.speed != null ? loc.speed * 3.6 : null;
+    const ptAvg = m.point?.avg;
+    if (this.below === name) {
+      if ((kmh != null && kmh >= 45) || (ptAvg != null && ptAvg < 40)) this.below = null;
+      else return null;
+    }
+    if (kmh != null && kmh < 20 && ptAvg != null && ptAvg >= 55) {
+      if (!this.slowSince) this.slowSince = now;
+      if (now - this.slowSince > 25e3) { this.below = name; this.slowSince = 0; return null; }
+    } else this.slowSince = 0;
+    return m;
+  }
+}
+
+/**
+ * GPS 濾波：
+ *  - 精準度差（> 50m，例如地下室只剩網路定位）→ 不採用，地圖不跟著亂跳
+ *  - 不合理的跳點（換算時速 > 250）→ 丟掉（連續 3 次才接受，代表真的換地方了）
+ *  - 停著不動時的小幅飄移 → 固定在原位
+ * 回傳 null = 這筆不用；否則回傳要使用的位置
+ */
+export class GpsFilter {
+  constructor() { this.last = null; this.rejects = 0; this.weakSince = 0; }
+  get weak() { return !!this.weakSince && Date.now() - this.weakSince > 3000; }
+  push(loc) {
+    const now = loc.t || Date.now();
+    if (Number.isFinite(loc.acc) && loc.acc > 50) {
+      if (!this.weakSince) this.weakSince = now;
+      return null;
+    }
+    this.weakSince = 0;
+    const last = this.last;
+    if (last) {
+      const dt = Math.max(0.5, (now - last.t) / 1000);
+      const dm = distKm(last, loc) * 1000;
+      if (dm / dt > 70 && ++this.rejects < 3) return null;
+      const still = (loc.speed == null || loc.speed < 1) && dm < Math.max(12, (loc.acc || 10) * 0.8);
+      if (still) { loc.lat = last.lat; loc.lon = last.lon; loc.speed = 0; loc.heading = last.heading ?? null; }
+    }
+    this.rejects = 0;
+    this.last = { lat: loc.lat, lon: loc.lon, t: now, heading: loc.heading };
+    return loc;
+  }
 }
 
 function nearestIdx(pts, loc) {
   let bi = -1, bd = Infinity;
   pts.forEach((p, i) => { if (Number.isFinite(p.lat)) { const d = distKm(loc, p); if (d < bd) { bd = d; bi = i; } } });
-  return bd <= MATCH_RADIUS_KM ? bi : -1;
+  return bd <= MATCH_RADIUS_KM * 2 ? bi : -1;
 }
 
 /** 用 GPS 投影到該方向的偵測點連線上，估算目前里程 */

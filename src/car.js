@@ -8,7 +8,7 @@ import L from 'leaflet';
 import 'leaflet-rotate';
 import { TunnelRenderer } from './tunnel-renderer.js';
 import { config, getTraffic } from './data/index.js';
-import { matchRoad, aheadAdvice, Notifier, looksDriving, distKm } from './driving.js';
+import { matchRoad, aheadAdvice, Notifier, looksDriving, distKm, RoadLock, GpsFilter } from './driving.js';
 import { level, laneName, esc, tunnelById, roadDirLabel, getSection } from './shared.js';
 
 const N = window.LaneNative || null;
@@ -30,6 +30,8 @@ const state = {
   northUp: localStorage.getItem('car-north') === '1', zoomBias: 0, bearing: 0,
 };
 const notifier = new Notifier();
+const gpsFilter = new GpsFilter();
+const roadLock = new RoadLock();
 
 // ── 原生 HTTP：GET 走同源代理（串流、無 CORS），POST（TDX 登入）走 JS bridge ──
 function installNativeFetch() {
@@ -178,6 +180,9 @@ function onLocation(loc) {
   if (loc.heading != null && loc.heading < 0) loc.heading = null;
   if (loc.speed != null && loc.speed < 0) loc.speed = null;
   loc.t = Date.now();
+  // 精準度差 / 亂跳 / 停車飄移 → 濾掉
+  if (!gpsFilter.push(loc)) { renderGpsWeak(); return; }
+  renderGpsWeak();
   // 沒有 GPS 速度時，用前後兩點距離 ÷ 時間估算
   const prev = state.loc;
   if (loc.speed == null && prev && loc.t - prev.t > 500 && loc.t - prev.t < 10_000) {
@@ -195,9 +200,10 @@ function onLocation(loc) {
 function evaluate() {
   const loc = state.loc, tr = state.traffic;
   if (!loc || !tr) return;
-  const m = matchRoad(tr.roads, loc, state.hist);
+  const raw = matchRoad(tr.roads, loc, state.hist);
+  state.hist = raw ? { road: raw.road.name, km: raw.point.km } : null;
+  const m = roadLock.update(raw, loc);
   if (!m) { state.match = null; state.adv = null; state.driving = false; return; }
-  state.hist = { road: m.road.name, km: m.point.km };
   const adv = aheadAdvice(tr, config.tunnels, m, loc);
   state.driving = looksDriving(loc, adv);
   state.match = state.driving ? m : null;
@@ -280,6 +286,7 @@ function initUi() {
     renderSharp(); state.setTiles();
   });
   renderSharp();
+  setInterval(renderGpsWeak, 2000);
   renderNorth();
   renderVoice();
   renderPanel();
@@ -309,6 +316,12 @@ function setFollow(on) {
   state.follow = on;
   $('#followBtn').hidden = on || !state.loc;
   if (on) { state.zoomBias = 0; followView(); }
+}
+
+// 定位訊號弱（例如地下室）：地圖停在最後的位置，右上角顯示提示
+function renderGpsWeak() {
+  const el = $('#gpsWeak');
+  if (el) el.hidden = !gpsFilter.weak;
 }
 
 function renderSharp() { const b = $('#sharpBtn'); if (b) b.textContent = state.sharp ? '🔍 清晰' : '🔍 大字'; }

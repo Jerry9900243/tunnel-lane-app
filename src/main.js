@@ -8,7 +8,9 @@ import { config, getTraffic } from './data/index.js';
 import { summarize, dirGroup } from './data/freeway.js';
 import { getTdxSettings, saveTdxSettings, testTdx } from './data/tdx.js';
 import { LocalNotifications } from '@capacitor/local-notifications';
-import { matchRoad, aheadAdvice, Notifier, looksDriving } from './driving.js';
+import { matchRoad, aheadAdvice, Notifier, looksDriving, RoadLock, GpsFilter } from './driving.js';
+const gpsFilter = new GpsFilter();
+const roadLock = new RoadLock();
 
 const BackgroundGeolocation = registerPlugin('BackgroundGeolocation');
 const LaneAuto = registerPlugin('LaneAuto');
@@ -241,6 +243,11 @@ async function stopTracking() {
 
 function onLocation(loc) {
   if (!Number.isFinite(loc.lat) || !Number.isFinite(loc.lon)) return;
+  if (loc.heading != null && loc.heading < 0) loc.heading = null;
+  if (loc.speed != null && loc.speed < 0) loc.speed = null;
+  loc.t = Date.now();
+  // 精準度差（地下室）/ 亂跳 / 停車飄移 → 不採用，地圖不亂跳
+  if (!gpsFilter.push(loc)) return;
   state.pos = loc;
   const ll = [loc.lat, loc.lon];
   if (!state.posMarker) {
@@ -256,9 +263,10 @@ function onLocation(loc) {
 function evaluateDriving() {
   const loc = state.pos;
   if (!loc || !state.traffic) return;
-  const m = matchRoad(state.traffic.roads, loc, state.matchHist);
+  const raw = matchRoad(state.traffic.roads, loc, state.matchHist);
+  state.matchHist = raw ? { road: raw.road.name, km: raw.point.km } : null;
+  const m = roadLock.update(raw, loc);
   if (!m) { state.match = null; renderDriveBanner(); return; }
-  state.matchHist = { road: m.road.name, km: m.point.km };
   const adv = aheadAdvice(state.traffic, config.tunnels, m, state.pos);
   state.match = looksDriving(loc, adv) ? { m, adv } : null;
   renderDriveBanner();
