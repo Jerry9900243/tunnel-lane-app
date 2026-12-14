@@ -131,24 +131,35 @@ body.night .leaflet-control-attribution a { color:#64748b; }
 @keyframes incPulse { 0%,100% { box-shadow: 0 0 0 0 rgba(239,68,68,0); } 50% { box-shadow: 0 0 0 3px rgba(239,68,68,.45); } }
 .inc-pin { position:absolute; transform:translate(-50%,-50%); font-size:22px; filter: drop-shadow(0 1px 2px #000); }
 
-/* ── 監視器彈出畫面（電視＋紅色布幕）── */
+/* ── 監視器彈出畫面：老電視開機（亮點→亮線→展開）／關機（壓成亮線→縮成亮點→消失）──
+   只動 transform 與 opacity（GPU 合成），不會因為其他畫面在忙而卡頓 */
 .cam-pop { position:fixed; z-index:640; left:calc(var(--il) + var(--pw)); right:var(--ir); top:var(--it); bottom:var(--ib); display:grid; place-items:center; pointer-events:none; }
-.cam-pop .tv { position:relative; width:min(82%, calc((100vh - var(--it) - var(--ib)) * 0.62 * 16 / 9)); aspect-ratio:16/9; border-radius:14px; overflow:hidden;
-  background:#05070c; border:4px solid #1f2937; box-shadow:0 12px 40px #000c, 0 0 0 2px #475569 inset;
-  opacity:0; transform:scale(.86) translateY(14px); transition: opacity .3s ease, transform .35s cubic-bezier(.2,.9,.25,1.15); }
-.cam-pop.show .tv { opacity:.94; transform:none; }
+.cam-pop .tv { position:relative; width:min(82%, calc((100vh - var(--it) - var(--ib)) * 0.62 * 16 / 9)); aspect-ratio:16/9; border-radius:12px; overflow:hidden;
+  background:#05070c; border:4px solid #111827; box-shadow:0 12px 40px #000c, 0 0 0 2px #475569 inset;
+  opacity:0; transform:scale(0, 0); will-change: transform, opacity; backface-visibility:hidden; }
 .cam-pop img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
-.cam-pop .curtain { position:absolute; top:0; bottom:0; width:51%; z-index:2;
-  background: linear-gradient(180deg, rgba(0,0,0,.25), rgba(0,0,0,0) 30%, rgba(0,0,0,.35)),
-              repeating-linear-gradient(90deg, #6b0f14 0 9px, #a31621 9px 17px, #7f1018 17px 24px, #b91c28 24px 30px);
-  transition: transform .85s cubic-bezier(.65,0,.3,1); box-shadow: 0 0 18px #000a; }
-.cam-pop .curtain.l { left:0; transform-origin:left center; }
-.cam-pop .curtain.r { right:0; transform-origin:right center; }
-.cam-pop.open .curtain.l { transform: translateX(-96%) scaleX(.35); }
-.cam-pop.open .curtain.r { transform: translateX(96%) scaleX(.35); }
-.cam-pop .valance { position:absolute; left:0; right:0; top:0; height:9%; z-index:3;
-  background: radial-gradient(ellipse at 50% 0, #c81e2b, #7f1018 70%); border-bottom:2px solid #f6c453; }
-.cam-pop .tv-cap { position:absolute; left:8px; bottom:8px; z-index:1; padding:3px 9px; border-radius:8px; background:#000b; color:#fff; font-size:14px; font-weight:700; }
+.cam-pop .tv-cap { position:absolute; left:8px; bottom:8px; padding:3px 9px; border-radius:8px; background:#000b; color:#fff; font-size:14px; font-weight:700; }
+.cam-pop .flash { position:absolute; inset:0; background:#f8fbff; opacity:0; will-change: opacity; }
+.cam-pop.on .tv { animation: tvOn .8s ease-in-out forwards; }
+.cam-pop.on .flash { animation: flashOn .8s ease-in-out forwards; }
+.cam-pop.off .tv { animation: tvOff .6s ease-in-out forwards; }
+.cam-pop.off .flash { animation: flashOff .6s ease-in-out forwards; }
+/* 每一段各自「慢起步、慢停下」：亮點 → 橫向拉成亮線 → 上下展開 → 回穩 */
+@keyframes tvOn {
+  0%   { opacity:1;   transform:scale(.015, .008); animation-timing-function: cubic-bezier(.45,0,.25,1); }
+  35%  { opacity:1;   transform:scale(1, .008);    animation-timing-function: cubic-bezier(.5,0,.3,1); }
+  80%  { opacity:.96; transform:scale(1, 1.015);   animation-timing-function: cubic-bezier(.4,0,.4,1); }
+  100% { opacity:.94; transform:scale(1, 1); }
+}
+@keyframes flashOn { 0%, 35% { opacity:1; } 85%, 100% { opacity:0; } }
+/* 關機：上下壓成亮線 → 橫向縮成亮點 → 消失 */
+@keyframes tvOff {
+  0%   { opacity:.94; transform:scale(1, 1);       animation-timing-function: cubic-bezier(.42,0,.58,1); }
+  50%  { opacity:1;   transform:scale(1, .008);    animation-timing-function: cubic-bezier(.5,0,.4,1); }
+  85%  { opacity:1;   transform:scale(.015, .008); animation-timing-function: ease-in; }
+  100% { opacity:0;   transform:scale(0, 0); }
+}
+@keyframes flashOff { 0% { opacity:0; } 45%, 100% { opacity:1; } }
 /* ── 監視器檢視 ── */
 .cam-view { position:fixed; z-index:660; left:calc(var(--il) + var(--pw) + 8px); right:calc(var(--ir) + 8px); top:calc(var(--it) + 8px); bottom:calc(var(--ib) + 8px);
   background:#05070ce8; border:2px solid #334155; border-radius:14px; display:flex; flex-direction:column; overflow:hidden; }

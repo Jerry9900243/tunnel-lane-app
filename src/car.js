@@ -857,7 +857,7 @@ function placeBadge() {
 // 距離文字：0.95 公里以上用「x.x 公里」，以下用「x00 公尺」（避免出現「1000 公尺」）
 function fmtAhead(km) { return km >= 0.95 ? `${km.toFixed(1)} 公里` : `${Math.max(100, Math.round(km * 10) * 100)} 公尺`; }
 
-// ── 監視器彈出：前方 1 公里降速／事件時，找那附近有訊號的監視器，電視布幕拉開 5 秒再拉上 ──
+// ── 監視器彈出：前方 1 公里降速／事件時，找那附近有訊號的監視器，老電視開機顯示 5 秒再關機 ──
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function popCamFor(msg) {
   if (state.camPopBusy || state.hiddenByNative || !$('#camView').hidden) return;
@@ -870,14 +870,15 @@ async function popCamFor(msg) {
     if (!snap) return; // 附近都沒訊號（維修中、黑屏）→ 不彈出
     const pop = $('#camPop');
     $('#camPopImg').src = snap;
+    try { await $('#camPopImg').decode(); } catch { /* 解碼失敗就照常顯示 */ }   // 先解碼好，開機動畫第一格不會頓
     setText($('#camPopCap'), `📷 ${cam.name}・即時畫面`);
     pop.hidden = false;
-    await sleep(30); pop.classList.add('show');
-    await sleep(320); pop.classList.add('open');       // 布幕拉開
-    await sleep(850 + 5000);                            // 完全打開後停 5 秒
-    pop.classList.remove('open');                       // 布幕拉上
-    await sleep(900); pop.classList.remove('show');
-    await sleep(350); pop.hidden = true; $('#camPopImg').removeAttribute('src');
+    pop.classList.remove('off');
+    await sleep(30); pop.classList.add('on');          // 電視開機：亮點 → 亮線 → 展開畫面
+    await sleep(800 + 5000);                            // 畫面停 5 秒
+    pop.classList.replace('on', 'off');                 // 電視關機：壓成亮線 → 縮成亮點 → 消失
+    await sleep(620);
+    pop.hidden = true; pop.classList.remove('off'); $('#camPopImg').removeAttribute('src');
   } finally { state.camPopBusy = false; }
 }
 
