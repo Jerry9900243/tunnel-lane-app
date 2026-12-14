@@ -99,7 +99,7 @@ public class YouTubePanel extends FrameLayout {
         overlay.setPadding(px(20), px(12), px(20), px(12));
         overlay.setClickable(true);
         TextView note = new TextView(ctx);
-        note.setText("🎵 行駛中・音樂模式（停車後顯示畫面）");
+        note.setText("🎵 行駛中・音樂模式（停下來就會顯示畫面）");
         note.setTextColor(0xFF94A3B8);
         note.setTextSize(14);
         note.setGravity(Gravity.CENTER);

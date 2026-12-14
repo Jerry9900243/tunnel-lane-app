@@ -65,10 +65,10 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
             if (kmh > 8) { moving = true; stillSince = 0; }
             else if (kmh >= 0 && kmh < 3) {
                 if (stillSince == 0) stillSince = now;
-                if (now - stillSince > 3000) moving = false;
+                if (now - stillSince > 1000) moving = false;
             }
             if (yt != null) yt.setMoving(moving);
-            main.postDelayed(this, 1000);
+            main.postDelayed(this, 500);
         }
     };
 
