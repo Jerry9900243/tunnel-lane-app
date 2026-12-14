@@ -327,27 +327,51 @@ export class TunnelRenderer {
   }
 
   drawLaneLabels() {
-    const { ctx } = this;
+    const { ctx, W, H } = this;
     const n = this.speeds.length;
+    const pad = 6, gap = 6;
+    // 方框寬度依車道數縮放，保證全部放得進畫面
+    const bw = Math.min(96, (W - pad * 2 - gap * (n - 1)) / n);
+    const bh = Math.max(34, Math.min(44, bw * 0.48));
+    const big = Math.max(14, Math.min(22, bw * 0.24));
+    const small = Math.max(10, Math.min(13, bw * 0.14));
+    // 先對齊各車道位置，再夾在畫面內並避免重疊
+    const xs = [];
+    for (let i = 0; i < n; i++) {
+      const [sx] = this.P(this.laneX(i), 0, 7.5);
+      xs.push(Math.min(W - pad - bw / 2, Math.max(pad + bw / 2, sx)));
+    }
+    for (let i = 1; i < n; i++) xs[i] = Math.max(xs[i], xs[i - 1] + bw + gap);
+    for (let i = n - 1; i >= 0; i--) {
+      xs[i] = Math.min(xs[i], W - pad - bw / 2);
+      if (i < n - 1) xs[i] = Math.min(xs[i], xs[i + 1] - bw - gap);
+    }
+    const y = H - bh - 8;
     for (let i = 0; i < n; i++) {
       const lv = this.opts.levels(this.raw[i]);
-      const [sx, sy] = this.P(this.laneX(i), 0, 7.5);
+      const cx = xs[i], x = cx - bw / 2;
       const rec = this.opts.recommendLane === i;
       const label = this.raw[i] == null ? '—' : `${Math.round(this.raw[i])}`;
-      const bw = Math.min(110, this.W / n - 14), bh = 46;
-      const x = sx - bw / 2, y = Math.min(this.H - bh - 8, sy - bh / 2);
-      ctx.fillStyle = 'rgba(10,12,16,0.78)';
-      roundRect(ctx, x, y, bw, bh, 10); ctx.fill();
+      ctx.fillStyle = 'rgba(10,12,16,0.8)';
+      roundRect(ctx, x, y, bw, bh, 9); ctx.fill();
       ctx.strokeStyle = lv?.color || '#999'; ctx.lineWidth = rec ? 3 : 2;
-      roundRect(ctx, x, y, bw, bh, 10); ctx.stroke();
-      ctx.fillStyle = '#fff'; ctx.textAlign = 'center';
-      ctx.font = '700 20px system-ui, sans-serif'; ctx.fillText(label, sx - 10, y + 24);
-      ctx.font = '500 10px system-ui, sans-serif'; ctx.fillStyle = '#cbd5e1'; ctx.fillText('km/h', sx + 22, y + 24);
-      ctx.font = '700 12px system-ui, sans-serif'; ctx.fillStyle = lv?.color || '#ccc';
-      ctx.fillText(`${this.opts.laneNames?.[i] || `車道${i + 1}`}・${lv?.label || ''}`, sx, y + 40);
+      roundRect(ctx, x, y, bw, bh, 9); ctx.stroke();
+      ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+      ctx.font = `800 ${big}px system-ui, sans-serif`;
+      const numW = ctx.measureText(label).width;
+      ctx.font = `500 ${small - 1}px system-ui, sans-serif`;
+      const unitW = ctx.measureText('km/h').width;
+      const startX = cx - (numW + 3 + unitW) / 2;
+      const lineY = y + bh * 0.5;
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#fff'; ctx.font = `800 ${big}px system-ui, sans-serif`; ctx.fillText(label, startX, lineY);
+      ctx.fillStyle = '#cbd5e1'; ctx.font = `500 ${small - 1}px system-ui, sans-serif`; ctx.fillText('km/h', startX + numW + 3, lineY);
+      ctx.textAlign = 'center';
+      ctx.font = `700 ${small}px system-ui, sans-serif`; ctx.fillStyle = lv?.color || '#ccc';
+      ctx.fillText(lv?.label || '無資料', cx, y + bh - 7);
       if (rec) {
-        ctx.fillStyle = '#22c55e'; roundRect(ctx, sx - 22, y - 18, 44, 18, 9); ctx.fill();
-        ctx.fillStyle = '#04210f'; ctx.font = '800 11px system-ui, sans-serif'; ctx.fillText('建議', sx, y - 5);
+        ctx.fillStyle = '#22c55e'; roundRect(ctx, cx - 20, y - 17, 40, 17, 8); ctx.fill();
+        ctx.fillStyle = '#04210f'; ctx.font = '800 11px system-ui, sans-serif'; ctx.fillText('建議', cx, y - 4.5);
       }
     }
   }
