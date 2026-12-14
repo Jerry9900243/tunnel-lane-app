@@ -5,17 +5,21 @@ import { Capacitor } from '@capacitor/core';
 import { TextToSpeech } from '@capacitor-community/text-to-speech';
 import { TunnelRenderer } from './tunnel-renderer.js';
 import { config, getTraffic } from './data/index.js';
+import { summarize, dirGroup } from './data/freeway.js';
 
 const FORCE_DEMO = new URLSearchParams(location.search).has('demo');
-
 const REFRESH_MS = 60_000;
+const AHEAD_KM = 5; // 點選國道路段時，看「前方幾公里」的車道平均
 const $ = (s) => document.querySelector(s);
-const state = { config: null, traffic: null, dir: 'S', map: null, layers: null, tunnelRenderer: null, camRenderer: null, openTunnel: null, openCam: null };
+const state = {
+  traffic: null, dir: 'S', map: null, roadLayer: null, tunnelLayer: null, camLayer: null, renderer: null,
+  openSpec: null, sectionRenderer: null, openCam: null, camRenderer: null, camSnapTimer: null,
+};
 
 // ── 共用 ───────────────────────────────────────────
 function level(speed) {
   if (speed == null) return null;
-  return state.config.levels.find((l) => l.min == null || speed >= l.min);
+  return config.levels.find((l) => l.min == null || speed >= l.min);
 }
 function laneName(id, count) {
   if (count <= 1) return '車道';
@@ -23,21 +27,58 @@ function laneName(id, count) {
   if (id === count - 1) return '外側車道';
   return count === 3 ? '中線車道' : `第${id + 1}車道`;
 }
-const laneCount = (t, lanes) => Math.max(t.lanes, ...(lanes || []).map((l) => l.laneId + 1));
-const tunnelById = (id) => state.config.tunnels.find((t) => t.id === id);
-const dirData = (id, dir = state.dir) => state.traffic?.tunnels?.[id]?.[dir];
-function avg(lanes) {
-  if (!lanes?.length) return null;
-  return Math.round(lanes.reduce((s, l) => s + l.avgSpeed, 0) / lanes.length);
-}
+const tunnelById = (id) => config.tunnels.find((t) => t.id === id);
 function esc(s) { return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
-function dirLabel(t, dir = state.dir) { return t.dirs?.[dir] || (dir === 'S' ? '南下' : '北上'); }
+const tunnelDirLabel = (t, dir = state.dir) => t.dirs?.[dir] || (dir === 'S' ? '南下' : '北上');
+const roadDirLabel = (r, dir) => r?.dirLabel?.[dir] || (dir === 'S' ? '南下' : '北上');
+const fmtKm = (km) => `${Math.floor(km)}K+${String(Math.round((km % 1) * 1000)).padStart(3, '0')}`;
+const roadNum = (name) => parseFloat(String(name).replace(/[^\d.]/g, '')) || 99;
+
+// ── 區段（隧道 / 國道前方 N 公里）────────────────────
+// spec: { kind:'tunnel', id } 或 { kind:'road', road, dir, vdId }
+function getSection(spec) {
+  const tr = state.traffic;
+  if (!tr) return null;
+  if (spec.kind === 'tunnel') {
+    const t = tunnelById(spec.id);
+    const dir = spec.dir || state.dir;
+    const d = tr.tunnels?.[spec.id]?.[dir];
+    return {
+      title: `${t.roadShort} ${t.name}`,
+      openRoad: false,
+      sub: `${tunnelDirLabel(t, dir)}・${t.km[0]}K–${t.km[1]}K（約 ${(t.km[1] - t.km[0]).toFixed(1)} 公里）・各車道平均車速`,
+      noLaneChange: !!t.noLaneChange,
+      segments: d?.segments || [],
+      sum: d || { lanes: [], laneCount: t.lanes, recommend: null },
+      cams: tr.tunnels?.[spec.id]?.cctvs || [],
+    };
+  }
+  const r = tr.roads?.[spec.road];
+  const pts = r?.dirs?.[spec.dir] || [];
+  let i = pts.findIndex((p) => p.vdId === spec.vdId);
+  if (i < 0 && spec.km != null && pts.length) i = pts.reduce((b, p, k) => (Math.abs(p.km - spec.km) < Math.abs(pts[b].km - spec.km) ? k : b), 0);
+  if (i < 0) return null;
+  const start = pts[i];
+  const segments = [];
+  for (let k = i; k < pts.length && Math.abs(pts[k].km - start.km) <= AHEAD_KM; k++) segments.push(pts[k]);
+  const end = segments[segments.length - 1];
+  const lo = Math.min(start.km, end.km) - 0.5, hi = Math.max(start.km, end.km) + 0.5;
+  const t = config.tunnels.find((x) => x.road === spec.road && start.km >= x.km[0] - 1 && start.km <= x.km[1]);
+  return {
+    title: `${r.short} ${roadDirLabel(r, spec.dir)} ${fmtKm(start.km)}`,
+    openRoad: !t,
+    sub: `前方 ${Math.abs(end.km - start.km).toFixed(1)} 公里（至 ${end.km.toFixed(1)}K）各車道平均車速`,
+    noLaneChange: !!t?.noLaneChange,
+    segments,
+    sum: summarize(segments, 2, !!t?.noLaneChange),
+    cams: (tr.cctvs || []).filter((c) => c.road === spec.road && c.km >= lo && c.km <= hi && (!c.dir || dirGroup(c.dir) === spec.dir)).sort((a, b) => a.km - b.km),
+  };
+}
 
 // ── 初始化 ─────────────────────────────────────────
 async function init() {
   const syncTop = () => document.documentElement.style.setProperty('--top', `${document.querySelector('.topbar').offsetHeight}px`);
-  syncTop(); window.addEventListener('resize', syncTop);
-  state.config = config;
+  syncTop(); new ResizeObserver(syncTop).observe(document.querySelector('.topbar'));
   initMap();
   renderLegend();
   document.querySelectorAll('.dir-toggle button').forEach((b) =>
@@ -45,17 +86,18 @@ async function init() {
       state.dir = b.dataset.dir;
       document.querySelectorAll('.dir-toggle button').forEach((x) => x.classList.toggle('active', x === b));
       renderAll();
-      if (state.openTunnel) openTunnel(state.openTunnel);
+      if (state.openSpec?.kind === 'tunnel') { state.openSpec.dir = state.dir; updateSectionModal(true); }
     }),
   );
   document.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => closeModal(b.closest('.modal'))));
   document.querySelectorAll('.modal').forEach((m) => m.addEventListener('click', (e) => { if (e.target === m) closeModal(m); }));
   $('#sheetHandle').addEventListener('click', () => $('#sheet').classList.toggle('collapsed'));
   $('#speakBtn').addEventListener('click', speak);
-  $('#cmOpenTunnel').addEventListener('click', () => {
-    const id = state.openCam?.tunnelId;
+  $('#locateBtn').addEventListener('click', locateMe);
+  $('#cmOpenSection').addEventListener('click', () => {
+    const spec = state.openCam?.spec;
     closeModal($('#camModal'));
-    if (id) openTunnel(id);
+    if (spec) openSection(spec);
   });
   await refresh();
   setInterval(refresh, REFRESH_MS);
@@ -75,19 +117,21 @@ async function refresh() {
   const t = new Date(state.traffic.updatedAt);
   $('#updated').textContent = `更新 ${t.toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' })}・每分鐘自動更新`;
   renderAll();
-  // 更新已開啟的視窗（保留動畫中的車輛）
-  if (state.openTunnel) updateTunnelModal(state.openTunnel, false);
+  if (state.openSpec) updateSectionModal(false);
   if (state.openCam) updateCamLanes();
 }
 
 function renderAll() {
-  renderMapLayers();
+  renderRoads();
+  renderTunnels();
+  renderCams();
   renderTrip();
+  renderRoadChips();
 }
 
 // ── 地圖 ───────────────────────────────────────────
 function initMap() {
-  const map = L.map('map', { zoomControl: false, attributionControl: true }).setView([24.97, 121.62], 11);
+  const map = L.map('map', { zoomControl: false, attributionControl: true, preferCanvas: true });
   L.control.zoom({ position: 'bottomright' }).addTo(map);
   // 國土測繪中心「臺灣通用電子地圖」（免金鑰）；載入失敗時改用 OpenStreetMap
   const nlsc = L.tileLayer('https://wmts.nlsc.gov.tw/wmts/EMAP/default/GoogleMapsCompatible/{z}/{y}/{x}', {
@@ -100,59 +144,110 @@ function initMap() {
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(map);
   });
   state.map = map; window.__map = map;
-  state.layers = L.layerGroup().addTo(map);
-  map.on('zoomend', () => state.traffic && renderMapLayers());
-  const all = state.config.tunnels.flatMap((t) => t.coords);
-  map.fitBounds(L.latLngBounds(all).pad(0.15), { paddingTopLeft: [0, 70], paddingBottomRight: [0, window.innerWidth < 900 ? 220 : 0] });
+  state.renderer = L.canvas({ padding: 0.3, tolerance: 8 });
+  state.roadLayer = L.layerGroup().addTo(map);
+  state.tunnelLayer = L.layerGroup().addTo(map);
+  state.camLayer = L.layerGroup().addTo(map);
+  map.on('zoomend', () => { if (state.traffic) { renderRoads(); renderTunnels(); renderCams(); } });
+  map.on('moveend', () => state.traffic && renderCams());
+  // 一開始顯示全台
+  map.fitBounds([[21.9, 120.05], [25.3, 121.95]], { paddingTopLeft: [0, 70], paddingBottomRight: [0, window.innerWidth < 900 ? 200 : 0] });
 }
 
-function renderMapLayers() {
-  const g = state.layers;
+function renderRoads() {
+  const g = state.roadLayer;
   g.clearLayers();
   const z = state.map.getZoom();
-  const detail = z >= 13; // 放大後才顯示每支監視器與常駐標籤
-  for (const t of state.config.tunnels) {
-    const d = dirData(t.id);
-    const a = avg(d?.lanes);
-    const lv = level(a);
-    const color = lv?.color || '#64748b';
-    L.polyline(t.coords, { color: '#000', weight: 12, opacity: 0.55 }).addTo(g);
-    const line = L.polyline(t.coords, { color, weight: 8, opacity: 0.95 }).addTo(g);
-    line.on('click', () => openTunnel(t.id));
-    const mid = t.coords[Math.floor((t.coords.length - 1) / 2)];
-    const tip = `${t.name} ${a != null ? `${a} km/h・${lv.label}` : ''}`;
-    if (detail) {
-      line.bindTooltip(tip, { permanent: true, direction: 'top', className: 'tunnel-label', offset: [0, -6] });
-      for (const cam of state.traffic?.tunnels?.[t.id]?.cctvs || []) {
-        if (!Number.isFinite(cam.lat) || !Number.isFinite(cam.lon)) continue;
-        const icon = L.divIcon({ className: '', html: `<div class="cam-marker ${cam.simulated ? 'sim' : ''}">📷</div>`, iconSize: [26, 26], iconAnchor: [13, 13] });
-        L.marker([cam.lat, cam.lon], { icon, title: cam.name }).addTo(g).on('click', () => openCam(t.id, cam));
-      }
-    } else {
-      // 縮小時：每條隧道一個圓點（顯示平均速度），點擊開啟詳情
-      const icon = L.divIcon({ className: '', html: `<div class="t-dot" style="--c:${color}"><b>${a ?? '–'}</b><span>${t.name.replace('隧道', '')}</span></div>`, iconSize: [0, 0] });
-      L.marker(mid, { icon, title: tip }).addTo(g).on('click', () => openTunnel(t.id));
+  const weight = z >= 13 ? 7 : z >= 11 ? 5 : 3.5;
+  for (const r of Object.values(state.traffic?.roads || {})) {
+    const pts = r.dirs[state.dir];
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i], b = pts[i + 1];
+      if (!Number.isFinite(a.lat) || !Number.isFinite(b.lat) || Math.abs(a.km - b.km) > 4) continue;
+      const lv = level(a.avg);
+      L.polyline([[a.lat, a.lon], [b.lat, b.lon]], { renderer: state.renderer, color: lv?.color || '#64748b', weight, opacity: 0.95, lineCap: 'round' })
+        .addTo(g)
+        .on('click', () => openSection({ kind: 'road', road: r.name, dir: state.dir, vdId: a.vdId }));
     }
   }
 }
 
-function renderLegend() {
-  const lv = state.config.levels;
-  const range = ['≥ 60', '40–60', '20–40', '< 20'];
-  $('#legend').innerHTML = lv.map((l, i) => `<div><i style="background:${l.color}"></i>${l.label} <span style="color:#94a3b8">${range[i]}</span></div>`).join('');
+function renderTunnels() {
+  const g = state.tunnelLayer;
+  g.clearLayers();
+  const z = state.map.getZoom();
+  if (z < 10) return; // 全台視角不顯示隧道標記，避免太擠
+  for (const t of config.tunnels) {
+    const d = state.traffic?.tunnels?.[t.id]?.[state.dir];
+    const a = d?.avg ?? null;
+    const lv = level(a);
+    const color = lv?.color || '#64748b';
+    L.polyline(t.coords, { color: '#000', weight: 12, opacity: 0.5 }).addTo(g);
+    const line = L.polyline(t.coords, { color, weight: 8, opacity: 0.95, dashArray: '2 10' }).addTo(g);
+    line.on('click', () => openSection({ kind: 'tunnel', id: t.id }));
+    const tip = `${t.name} ${a != null ? `${a} km/h・${lv.label}` : ''}`;
+    if (z >= 13) {
+      line.bindTooltip(tip, { permanent: true, direction: 'top', className: 'tunnel-label', offset: [0, -6] });
+    } else {
+      const mid = t.coords[Math.floor((t.coords.length - 1) / 2)];
+      const icon = L.divIcon({ className: '', html: `<div class="t-dot" style="--c:${color}"><b>${a ?? '–'}</b><span>${t.name.replace('隧道', '')}</span></div>`, iconSize: [0, 0] });
+      L.marker(mid, { icon, title: tip }).addTo(g).on('click', () => openSection({ kind: 'tunnel', id: t.id }));
+    }
+  }
 }
 
-// ── 行程面板 ───────────────────────────────────────
+function renderCams() {
+  const g = state.camLayer;
+  g.clearLayers();
+  if (state.map.getZoom() < 13) return; // 放大後才顯示監視器
+  const bounds = state.map.getBounds().pad(0.2);
+  for (const cam of state.traffic?.cctvs || []) {
+    if (!Number.isFinite(cam.lat) || !Number.isFinite(cam.lon) || !bounds.contains([cam.lat, cam.lon])) continue;
+    const icon = L.divIcon({ className: '', html: `<div class="cam-marker ${cam.simulated ? 'sim' : ''}">📷</div>`, iconSize: [26, 26], iconAnchor: [13, 13] });
+    L.marker([cam.lat, cam.lon], { icon, title: cam.name }).addTo(g).on('click', () => openCam(cam));
+  }
+}
+
+function renderLegend() {
+  const range = ['≥ 60', '40–60', '20–40', '< 20'];
+  $('#legend').innerHTML = config.levels.map((l, i) => `<div><i style="background:${l.color}"></i>${l.label} <span style="color:#94a3b8">${range[i]}</span></div>`).join('');
+}
+
+// 我的位置 → 找最近的國道偵測點，開啟前方路段
+function locateMe() {
+  if (!navigator.geolocation) return alert('此裝置無法定位');
+  const btn = $('#locateBtn');
+  btn.disabled = true;
+  navigator.geolocation.getCurrentPosition(
+    (pos) => {
+      btn.disabled = false;
+      const { latitude: lat, longitude: lon } = pos.coords;
+      state.map.setView([lat, lon], 14);
+      L.circleMarker([lat, lon], { radius: 8, color: '#fff', weight: 3, fillColor: '#3b82f6', fillOpacity: 1 }).addTo(state.camLayer);
+      let best = null;
+      for (const r of Object.values(state.traffic?.roads || {})) {
+        for (const p of r.dirs[state.dir]) {
+          const d = Math.hypot((p.lat - lat) * 111, (p.lon - lon) * 101);
+          if (!best || d < best.d) best = { d, r, p };
+        }
+      }
+      if (best && best.d < 3) openSection({ kind: 'road', road: best.r.name, dir: state.dir, vdId: best.p.vdId });
+    },
+    (err) => { btn.disabled = false; alert(`無法取得位置：${err.message}`); },
+    { enableHighAccuracy: true, timeout: 15000 },
+  );
+}
+
+// ── 底部面板 ───────────────────────────────────────
 function tripItemHtml(t) {
-  const d = dirData(t.id);
+  const d = state.traffic?.tunnels?.[t.id]?.[state.dir];
   const lanes = d?.lanes || [];
-  const a = avg(lanes);
-  const lv = level(a);
+  const lv = level(d?.avg);
   const rec = d?.recommend;
-  const n = laneCount(t, lanes);
+  const n = d?.laneCount || t.lanes;
   const recText = !rec ? '無資料' : rec.laneId == null ? '各車道差不多' : `建議 ${laneName(rec.laneId, n)}`;
   return `<button class="trip-item" data-id="${t.id}" style="--lv:${lv?.color || '#475569'}">
-    <div class="name">${esc(t.name)}<small>${t.roadShort} ${t.km[0]}K–${t.km[1]}K・${dirLabel(t)}</small></div>
+    <div class="name">${esc(t.name)}<small>${t.roadShort} ${t.km[0]}K–${t.km[1]}K・${tunnelDirLabel(t)}</small></div>
     <div class="rec ${rec?.laneId == null ? 'same' : ''}">${recText}</div>
     <div class="mini-road ${t.noLaneChange ? 'solid' : ''}">
       ${lanes.map((l) => `<div class="mini-lane ${rec?.laneId === l.laneId ? 'best' : ''}" style="background:${level(l.avgSpeed)?.color}">${l.avgSpeed}</div>`).join('') || '<div class="mini-lane" style="background:#475569;color:#cbd5e1">尚無車道資料</div>'}
@@ -161,16 +256,35 @@ function tripItemHtml(t) {
 }
 
 function renderTrip() {
-  const trip = state.config.tripToYilan.map(tunnelById);
+  const trip = config.tripToYilan.map(tunnelById);
   const ordered = state.dir === 'S' ? trip : [...trip].reverse();
   $('#tripTitle').textContent = state.dir === 'S' ? '🚗 去宜蘭：國5 隧道車道建議' : '🚗 回台北：國5 隧道車道建議';
   $('#tripList').innerHTML = ordered.map(tripItemHtml).join('');
-  const others = state.config.tunnels.filter((t) => !state.config.tripToYilan.includes(t.id));
+  const others = config.tunnels.filter((t) => !config.tripToYilan.includes(t.id));
   $('#otherList').innerHTML = others.map(tripItemHtml).join('');
-  document.querySelectorAll('.trip-item').forEach((el) => el.addEventListener('click', () => openTunnel(el.dataset.id)));
+  document.querySelectorAll('.trip-item').forEach((el) => el.addEventListener('click', () => openSection({ kind: 'tunnel', id: el.dataset.id })));
 }
 
-// ── 隧道詳情 ───────────────────────────────────────
+// 全台國道：每條道路一個按鈕，顯示壅塞處數，點擊後地圖移到該道路
+function renderRoadChips() {
+  const roads = Object.values(state.traffic?.roads || {}).sort((a, b) => roadNum(a.name) - roadNum(b.name) || a.name.localeCompare(b.name));
+  $('#roadChips').innerHTML = roads.map((r) => {
+    const pts = r.dirs[state.dir];
+    const bad = pts.filter((p) => p.avg != null && p.avg < 40).length;
+    const slow = pts.filter((p) => p.avg != null && p.avg >= 40 && p.avg < 60).length;
+    const c = bad ? level(30).color : slow ? level(50).color : level(80).color;
+    const note = bad ? `${bad} 處壅塞` : slow ? `${slow} 處慢速` : '順暢';
+    return `<button class="road-chip" data-road="${esc(r.name)}" style="--c:${c}"><b>${esc(r.short)}</b><span>${roadDirLabel(r, state.dir)}・${note}</span></button>`;
+  }).join('') || '<div class="sub">載入中…</div>';
+  $('#roadChips').querySelectorAll('.road-chip').forEach((el) => el.addEventListener('click', () => {
+    const r = state.traffic.roads[el.dataset.road];
+    const ll = [...r.dirs.S, ...r.dirs.N].filter((p) => Number.isFinite(p.lat)).map((p) => [p.lat, p.lon]);
+    if (ll.length) state.map.fitBounds(L.latLngBounds(ll).pad(0.05), { paddingTopLeft: [0, 70], paddingBottomRight: [0, 60] });
+    if (window.innerWidth < 900) $('#sheet').classList.add('collapsed');
+  }));
+}
+
+// ── 區段詳情（隧道 / 國道）──────────────────────────
 function laneCardsHtml(lanes, rec, n) {
   return lanes.map((l) => {
     const lv = level(l.avgSpeed);
@@ -183,68 +297,82 @@ function laneCardsHtml(lanes, rec, n) {
   }).join('') || '<div class="sub">此方向目前沒有車道偵測資料</div>';
 }
 
-function recBannerHtml(t, d) {
-  const rec = d?.recommend;
+function recBannerHtml(sec) {
+  const rec = sec?.sum?.recommend;
   if (!rec) return { cls: 'same', html: '目前沒有偵測器資料' };
-  const warn = t.noLaneChange ? '<span class="warn">⚠ 雪山隧道全程禁止變換車道（雙白實線），請在坪林／頭城入口前就切到建議車道</span>' : '';
+  const warn = sec.noLaneChange ? '<span class="warn">⚠ 雪山隧道全程禁止變換車道（雙白實線），請在坪林／頭城入口前就切到建議車道</span>' : '';
   return { cls: rec.laneId == null ? 'same' : '', html: `${rec.laneId == null ? '➖' : '✅'} ${esc(rec.text)}${warn}` };
 }
 
-function openTunnel(id) {
-  state.openTunnel = id;
+function openSection(spec) {
+  state.openSpec = spec;
   $('#tunnelModal').hidden = false;
-  updateTunnelModal(id, true);
+  updateSectionModal(true);
 }
 
-function updateTunnelModal(id, rebuild) {
-  const t = tunnelById(id);
-  const d = dirData(id);
-  const lanes = d?.lanes || [];
-  $('#tmTitle').textContent = `${t.roadShort} ${t.name}`;
-  $('#tmSub').textContent = `${dirLabel(t)}・${t.km[0]}K–${t.km[1]}K（約 ${(t.km[1] - t.km[0]).toFixed(1)} 公里）・各車道平均車速`;
-  const b = recBannerHtml(t, d);
+function updateSectionModal(rebuild) {
+  const sec = getSection(state.openSpec);
+  if (!sec) return;
+  const { lanes } = sec.sum;
+  const n = sec.sum.laneCount || Math.max(2, ...lanes.map((l) => l.laneId + 1));
+  $('#tmTitle').textContent = sec.title;
+  $('#tmSub').textContent = sec.sub;
+  const b = recBannerHtml(sec);
   $('#tmRec').className = `rec-banner ${b.cls}`; $('#tmRec').innerHTML = b.html;
-  $('#tmLanes').innerHTML = laneCardsHtml(lanes, d?.recommend, laneCount(t, lanes));
+  $('#tmLanes').innerHTML = laneCardsHtml(lanes, sec.sum.recommend, n);
 
-  const nLanes = laneCount(t, lanes);
-  const speeds = Array.from({ length: nLanes }, (_, i) => lanes.find((l) => l.laneId === i)?.avgSpeed ?? null);
-  const names = speeds.map((_, i) => laneName(i, nLanes));
-  if (rebuild || !state.tunnelRenderer) {
-    state.tunnelRenderer?.stop();
-    state.tunnelRenderer = new TunnelRenderer($('#tmCanvas'), {
-      lanes: speeds, levels: level, noLaneChange: !!t.noLaneChange, recommendLane: d?.recommend?.laneId ?? null, laneNames: names,
-    });
-    state.tunnelRenderer.start();
+  const speeds = Array.from({ length: n }, (_, i) => lanes.find((l) => l.laneId === i)?.avgSpeed ?? null);
+  const recLane = sec.sum.recommend?.laneId ?? null;
+  if (rebuild || !state.sectionRenderer) {
+    state.sectionRenderer?.stop();
+    state.sectionRenderer = new TunnelRenderer($('#tmCanvas'), { lanes: speeds, levels: level, noLaneChange: sec.noLaneChange, recommendLane: recLane, openRoad: sec.openRoad });
+    state.sectionRenderer.start();
   } else {
-    state.tunnelRenderer.setLanes(speeds, d?.recommend?.laneId ?? null);
+    state.sectionRenderer.setLanes(speeds, recLane);
   }
 
-  // 路段熱圖：列 = 車道，欄 = 偵測器位置
-  const segs = d?.segments || [];
+  // 路段熱圖：列 = 車道，欄 = 偵測器位置（行車順序）
+  const segs = sec.segments;
   if (!segs.length) { $('#tmHeat').innerHTML = '<div class="sub">無路段資料</div>'; }
   else {
-    const ids = lanes.map((l) => l.laneId);
     let html = `<div class="heat-row km"><span class="hl">行車方向 →</span>${segs.map((s) => `<div class="heat-cell">${s.km.toFixed(1)}K</div>`).join('')}</div>`;
-    for (const lid of ids) {
-      html += `<div class="heat-row"><span class="hl">${laneName(lid, laneCount(t, lanes))}</span>${segs.map((s) => {
-        const l = s.lanes.find((x) => x.laneId === lid);
-        return l ? `<div class="heat-cell" style="background:${level(l.speed)?.color}">${Math.round(l.speed)}</div>` : '<div class="heat-cell" style="background:#334155;color:#94a3b8">–</div>';
+    for (const l of lanes) {
+      html += `<div class="heat-row"><span class="hl">${laneName(l.laneId, n)}</span>${segs.map((s) => {
+        const x = s.lanes.find((y) => y.laneId === l.laneId);
+        return x ? `<div class="heat-cell" style="background:${level(x.speed)?.color}">${Math.round(x.speed)}</div>` : '<div class="heat-cell" style="background:#334155;color:#94a3b8">–</div>';
       }).join('')}</div>`;
     }
     $('#tmHeat').innerHTML = html;
   }
-  const cams = state.traffic?.tunnels?.[id]?.cctvs || [];
-  $('#tmCams').innerHTML = cams.map((c, i) => `<button class="cam-chip" data-i="${i}">📷 ${esc(c.name)}</button>`).join('') || '<div class="sub">無監視器</div>';
-  $('#tmCams').querySelectorAll('.cam-chip').forEach((el) => el.addEventListener('click', () => openCam(id, cams[+el.dataset.i])));
+  $('#tmCams').innerHTML = sec.cams.map((c, i) => `<button class="cam-chip" data-i="${i}">📷 ${esc(c.name)}</button>`).join('') || '<div class="sub">此路段沒有監視器</div>';
+  $('#tmCams').querySelectorAll('.cam-chip').forEach((el) => el.addEventListener('click', () => openCam(sec.cams[+el.dataset.i])));
 }
 
 // ── 監視器 ─────────────────────────────────────────
-function openCam(tunnelId, cam) {
-  const t = tunnelById(tunnelId);
-  state.openCam = { tunnelId, cam };
+// 監視器 → 所屬區段（在隧道內就開隧道，否則開國道前方路段）
+function camSpec(cam) {
+  const dir = cam.dir ? dirGroup(cam.dir) : state.dir;
+  const t = config.tunnels.find((x) => cam.road.includes(x.road) && cam.km >= x.km[0] - 0.4 && cam.km <= x.km[1] + 0.4);
+  if (t) return { kind: 'tunnel', id: t.id, dir };
+  return { kind: 'road', road: cam.road, dir, km: cam.km };
+}
+
+function nearestPoint(cam) {
+  const dir = cam.dir ? dirGroup(cam.dir) : state.dir;
+  const pts = state.traffic?.roads?.[cam.road]?.dirs?.[dir] || [];
+  if (!pts.length) return null;
+  const p = pts.reduce((a, b) => (Math.abs(b.km - cam.km) < Math.abs(a.km - cam.km) ? b : a));
+  return Math.abs(p.km - cam.km) <= 3 ? { p, dir } : null;
+}
+
+function openCam(cam) {
+  const spec = camSpec(cam);
+  state.openCam = { cam, spec };
   $('#camModal').hidden = false;
   $('#cmTitle').textContent = `📷 ${cam.name}`;
-  $('#cmSub').textContent = `${t.roadShort} ${t.name}・${cam.dir ? dirLabel(t, cam.dir) : ''}・${cam.km?.toFixed?.(1) ?? ''}K`;
+  const r = state.traffic?.roads?.[cam.road];
+  $('#cmSub').textContent = `${r?.short || cam.road}・${cam.dir ? roadDirLabel(r, dirGroup(cam.dir)) : ''}・${Number.isFinite(cam.km) ? `${cam.km.toFixed(1)}K` : ''}`;
+  $('#cmOpenSection').textContent = spec.kind === 'tunnel' ? '查看整條隧道車道 ›' : `查看前方 ${AHEAD_KM} 公里車道 ›`;
   const view = $('#cmView');
   state.camRenderer?.stop(); state.camRenderer = null;
   clearInterval(state.camSnapTimer); state.camSnapTimer = null;
@@ -252,10 +380,9 @@ function openCam(tunnelId, cam) {
   if (cam.simulated || !cam.streamUrl) {
     const c = document.createElement('canvas');
     view.appendChild(c);
-    const local = localLanes(tunnelId, cam);
     state.camRenderer = new TunnelRenderer(c, {
-      lanes: fullLanes(t, local), levels: level, noLaneChange: !!t.noLaneChange, recommendLane: null, camera: true,
-      camLabel: `${cam.id} ${t.name} ${cam.km?.toFixed?.(1)}K`,
+      lanes: localSpeeds(cam), levels: level, noLaneChange: false, recommendLane: null, camera: true, openRoad: spec.kind !== 'tunnel',
+      camLabel: `${cam.name}`,
     });
     state.camRenderer.start();
   } else {
@@ -278,46 +405,47 @@ function openCam(tunnelId, cam) {
   updateCamLanes();
 }
 
-const fullLanes = (t, local) => Array.from({ length: laneCount(t, local) }, (_, i) => local.find((l) => l.laneId === i)?.speed ?? null);
-
-// 監視器附近（最近的偵測器）各車道車速
-function localLanes(tunnelId, cam) {
-  const dir = cam.dir || state.dir;
-  const d = dirData(tunnelId, dir);
-  const segs = d?.segments || [];
-  if (!segs.length) return (d?.lanes || []).map((l) => ({ laneId: l.laneId, speed: l.avgSpeed }));
-  const near = segs.reduce((a, b) => (Math.abs(b.km - cam.km) < Math.abs(a.km - cam.km) ? b : a));
-  return near.lanes.map((l) => ({ laneId: l.laneId, speed: Math.round(l.speed) })).sort((a, b) => a.laneId - b.laneId);
+function localSpeeds(cam) {
+  const np = nearestPoint(cam);
+  if (!np) return [null, null];
+  const n = Math.max(np.p.laneTotal || 2, ...np.p.lanes.map((l) => l.laneId + 1));
+  return Array.from({ length: n }, (_, i) => {
+    const l = np.p.lanes.find((x) => x.laneId === i);
+    return l ? Math.round(l.speed) : null;
+  });
 }
 
 function updateCamLanes() {
-  const { tunnelId, cam } = state.openCam;
-  const t = tunnelById(tunnelId);
-  const dir = cam.dir || state.dir;
-  const d = dirData(tunnelId, dir);
-  const local = localLanes(tunnelId, cam);
-  $('#cmLanes').innerHTML = laneCardsHtml(local.map((l) => ({ laneId: l.laneId, avgSpeed: l.speed })), null, laneCount(t, local));
-  const b = recBannerHtml(t, d);
-  $('#cmRec').className = `rec-banner small ${b.cls}`;
-  $('#cmRec').innerHTML = `<div style="font-weight:600;font-size:12px;opacity:.8;margin-bottom:2px">整條隧道（${dirLabel(t, dir)}）</div>${b.html}`;
-  state.camRenderer?.setLanes(fullLanes(t, local), null);
+  const { cam } = state.openCam;
+  const np = nearestPoint(cam);
+  if (np) {
+    const sum = summarize([np.p], np.p.laneTotal || 2);
+    $('#cmLanes').innerHTML = laneCardsHtml(sum.lanes, sum.recommend, sum.laneCount);
+    const b = recBannerHtml({ sum });
+    $('#cmRec').className = `rec-banner small ${b.cls}`;
+    $('#cmRec').innerHTML = `<div style="font-weight:600;font-size:12px;opacity:.8;margin-bottom:2px">監視器附近（${np.p.km.toFixed(1)}K 偵測器）</div>${b.html}`;
+  } else {
+    $('#cmLanes').innerHTML = '<div class="sub">附近沒有車道偵測器</div>';
+    $('#cmRec').className = 'rec-banner small same'; $('#cmRec').textContent = '附近沒有車道偵測器資料';
+  }
+  state.camRenderer?.setLanes(localSpeeds(cam), null);
 }
 
 function closeModal(m) {
   m.hidden = true;
-  if (m.id === 'tunnelModal') { state.tunnelRenderer?.stop(); state.tunnelRenderer = null; state.openTunnel = null; }
+  if (m.id === 'tunnelModal') { state.sectionRenderer?.stop(); state.sectionRenderer = null; state.openSpec = null; }
   if (m.id === 'camModal') { clearInterval(state.camSnapTimer); state.camSnapTimer = null; state.camRenderer?.stop(); state.camRenderer = null; state.openCam = null; $('#cmView').innerHTML = ''; }
 }
 
 // ── 語音播報（給乘客 / 免手持） ─────────────────────
 async function speak() {
-  const ids = state.dir === 'S' ? state.config.tripToYilan : [...state.config.tripToYilan].reverse();
+  const ids = state.dir === 'S' ? config.tripToYilan : [...config.tripToYilan].reverse();
   const parts = ids.map((id) => {
-    const t = tunnelById(id); const d = dirData(id);
+    const t = tunnelById(id); const d = state.traffic?.tunnels?.[id]?.[state.dir];
     if (!d?.lanes?.length) return `${t.name}沒有資料`;
-    const lv = level(avg(d.lanes));
-    const rec = d.recommend?.laneId == null ? '各車道差不多' : `建議走${laneName(d.recommend.laneId, laneCount(t, d.lanes))}`;
-    return `${t.name}，${lv?.label}，平均${avg(d.lanes)}公里，${rec}`;
+    const lv = level(d.avg);
+    const rec = d.recommend?.laneId == null ? '各車道差不多' : `建議走${laneName(d.recommend.laneId, d.laneCount)}`;
+    return `${t.name}，${lv?.label}，平均${d.avg}公里，${rec}`;
   });
   const text = `${state.dir === 'S' ? '往宜蘭' : '往台北'}隧道路況。${parts.join('。')}。`;
   try {

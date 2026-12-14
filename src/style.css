@@ -101,3 +101,11 @@ h1, h2, h3 { margin: 0; }
 .t-dot span { font-size: 12px; font-weight: 700; color: #fff; }
 .legend { display: flex; flex-direction: column; }
 @media (max-width: 600px) { .legend { flex-direction: row; gap: 8px; padding: 5px 8px; left: 10px; right: auto; font-size: 11px; } .legend span { display: none; } }
+
+.road-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.road-chip { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; background: var(--panel2); border: 1px solid var(--line); border-left: 4px solid var(--c); border-radius: 10px; padding: 6px 10px; min-width: 92px; }
+.road-chip b { font-size: 14px; }
+.road-chip span { font-size: 11px; color: var(--muted); }
+.locate-btn { position: fixed; z-index: 420; right: 10px; bottom: calc(46vh + 92px); width: 44px; height: 44px; border-radius: 50%; border: 2px solid #fff; background: #1d4ed8; font-size: 20px; box-shadow: 0 2px 8px #0008; }
+.sheet.collapsed ~ .locate-btn, body:has(.sheet.collapsed) .locate-btn { bottom: 150px; }
+@media (min-width: 900px) { .locate-btn, body:has(.sheet.collapsed) .locate-btn { bottom: 110px; } }

@@ -8,7 +8,7 @@ export default defineConfig({
     // 瀏覽器開發時代理高公局資料（App 內則由原生 HTTP 直連）
     proxy: {
       '/freeway': {
-        target: 'https://tisvcloud.freeway.gov.tw',
+        target: process.env.FREEWAY_TARGET || 'https://tisvcloud.freeway.gov.tw',
         changeOrigin: true,
         rewrite: (p) => p.replace(/^\/freeway/, ''),
       },

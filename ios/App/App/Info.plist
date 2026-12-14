@@ -75,5 +75,7 @@
 	</dict>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>顯示你附近國道路段的各車道車速</string>
 </dict>
 </plist>
