@@ -20,6 +20,7 @@
         <div class="sub"><span id="modeBadge" class="badge">載入中</span> <span id="updated">—</span></div>
       </div>
     </div>
+    <button class="icon-btn settings-btn" id="settingsBtn" title="設定">⚙</button>
     <div class="dir-toggle" role="tablist">
       <button data-dir="S" class="active">南下・東向</button>
       <button data-dir="N">北上・西向</button>
@@ -40,6 +41,8 @@
     <div id="tripList" class="trip-list"></div>
     <h3 class="sec">🛣 全台國道（點選移動地圖，再點路段看車道）</h3>
     <div id="roadChips" class="road-chips"></div>
+    <h3 class="sec">🛤 省道・快速公路（TDX）</h3>
+    <div id="hwChips" class="road-chips"></div>
     <h3 class="sec">國3 北二高隧道</h3>
     <div id="otherList" class="trip-list"></div>
     <p class="safety">⚠ 駕駛中請勿操作手機，請由乘客查看或使用語音播報。</p>
@@ -79,6 +82,32 @@
       <div class="rec-banner small" id="cmRec"></div>
       <div class="lane-cards compact" id="cmLanes"></div>
       <button class="primary" id="cmOpenSection">查看車道 ›</button>
+    </div>
+  </div>
+
+
+  <!-- 設定 -->
+  <div class="modal" id="settingsModal" hidden>
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <h2>⚙ 設定</h2>
+          <div class="sub">省道・快速公路資料來自交通部 TDX，需要免費金鑰</div>
+        </div>
+        <button class="close" data-close>✕</button>
+      </div>
+      <label class="st-row"><input type="checkbox" id="stEnabled" /> 顯示省道・快速公路車道車速</label>
+      <label class="st-label" for="stId">Client Id</label>
+      <input class="st-input" id="stId" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="貼上 TDX 的 Client Id" />
+      <label class="st-label" for="stSecret">Client Secret</label>
+      <input class="st-input" id="stSecret" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="貼上 TDX 的 Client Secret" />
+      <label class="st-row small"><input type="checkbox" id="stShow" /> 顯示 Secret</label>
+      <div class="st-actions">
+        <button class="secondary" id="stTest">測試連線</button>
+        <button class="primary" id="stSave">儲存</button>
+      </div>
+      <div class="st-result" id="stResult"></div>
+      <p class="sub">金鑰只存在這支手機，不會上傳。取得方式：tdx.transportdata.tw 註冊 → 會員中心 → API 金鑰。</p>
     </div>
   </div>
 

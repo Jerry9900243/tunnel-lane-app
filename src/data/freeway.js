@@ -48,7 +48,7 @@ const rawDir = (d) => String(d || '').trim().toUpperCase().charAt(0) || null;
 /** 方向分兩組：S 組 = 南下/東向（里程遞增），N 組 = 北上/西向（里程遞減） */
 export const dirGroup = (d) => (d === 'N' || d === 'W' ? 'N' : 'S');
 export const DIR_LABEL = { N: '北上', S: '南下', E: '東向', W: '西向' };
-export const roadShort = (name) => String(name || '').replace('國道', '國').replace('號', '');
+export const roadShort = (name) => String(name || '').replace('國道', '國').replace('號', '').replace(/^台(\d+\S*?)線$/, '台$1');
 
 /**
  * 判斷是否為主線偵測器（排除匝道）：
@@ -60,20 +60,17 @@ function idSaysMainline(vdId) {
   return !m || m[1].toUpperCase() === 'M';
 }
 
-/** 全台國道即時資料 */
-export async function getLiveData() {
-  const [vdDoc, liveDoc, cctvDoc] = await Promise.all([
-    fetchXml(URLS.vd, 6 * 3600e3),
-    fetchXml(URLS.vdLive, 50e3),
-    fetchXml(URLS.cctv, 6 * 3600e3),
-  ]);
-
+/**
+ * VD 靜態 + 即時 → 偵測點（高公局 XML 與 TDX JSON 欄位名稱相同，共用）
+ * opts.rampFilter：國道排除匝道（單車道鏈路 / 非 M 的 VDID）；省道不排除（很多路段單向只有 1 線）
+ */
+export function extractPoints(vds, lives, { rampFilter = true } = {}) {
   const vdMeta = new Map();
-  for (const vd of arr(vdDoc?.VDList?.VDs?.VD ?? vdDoc?.VDs?.VD)) {
+  for (const vd of arr(vds)) {
     const id = String(vd.VDID);
-    if (!idSaysMainline(id)) continue;
+    if (rampFilter && !idSaysMainline(id)) continue;
     const linkDir = new Map();
-    for (const l of arr(vd.DetectionLinks?.DetectionLink)) linkDir.set(String(l.LinkID), rawDir(l.RoadDirection));
+    for (const l of arr(vd.DetectionLinks?.DetectionLink ?? vd.DetectionLinks)) linkDir.set(String(l.LinkID), rawDir(l.RoadDirection));
     vdMeta.set(id, {
       road: String(vd.RoadName || '').trim(),
       km: parseMile(vd.LocationMile),
@@ -83,23 +80,23 @@ export async function getLiveData() {
       dir: rawDir(vd.RoadDirection),
     });
   }
-
   const points = [];
   let latest = null;
-  for (const live of arr(liveDoc?.VDLiveList?.VDLives?.VDLive ?? liveDoc?.VDLives?.VDLive)) {
+  for (const live of arr(lives)) {
     const meta = vdMeta.get(String(live.VDID));
-    if (!meta || String(live.Status) !== '0' || !meta.road || !Number.isFinite(meta.km)) continue;
+    if (!meta || String(live.Status) !== '0' || !meta.road) continue;
     if (live.DataCollectTime && (!latest || live.DataCollectTime > latest)) latest = live.DataCollectTime;
-    for (const lf of arr(live.LinkFlows?.LinkFlow)) {
+    for (const lf of arr(live.LinkFlows?.LinkFlow ?? live.LinkFlows)) {
       const dir = meta.linkDir.get(String(lf.LinkID)) || meta.dir;
-      const rawLanes = arr(lf.Lanes?.Lane);
-      if (!dir || rawLanes.length < 2) continue; // 單車道 = 匝道
+      const rawLanes = arr(lf.Lanes?.Lane ?? lf.Lanes);
+      if (!dir || !rawLanes.length) continue;
+      if (rampFilter && rawLanes.length < 2) continue; // 國道：單車道 = 匝道
       const lanes = [];
       for (const lane of rawLanes) {
         const id = num(lane.LaneID);
         const speed = num(lane.Speed);
         const occ = num(lane.Occupancy);
-        const vol = arr(lane.Vehicles?.Vehicle).reduce((s, v) => s + Math.max(0, num(v.Volume) || 0), 0);
+        const vol = arr(lane.Vehicles?.Vehicle ?? lane.Vehicles).reduce((s, v) => s + Math.max(0, num(v.Volume) || 0), 0);
         if (!Number.isFinite(id) || !Number.isFinite(speed) || speed < 0 || speed > 160) continue;
         if (speed === 0 && !(occ > 0)) continue; // 沒車而非停滯
         lanes.push({ laneId: id, speed, occupancy: Number.isFinite(occ) ? occ : null, volume: vol });
@@ -108,24 +105,38 @@ export async function getLiveData() {
       points.push({ vdId: String(live.VDID), road: meta.road, dir, km: meta.km, lat: meta.lat, lon: meta.lon, laneTotal: rawLanes.length, lanes });
     }
   }
+  return { points, latest };
+}
 
-  const cctvs = [];
-  for (const c of arr(cctvDoc?.CCTVList?.CCTVs?.CCTV ?? cctvDoc?.CCTVs?.CCTV)) {
+export function extractCctvs(list) {
+  return arr(list).map((c) => {
     const road = String(c.RoadName || '').trim();
-    const km = parseMile(c.LocationMile);
-    cctvs.push({
+    return {
       id: String(c.CCTVID),
       road,
       name: `${roadShort(road)} ${c.LocationMile || ''} ${c.RoadSection?.Start ? `${c.RoadSection.Start}-${c.RoadSection.End}` : ''}`.trim(),
-      km,
+      km: parseMile(c.LocationMile),
       dir: rawDir(c.RoadDirection),
       lat: num(c.PositionLat),
       lon: num(c.PositionLon),
       streamUrl: c.VideoStreamURL || null,
       imageUrl: c.VideoImageURL || null,
-    });
-  }
-  return buildResult(points, cctvs, latest);
+    };
+  });
+}
+
+/** 高公局：全台國道偵測點與監視器 */
+export async function getFreewayRaw() {
+  const [vdDoc, liveDoc, cctvDoc] = await Promise.all([
+    fetchXml(URLS.vd, 6 * 3600e3),
+    fetchXml(URLS.vdLive, 50e3),
+    fetchXml(URLS.cctv, 6 * 3600e3),
+  ]);
+  const { points, latest } = extractPoints(
+    vdDoc?.VDList?.VDs?.VD ?? vdDoc?.VDs?.VD,
+    liveDoc?.VDLiveList?.VDLives?.VDLive ?? liveDoc?.VDLives?.VDLive,
+  );
+  return { points, cctvs: extractCctvs(cctvDoc?.CCTVList?.CCTVs?.CCTV ?? cctvDoc?.CCTVs?.CCTV), latest };
 }
 
 /** 同一道路/方向，同一里程（±50m）的多支偵測器合併成一點 */
@@ -133,7 +144,7 @@ function mergePoints(list) {
   const out = [];
   for (const p of list) {
     const prev = out[out.length - 1];
-    if (prev && Math.abs(prev.km - p.km) < 0.05) {
+    if (prev && Number.isFinite(p.km) && Math.abs(prev.km - p.km) < 0.05) {
       const byId = new Map(prev.lanes.map((l) => [l.laneId, l]));
       for (const l of p.lanes) {
         const e = byId.get(l.laneId);
@@ -157,13 +168,14 @@ export function buildResult(points, cctvs, updatedAt) {
   const roads = {};
   for (const p of points) {
     const g = dirGroup(p.dir);
-    const r = (roads[p.road] ||= { name: p.road, short: roadShort(p.road), dirLabel: {}, dirs: { S: [], N: [] } });
+    const r = (roads[p.road] ||= { name: p.road, short: roadShort(p.road), kind: p.road.startsWith('國道') ? 'freeway' : 'highway', dirLabel: {}, dirs: { S: [], N: [] } });
     r.dirLabel[g] = DIR_LABEL[p.dir] || (g === 'S' ? '南下' : '北上');
     r.dirs[g].push(p);
   }
   for (const r of Object.values(roads)) {
-    r.dirs.S = mergePoints(r.dirs.S.sort((a, b) => a.km - b.km));
-    r.dirs.N = mergePoints(r.dirs.N.sort((a, b) => b.km - a.km));
+    const fin = (x) => (Number.isFinite(x) ? x : 1e9);
+    r.dirs.S = mergePoints(r.dirs.S.sort((a, b) => fin(a.km) - fin(b.km)));
+    r.dirs.N = mergePoints(r.dirs.N.sort((a, b) => fin(b.km) - fin(a.km)));
   }
 
   const tunnels = {};
@@ -210,6 +222,7 @@ export function summarize(segments, laneHint = 2, noLaneChange = false) {
 function recommend(lanes, hint) {
   if (!lanes.length) return null;
   const count = Math.max(hint, ...lanes.map((l) => l.laneId + 1));
+  if (count <= 1) return { laneId: null, diff: 0, text: '此路段單向只有 1 個車道' };
   if (lanes.length < 2) return { laneId: null, diff: 0, text: `目前只有「${laneName(lanes[0].laneId, count)}」有偵測資料，無法比較` };
   const best = lanes.reduce((a, b) => (b.avgSpeed > a.avgSpeed ? b : a));
   const worst = lanes.reduce((a, b) => (b.avgSpeed < a.avgSpeed ? b : a));

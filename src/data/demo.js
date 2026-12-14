@@ -1,5 +1,4 @@
 // 示範模式：無法連到高公局時，產生全台國道的模擬車流（走同一套資料流程）
-import { buildResult } from './freeway.js';
 
 // 主要國道概略路線（[緯度, 經度, 里程]）
 const ROADS = [
@@ -8,6 +7,10 @@ const ROADS = [
   { name: '國道5號', lanes: 2, dirs: ['S', 'N'], path: [[25.045, 121.62, 0], [25.016, 121.643, 5], [24.983, 121.676, 9.5], [24.937, 121.712, 15], [24.848, 121.795, 28], [24.76, 121.76, 40], [24.67, 121.78, 54]] },
   { name: '國道2號', lanes: 3, dirs: ['E', 'W'], path: [[25.08, 121.23, 0], [25.02, 121.30, 10], [25.00, 121.32, 20]] },
   { name: '國道6號', lanes: 2, dirs: ['E', 'W'], path: [[24.05, 120.70, 0], [24.00, 120.85, 18], [23.97, 120.97, 37]] },
+  // 省道 / 快速公路（TDX）
+  { name: '台61線', lanes: 2, hw: true, step: 4, dirs: ['S', 'N'], path: [[25.17, 121.40, 0], [25.05, 121.17, 30], [24.85, 120.93, 65], [24.55, 120.70, 105], [24.25, 120.52, 150], [23.95, 120.35, 190]] },
+  { name: '台64線', lanes: 2, hw: true, step: 1.5, dirs: ['E', 'W'], path: [[25.15, 121.42, 0], [25.08, 121.47, 8], [25.03, 121.50, 14], [25.00, 121.52, 19]] },
+  { name: '台9線', lanes: 1, hw: true, step: 3, dirs: ['S', 'N'], path: [[24.93, 121.53, 20], [24.88, 121.63, 32], [24.80, 121.73, 48], [24.75, 121.75, 60]] },
 ];
 
 // 壅塞熱點：[道路, 方向組, 起km, 迄km, 各車道基準速度]
@@ -20,6 +23,9 @@ const HOT = [
   ['國道1號', 'S', 45, 60, [58, 49, 41]],
   ['國道1號', 'S', 170, 185, [45, 38, 22]],
   ['國道3號', 'S', 50, 62, [62, 55, 47]],
+  ['台64線', 'W', 6, 15, [28, 41]],
+  ['台61線', 'N', 25, 45, [52, 64]],
+  ['台9線', 'S', 30, 40, [35]],
 ];
 
 const wave = (t, seed) => Math.sin(t / 97 + seed) * 6 + Math.sin(t / 23 + seed * 3) * 3;
@@ -35,17 +41,19 @@ function at(path, km) {
   return path[0];
 }
 
-export function getDemoData() {
+export function getDemoRaw({ includeHighway = true } = {}) {
   const t = Date.now() / 1000;
   const points = [];
   const cctvs = [];
   ROADS.forEach((road, ri) => {
+    if (road.hw && !includeHighway) return;
     const len = road.path[road.path.length - 1][2];
     road.dirs.forEach((dir, di) => {
       const g = dir === 'N' || dir === 'W' ? 'N' : 'S';
-      for (let km = 0.7; km < len; km += road.name === '國道5號' ? 1 : 2) {
-        const hot = HOT.find((h) => h[0] === road.name && h[1] === g && km >= h[2] && km <= h[3]);
-        const base = hot ? hot[4] : Array.from({ length: road.lanes }, (_, i) => 92 - i * 6);
+      for (let km = road.path[0][2] + 0.7; km < len; km += road.step || (road.name === '國道5號' ? 1 : 2)) {
+        const hot = HOT.find((h) => h[0] === road.name && (h[1] === g || h[1] === dir) && km >= h[2] && km <= h[3]);
+        const top = road.hw ? 70 : 92;
+        const base = hot ? hot[4] : Array.from({ length: road.lanes }, (_, i) => top - i * 6);
         const [lat, lon] = at(road.path, km);
         const off = g === 'S' ? -0.0008 : 0.0008;
         points.push({
@@ -57,15 +65,15 @@ export function getDemoData() {
           }),
         });
       }
-      for (let km = 1.5; km < len; km += road.name === '國道5號' ? 3 : 12) {
+      for (let km = road.path[0][2] + 1.5; km < len; km += road.name === '國道5號' ? 3 : 12) {
         const [lat, lon] = at(road.path, km);
         cctvs.push({
           id: `DEMO-CAM-${ri}-${dir}-${km}`, road: road.name,
-          name: `${road.name.replace('國道', '國').replace('號', '')} ${Math.floor(km)}K+${String(Math.round((km % 1) * 1000)).padStart(3, '0')}`,
+          name: `${road.name.replace('國道', '國').replace('號', '').replace('線', '')} ${Math.floor(km)}K+${String(Math.round((km % 1) * 1000)).padStart(3, '0')}`,
           km, dir, lat: lat + (g === 'S' ? -0.002 : 0.002), lon, streamUrl: null, imageUrl: null, simulated: true,
         });
       }
     });
   });
-  return buildResult(points, cctvs, new Date().toISOString());
+  return { points, cctvs };
 }
