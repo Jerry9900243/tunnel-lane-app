@@ -110,6 +110,14 @@
         <button class="secondary" id="aaTest">🔊 測試播報（背景跑 10 分鐘）</button>
         <p class="sub">車機畫面：手機 Android Auto 設定 → 點「版本」10 下開啟開發人員模式 → 右上角 ⋮「開發人員設定」→ 勾「未知來源」，車機 App 清單就會出現「隧道車道」。</p>
       </div>
+      <h3 class="sec">🚧 事件原始資料（協助確認封閉車道）</h3>
+      <p class="sub">高公局即時事件（事故、施工、散落物…）。「阻斷代碼」每一碼代表哪個車道還在確認中：找有 1 的事件，對照「高速公路1968」App 同一筆事件寫的是哪個車道（例如「內側車道」），兩邊截圖或按「複製全部」貼給開發者。</p>
+      <div class="st-actions">
+        <button class="secondary" id="incLoad">載入目前事件</button>
+        <button class="secondary" id="incCopy" hidden>複製全部</button>
+      </div>
+      <div class="st-result" id="incStatus"></div>
+      <div class="inc-list" id="incList"></div>
       <h3 class="sec">🛤 省道・快速公路（TDX）</h3>
       <label class="st-row"><input type="checkbox" id="stEnabled" /> 顯示省道・快速公路車道車速</label>
       <label class="st-label" for="stId">Client Id</label>

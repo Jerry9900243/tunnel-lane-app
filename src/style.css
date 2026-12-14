@@ -137,3 +137,9 @@ video { width: 100%; height: 100%; object-fit: cover; display: block; }
 .aa-item span { flex: 1; }
 .aa-item.ok { color: #86efac; }
 .aa-item button { border: 0; background: #2563eb; color: #fff; border-radius: 8px; padding: 6px 10px; font-weight: 700; font-size: 13px; }
+
+.inc-list { display: grid; gap: 6px; margin: 6px 0 12px; max-height: 320px; overflow: auto; }
+.inc-item { font-size: 13px; line-height: 1.5; padding: 6px 8px; border-radius: 8px; background: rgba(148,163,184,.1); border-left: 4px solid #64748b; }
+.inc-item.has { border-left-color: #ef4444; background: rgba(239,68,68,.12); }
+.inc-item code { font-size: 14px; font-weight: 700; letter-spacing: .08em; }
+.inc-item .muted, .inc-list .muted { color: var(--muted); font-size: 12px; }

@@ -1,6 +1,7 @@
 // 行車模式：定位 → 判斷所在國道/省道與方向 → 前方壅塞時推播建議車道
 import { summarize, laneName } from './data/freeway.js';
 import { SPEED_ZONES, zoneEnds, zoneApplies } from './data/speedzones.js';
+import { isHazard } from './data/incidents.js';
 
 const MATCH_RADIUS_KM = 0.5;   // 距離偵測點 500m 內才算在這條路上
 const AHEAD_KM = 5;            // 看前方幾公里
@@ -12,6 +13,8 @@ const SLOW_SCAN_KM = 3;        // 往前找降速點的範圍
 const SLOW_MIN_DIFF = 8;       // 「明顯」比較順的車道：至少快 8 km/h
 const ZONE_LEAD_KM = 0.3;      // 區間測速：進入前 300 公尺播報
 const REPEAT_SAME_MS = 8 * 60e3;
+const INCIDENT_SCAN_KM = 8;      // 前方幾公里內的事故／施工顯示在畫面上
+const INCIDENT_SPEAK_KM = 2.5;   // 前方 2.5 公里內語音提醒（每個事件一次）
 
 const rad = (d) => (d * Math.PI) / 180;
 export function distKm(a, b) {
@@ -256,7 +259,21 @@ export function aheadAdvice(traffic, tunnels, m, loc) {
       }
     }
   }
-  return { sum, busy, inJam, minLane, tunnel, slow, zone, inZone, curKm, startKm: start.km, endKm: segs[segs.length - 1].km };
+  // 前方事件（事故、施工、散落物、故障車…）：同一條路、同方向，取最近的一個
+  let incident = null;
+  if (Number.isFinite(curKm)) {
+    for (const e of traffic.incidents || []) {
+      if (e.road !== m.road.name || e.group !== m.dir || !isHazard(e)) continue;
+      const lo = Math.min(e.fromKm, e.toKm ?? e.fromKm), hi = Math.max(e.fromKm, e.toKm ?? e.fromKm);
+      const entry = m.dir === 'S' ? lo : hi, exit = m.dir === 'S' ? hi : lo;
+      const dEntry = ahead(entry), dExit = ahead(exit);
+      let cand = null;
+      if (dEntry > 0 && dEntry <= INCIDENT_SCAN_KM) cand = { e, dist: dEntry, inside: false };
+      else if (dEntry <= 0 && dExit >= -0.1) cand = { e, dist: 0, inside: true, left: Math.max(0, dExit) };
+      if (cand && (!incident || cand.dist < incident.dist)) incident = cand;
+    }
+  }
+  return { sum, busy, inJam, minLane, tunnel, slow, zone, inZone, incident, curKm, startKm: start.km, endKm: segs[segs.length - 1].km };
 }
 
 const fmtDist = (km) => (km >= 1 ? `${km.toFixed(1)} 公里` : `${Math.max(100, Math.round(km * 10) * 100)} 公尺`);
@@ -290,6 +307,21 @@ export class Notifier {
           title: `前方 ${fmtDist(dist)} 區間測速：全長 ${len.toFixed(1)} 公里，限速 ${z.limit}`,
           body: `${z.name}（${short} ${dirLabel}）區間平均速率執法，請保持 ${z.limit} km/h 以下。`,
           speech: `前方${fmtDist(dist)}，區間測速，全長${len.toFixed(1)}公里，限速${z.limit}`,
+        };
+      }
+    }
+
+    // 1b. 前方事故／施工／散落物（安全相關，不受間隔限制；每個事件只提醒一次）
+    if (adv.incident && !adv.incident.inside && adv.incident.dist <= INCIDENT_SPEAK_KM) {
+      const { e, dist } = adv.incident;
+      if (once(`I|${e.id}`, 60 * 60e3)) {
+        this.lastAt = now;
+        const what = e.name || e.type || '事件';
+        const range = e.toKm != null && Math.abs(e.toKm - e.fromKm) > 0.05 ? `${Math.min(e.fromKm, e.toKm).toFixed(1)}–${Math.max(e.fromKm, e.toKm).toFixed(1)}K` : `${e.fromKm.toFixed(1)}K`;
+        return {
+          title: `前方 ${fmtDist(dist)} ${what}，請減速注意`,
+          body: `${short} ${dirLabel} ${range}・${e.type || what}${e.location ? `（${e.location}）` : ''}。`,
+          speech: `前方${fmtDist(dist)}有${what}，請減速注意`,
         };
       }
     }

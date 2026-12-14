@@ -9,6 +9,7 @@ import { summarize, dirGroup } from './data/freeway.js';
 import { getTdxSettings, saveTdxSettings, testTdx } from './data/tdx.js';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { matchRoad, aheadAdvice, Notifier, looksDriving, RoadLock, GpsFilter } from './driving.js';
+import { getIncidents } from './data/incidents.js';
 const gpsFilter = new GpsFilter();
 const roadLock = new RoadLock();
 
@@ -435,8 +436,34 @@ function initAuto() {
   document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('#settingsModal').hidden) renderAutoStatus(); });
 }
 
+// 事件原始資料：列出高公局即時事件與阻斷車道原始代碼（給使用者對照 1968 App，確認每一碼代表的車道）
+function initIncidents() {
+  let lines = [];
+  $('#incLoad').addEventListener('click', async () => {
+    $('#incStatus').textContent = '載入中…';
+    const r = await getIncidents({ force: true });
+    const list = [...r.list].filter((e) => !e.ended).sort((a, b) => (/1/.test(b.blockage) - /1/.test(a.blockage)) || a.road.localeCompare(b.road, 'zh-Hant') || a.fromKm - b.fromKm);
+    const withLane = list.filter((e) => /1/.test(e.blockage)).length;
+    $('#incStatus').textContent = r.error && !list.length ? `❌ 讀取失敗：${r.error}` : `✅ 共 ${list.length} 筆事件，其中 ${withLane} 筆有阻斷車道代碼（${new Date().toLocaleTimeString('zh-TW', { hour12: false })}）`;
+    const short = (road) => road.replace('國道', '國').replace('號', '');
+    const km = (e) => (e.toKm != null && Math.abs(e.toKm - e.fromKm) > 0.05 ? `${e.fromKm.toFixed(1)}→${e.toKm.toFixed(1)}K` : `${e.fromKm.toFixed(1)}K`);
+    lines = list.map((e) => `${short(e.road)} ${e.dirLabel} ${km(e)}｜${e.name || e.type}｜阻斷代碼 ${e.blockageRaw || '（空）'}${e.location ? `｜${e.location}` : ''}｜${e.time}｜ID ${e.id}`);
+    $('#incList').innerHTML = list.slice(0, 80).map((e) => `<div class="inc-item ${/1/.test(e.blockage) ? 'has' : ''}">
+      <div><b>${esc(short(e.road))} ${esc(e.dirLabel)} ${esc(km(e))}</b>　${esc(e.name || e.type)}${e.location ? `<span class="muted">（${esc(e.location)}）</span>` : ''}</div>
+      <div>阻斷代碼 <code>${esc(e.blockageRaw || '（空）')}</code><span class="muted">　${esc(e.time)}</span></div></div>`).join('') || '<div class="muted">目前沒有事件</div>';
+    $('#incCopy').hidden = !lines.length;
+  });
+  $('#incCopy').addEventListener('click', async () => {
+    const text = `高公局事件原始資料（${new Date().toLocaleString('zh-TW', { hour12: false })}）\n` + lines.join('\n');
+    try { await navigator.clipboard.writeText(text); $('#incCopy').textContent = '✅ 已複製'; }
+    catch { $('#incCopy').textContent = '❌ 無法複製'; }
+    setTimeout(() => { $('#incCopy').textContent = '複製全部'; }, 2000);
+  });
+}
+
 function initSettings() {
   initAuto();
+  initIncidents();
   $('#settingsBtn').addEventListener('click', openSettings);
   $('#stShow').addEventListener('change', (e) => { $('#stSecret').type = e.target.checked ? 'text' : 'password'; });
   const read = () => ({ enabled: $('#stEnabled').checked, clientId: $('#stId').value.trim(), clientSecret: $('#stSecret').value.trim() });

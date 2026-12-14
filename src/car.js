@@ -10,6 +10,7 @@ import { TunnelRenderer } from './tunnel-renderer.js';
 import { config, getTraffic } from './data/index.js';
 import { matchRoad, aheadAdvice, Notifier, looksDriving, distKm, RoadLock, GpsFilter } from './driving.js';
 import { SpeedLimits } from './speedlimit.js';
+import { isHazard } from './data/incidents.js';
 import { level, laneName, esc, tunnelById, roadDirLabel, getSection } from './shared.js';
 
 const N = window.LaneNative || null;
@@ -551,6 +552,14 @@ function renderMap() {
   }
   const tg = state.tunnelLayer;
   tg.clearLayers();
+  // 事故／施工／散落物位置（依里程換算到道路線上）
+  for (const e of tr.incidents || []) {
+    if (!isHazard(e) || e.group !== state.dir) continue;
+    const ll = kmToLatLng(tr, e.road, e.group, e.fromKm);
+    if (!ll) continue;
+    const icon = /施工/.test(e.name + e.type) ? '🚧' : /事故|故障/.test(e.name + e.type) ? '🚨' : '⚠';
+    L.marker(ll, { interactive: false, zIndexOffset: 500, icon: L.divIcon({ className: '', html: `<span class="inc-pin">${icon}</span>`, iconSize: [0, 0] }) }).addTo(tg);
+  }
   if (z < 11) return;
   for (const t of config.tunnels) {
     const d = tr.tunnels?.[t.id]?.[state.dir];
@@ -562,6 +571,25 @@ function renderMap() {
       L.marker(mid, { interactive: false, icon: L.divIcon({ className: '', html: `<span class="t-lbl">${esc(t.name)} ${d?.avg ?? '–'}</span>`, iconSize: [0, 0] }) }).addTo(tg);
     }
   }
+}
+
+// 道路里程 → 地圖座標（在偵測點之間線性內插）
+function kmToLatLng(tr, road, dir, km) {
+  const pts = tr.roads?.[road]?.dirs?.[dir];
+  if (!pts?.length || !Number.isFinite(km)) return null;
+  let best = null;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i], b = pts[i + 1];
+    if (![a.km, b.km, a.lat, b.lat].every(Number.isFinite)) continue;
+    const lo = Math.min(a.km, b.km), hi = Math.max(a.km, b.km);
+    if (km >= lo && km <= hi && hi - lo < 8) {
+      const f = hi > lo ? (km - a.km) / (b.km - a.km) : 0;
+      return [a.lat + (b.lat - a.lat) * f, a.lon + (b.lon - a.lon) * f];
+    }
+    const d = Math.min(Math.abs(km - a.km), Math.abs(km - b.km));
+    if (d < 1 && (!best || d < best.d)) best = { d, ll: Math.abs(km - a.km) < Math.abs(km - b.km) ? [a.lat, a.lon] : [b.lat, b.lon] };
+  }
+  return best?.ll || null;
 }
 
 function pick(spec) {
@@ -709,6 +737,12 @@ function renderMain() {
     ta.textContent = adv.inZone
       ? `📷 區間測速中・限速 ${zz.z.limit}・剩 ${zz.left.toFixed(1)} 公里`
       : `📷 ${Math.max(100, Math.round(zz.dist * 10) * 100)} 公尺後 區間測速・全長 ${zz.len.toFixed(1)} 公里・限速 ${zz.z.limit}`;
+  } else if (adv?.incident && (adv.incident.inside || adv.incident.dist <= 5)) {
+    const { e, dist, inside } = adv.incident;
+    const what = e.name || e.type || '事件';
+    const icon = /施工/.test(what + e.type) ? '🚧' : /事故|故障/.test(what + e.type) ? '🚨' : '⚠';
+    setCls(ta, 'tunnel-ahead incident'); fadeShow(ta); ta.style.removeProperty('--c');
+    setText(ta, inside ? `${icon} 目前在${what}路段・請減速注意` : `${icon} ${dist >= 1 ? `${dist.toFixed(1)} 公里` : `${Math.max(100, Math.round(dist * 10) * 100)} 公尺`}後 ${what}・請減速注意`);
   } else if (adv?.slow && adv.slow.dist <= 3) {
     const s = adv.slow;
     setCls(ta, 'tunnel-ahead warn'); fadeShow(ta); ta.style.removeProperty('--c');
