@@ -1,0 +1,12 @@
+{
+  "appId": "tw.tunnellane.app",
+  "appName": "隧道車道",
+  "webDir": "dist",
+  "android": {
+    "allowMixedContent": true
+  },
+  "plugins": {
+    "CapacitorHttp": { "enabled": true },
+    "SplashScreen": { "launchAutoHide": true }
+  }
+}

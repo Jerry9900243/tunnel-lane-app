@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">隧道車道</string>
+    <string name="title_activity_main">隧道車道</string>
+    <string name="package_name">tw.tunnellane.app</string>
+    <string name="custom_url_scheme">tw.tunnellane.app</string>
+</resources>

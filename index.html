@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b1220" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>北部隧道即時車道</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="./icon-192.png" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img class="logo" src="./icon.svg" alt="" width="34" height="34" />
+      <div>
+        <h1>北部隧道即時車道</h1>
+        <div class="sub"><span id="modeBadge" class="badge">載入中</span> <span id="updated">—</span></div>
+      </div>
+    </div>
+    <div class="dir-toggle" role="tablist">
+      <button data-dir="S" class="active">南下 / 往宜蘭</button>
+      <button data-dir="N">北上 / 往台北</button>
+    </div>
+  </header>
+
+  <div id="map"></div>
+
+  <div class="legend" id="legend"></div>
+
+  <section class="sheet" id="sheet">
+    <div class="sheet-handle" id="sheetHandle"></div>
+    <div class="sheet-head">
+      <h2 id="tripTitle">🚗 去宜蘭：國5 隧道車道建議</h2>
+      <button class="icon-btn" id="speakBtn" title="語音播報">🔊 播報</button>
+    </div>
+    <div id="tripList" class="trip-list"></div>
+    <h3 class="sec">國3 北二高隧道</h3>
+    <div id="otherList" class="trip-list"></div>
+    <p class="safety">⚠ 駕駛中請勿操作手機，請由乘客查看或使用語音播報。</p>
+  </section>
+
+  <!-- 隧道詳情 -->
+  <div class="modal" id="tunnelModal" hidden>
+    <div class="modal-card wide">
+      <div class="modal-head">
+        <div>
+          <h2 id="tmTitle"></h2>
+          <div class="sub" id="tmSub"></div>
+        </div>
+        <button class="close" data-close>✕</button>
+      </div>
+      <div class="rec-banner" id="tmRec"></div>
+      <canvas id="tmCanvas" class="tunnel-canvas"></canvas>
+      <div class="lane-cards" id="tmLanes"></div>
+      <h3 class="sec">隧道內各路段車速（依行車方向）</h3>
+      <div class="heat" id="tmHeat"></div>
+      <h3 class="sec">隧道監視器</h3>
+      <div class="cam-strip" id="tmCams"></div>
+    </div>
+  </div>
+
+  <!-- 監視器 -->
+  <div class="modal" id="camModal" hidden>
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <h2 id="cmTitle"></h2>
+          <div class="sub" id="cmSub"></div>
+        </div>
+        <button class="close" data-close>✕</button>
+      </div>
+      <div class="cam-view" id="cmView"></div>
+      <div class="rec-banner small" id="cmRec"></div>
+      <div class="lane-cards compact" id="cmLanes"></div>
+      <button class="primary" id="cmOpenTunnel">查看整條隧道車道 ›</button>
+    </div>
+  </div>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
