@@ -205,6 +205,8 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
         root.requestLayout();
         root.invalidate();
         ytShown = true;
+        // 路況畫面被蓋住：暫停車道動畫，把效能讓給 YouTube
+        if (engine != null) engine.eval("window.__car&&window.__car.hidden&&window.__car.hidden(true)");
     }
 
     private void hideYouTube() {
@@ -213,6 +215,7 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
         root.requestLayout();
         root.invalidate();
         ytShown = false;
+        engine.eval("window.__car&&window.__car.hidden&&window.__car.hidden(false)");
     }
 
     @Override

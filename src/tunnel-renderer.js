@@ -85,16 +85,20 @@ export class TunnelRenderer {
   start() {
     if (this.running) return;
     this.running = true;
+    // maxFps：車機上限制每秒張數，省下 CPU 給地圖與觸控；頁面看不到時（paused / 背景）不畫
+    const minGap = this.opts.maxFps ? 1000 / this.opts.maxFps - 2 : 0;
     const loop = (t) => {
       if (!this.running) return;
+      this.raf = requestAnimationFrame(loop);
+      if (this.paused || document.hidden || (minGap && this.last && t - this.last < minGap)) { if (this.paused || document.hidden) this.last = 0; return; }
       const dt = this.last ? Math.min(0.1, (t - this.last) / 1000) : 0;
       this.last = t;
       this.step(dt);
       this.draw(t);
-      this.raf = requestAnimationFrame(loop);
     };
     this.raf = requestAnimationFrame(loop);
   }
+  pause(on) { this.paused = !!on; }
   stop() { this.running = false; cancelAnimationFrame(this.raf); window.removeEventListener('resize', this._onResize); }
 
   step(dt) {

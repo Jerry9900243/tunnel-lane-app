@@ -70,12 +70,30 @@ function zoomBy(dz) {
   else state.map.setZoom(state.map.getZoom() + dz);
 }
 
+// 內容沒變就不改 DOM（避免每秒重排版造成卡頓）
+const _html = new WeakMap();
+function setHtml(el, html) { if (_html.get(el) === html) return false; _html.set(el, html); el.innerHTML = html; return true; }
+function setText(el, t) { if (el.textContent !== t) el.textContent = t; }
+
 // ── 給原生端呼叫的介面 ───────────────────────────────
 window.__car = {
   // 車機上未被系統按鈕遮住的區域（CSS px）
   // 車機的系統按鈕會浮在地圖上方；版面不跟著縮（否則點一下畫面整個變小）
   area() {},
-  scroll(dx, dy) { if (!state.map) return; setFollow(false); state.map.panBy([dx, dy], { animate: false }); },
+  // 拖曳事件很密：累積起來，每一個畫面只移動一次地圖
+  scroll(dx, dy) {
+    if (!state.map) return;
+    if (state.follow) setFollow(false);
+    state.panX = (state.panX || 0) + dx; state.panY = (state.panY || 0) + dy;
+    if (state.panRaf) return;
+    state.panRaf = requestAnimationFrame(() => {
+      state.panRaf = 0;
+      const x = state.panX, y = state.panY; state.panX = state.panY = 0;
+      if (x || y) state.map.panBy([x, y], { animate: false });
+    });
+  },
+  // YouTube 蓋在上面時，原生端通知暫停車道動畫（把效能讓給影片）
+  hidden(on) { state.hiddenByNative = !!on; syncAnim(); },
   scale(x, y, f) {
     if (!state.map || !f) return;
     if (state.follow) { zoomBy(Math.log2(f)); return; }
@@ -133,6 +151,7 @@ async function refresh() {
   state.refreshing = true;
   try {
     state.traffic = await getTraffic({ forceDemo: FORCE_DEMO });
+    state.trafficSeq = (state.trafficSeq || 0) + 1;
     evaluate();
     if (MODE === 'car') { renderMap(); renderPanel(); }
   } catch (e) {
@@ -314,20 +333,41 @@ function showAlert({ title, body }) {
 function renderMap() {
   const tr = state.traffic, map = state.map;
   if (!tr || !map) return;
-  const g = state.roadLayer;
-  g.clearLayers();
   const z = map.getZoom();
   const w = z >= 15 ? 7 : z >= 13 ? 9 : z >= 11 ? 6 : 4;
   const op = z >= 15 ? 0.6 : 0.95;
+  // 只有資料、方向或線寬級距改變時才重畫（縮放、跟車時不必每次重建）
+  const key = `${state.trafficSeq}|${state.dir}|${w}|${op}|${z >= 11}|${z >= 12}`;
+  if (key === state.mapKey) return;
+  state.mapKey = key;
+  const g = state.roadLayer;
+  g.clearLayers();
+  const nearestVd = (run, ll) => {
+    let best = run[0], bd = Infinity;
+    for (const p of run) { const d = (p.lat - ll.lat) ** 2 + (p.lon - ll.lng) ** 2; if (d < bd) { bd = d; best = p; } }
+    return best.vdId;
+  };
   for (const r of Object.values(tr.roads || {})) {
     const pts = r.dirs[state.dir];
     const hw = r.kind === 'highway';
+    // 相鄰、同顏色的路段合併成一條線（圖層數大減，地圖移動更順）
+    let run = null, runColor = null;
+    const flush = () => {
+      if (run && run.length > 1) {
+        const pr = run;
+        L.polyline(pr.map((p) => [p.lat, p.lon]), { renderer: state.canvasRenderer, color: runColor, weight: hw ? w * 0.8 : w, opacity: op, lineCap: 'round', lineJoin: 'round' })
+          .addTo(g).on('click', (e) => pick({ kind: 'road', road: r.name, dir: state.dir, vdId: nearestVd(pr, e.latlng) }));
+      }
+      run = null;
+    };
     for (let i = 0; i < pts.length - 1; i++) {
       const a = pts[i], b = pts[i + 1];
-      if (!Number.isFinite(a.lat) || !Number.isFinite(b.lat) || !Number.isFinite(a.km) || !Number.isFinite(b.km) || Math.abs(a.km - b.km) > (hw ? 6 : 4)) continue;
-      L.polyline([[a.lat, a.lon], [b.lat, b.lon]], { renderer: state.canvasRenderer, color: level(a.avg)?.color || '#64748b', weight: hw ? w * 0.8 : w, opacity: op, lineCap: 'round' })
-        .addTo(g).on('click', () => pick({ kind: 'road', road: r.name, dir: state.dir, vdId: a.vdId }));
+      if (!Number.isFinite(a.lat) || !Number.isFinite(b.lat) || !Number.isFinite(a.km) || !Number.isFinite(b.km) || Math.abs(a.km - b.km) > (hw ? 6 : 4)) { flush(); continue; }
+      const color = level(a.avg)?.color || '#64748b';
+      if (run && color === runColor && run[run.length - 1] === a) run.push(b);
+      else { flush(); run = [a, b]; runColor = color; }
     }
+    flush();
     if (z < 11) continue;
     for (const p of pts) {
       if (!Number.isFinite(p.lat) || r.kind !== 'highway') continue;
@@ -381,9 +421,13 @@ function currentSpec() {
   return null;
 }
 
+// 車道動畫只在看得到時才跑（YouTube 蓋住、切到路段／隧道清單時暫停）
+function syncAnim() { state.renderer?.pause(state.hiddenByNative || state.tab !== 'main'); }
+
 function renderPanel() {
   if (MODE !== 'car' || !$('#panel')) return;
   $('#backAuto').hidden = !state.manual;
+  syncAnim();
   if (state.tab === 'main') { $('#viewMain').hidden = false; $('#viewList').hidden = true; renderMain(); }
   else { $('#viewMain').hidden = true; $('#viewList').hidden = false; state.tab === 'road' ? renderRoadList() : renderTunnelList(); renderHeader(); }
 }
@@ -394,8 +438,8 @@ function renderHeader(sec) {
   const m = state.match;
   if (!spec) {
     rb.textContent = '—'; rb.className = 'road-badge none';
-    $('#hTitle').textContent = state.loc ? '尚未行駛在國道／省道上' : '定位中…';
-    $('#hSub').textContent = state.loc ? '點地圖彩色路段或「隧道」查看路況' : '等待 GPS 訊號';
+    setText($('#hTitle'), state.loc ? '尚未行駛在國道／省道上' : '定位中…');
+    setHtml($('#hSub'), state.loc ? '點地圖彩色路段或「隧道」查看路況' : '等待 GPS 訊號');
     return;
   }
   const road = spec.kind === 'tunnel' ? tunnelById(spec.id)?.road : spec.road;
@@ -404,10 +448,10 @@ function renderHeader(sec) {
   rb.className = `road-badge ${r?.kind === 'highway' ? 'hw' : ''}`;
   if (!sec) sec = state.traffic ? getSection(state.traffic, spec, state.dir) : null;
   const title = sec?.title?.replace(/^\S+\s/, '') || '';
-  $('#hTitle').textContent = state.manual ? `${title}（查看中）` : title;
+  setText($('#hTitle'), state.manual ? `${title}（查看中）` : title);
   const lv = level(sec?.sum?.avg);
   const kmh = state.loc?.speed != null && !state.manual && m ? `・時速 ${Math.round(state.loc.speed * 3.6)}` : '';
-  $('#hSub').innerHTML = sec ? `${spec.kind === 'tunnel' ? '隧道全段' : '前方 5 公里'}・<b style="--c:${lv?.color || '#fff'}">${lv?.label || '無資料'} ${sec.sum.avg ?? '–'} km/h</b>${kmh}` : '';
+  setHtml($('#hSub'), sec ? `${spec.kind === 'tunnel' ? '隧道全段' : '前方 5 公里'}・<b style="--c:${lv?.color || '#fff'}">${lv?.label || '無資料'} ${sec.sum.avg ?? '–'} km/h</b>${kmh}` : '');
 }
 
 function renderMain() {
@@ -419,15 +463,15 @@ function renderMain() {
     empty.hidden = false;
     if (state.loc) {
       const kmh = state.loc.speed != null ? Math.round(state.loc.speed * 3.6) : null;
-      empty.innerHTML = `<div class="speedo"><b>${kmh ?? '–'}</b><span>km/h</span></div>
-        <div class="speedo-sub">目前不在國道／省道上<br>開上國道後自動顯示前方車道車速</div>`;
+      setHtml(empty, `<div class="speedo"><b>${kmh ?? '–'}</b><span>km/h</span></div>
+        <div class="speedo-sub">目前不在國道／省道上<br>開上國道後自動顯示前方車道車速</div>`);
     } else {
-      empty.innerHTML = !state.traffic ? '載入路況中…' : `等待 GPS 定位…${diagHtml()}`;
+      setHtml(empty, !state.traffic ? '載入路況中…' : `等待 GPS 定位…${diagHtml()}`);
     }
     $('#rec').hidden = !!state.loc; $('#laneRow').hidden = !!state.loc;
     state.renderer?.stop(); state.renderer = null; state.rendererKey = '';
-    $('#rec').className = 'rec same'; $('#rec').textContent = '—';
-    $('#laneRow').innerHTML = '';
+    $('#rec').className = 'rec same'; setText($('#rec'), '—');
+    setHtml($('#laneRow'), '');
     $('#tunnelAhead').hidden = true;
     return;
   }
@@ -437,23 +481,25 @@ function renderMain() {
   const n = sec.sum.laneCount || Math.max(2, ...lanes.map((l) => l.laneId + 1));
   const speeds = Array.from({ length: n }, (_, i) => lanes.find((l) => l.laneId === i)?.avgSpeed ?? null);
   const rec = sec.sum.recommend;
-  const key = `${JSON.stringify(spec)}|${n}|${sec.openRoad}|${sec.noLaneChange}`;
+  // 沿路前進時偵測點會一直換，不要因此重建動畫（會閃一下、也耗效能）
+  const key = `${spec.kind}|${spec.kind === 'tunnel' ? spec.id : spec.road}|${spec.dir}|${n}|${sec.openRoad}|${sec.noLaneChange}`;
   if (key !== state.rendererKey || !state.renderer) {
     state.renderer?.stop();
-    state.renderer = new TunnelRenderer($('#lanesCv'), { lanes: speeds, levels: level, noLaneChange: sec.noLaneChange, recommendLane: rec?.laneId ?? null, openRoad: sec.openRoad });
+    state.renderer = new TunnelRenderer($('#lanesCv'), { lanes: speeds, levels: level, noLaneChange: sec.noLaneChange, recommendLane: rec?.laneId ?? null, openRoad: sec.openRoad, maxFps: 30 });
+    syncAnim();
     state.renderer.start();
     state.rendererKey = key;
   } else state.renderer.setLanes(speeds, rec?.laneId ?? null);
 
   const recEl = $('#rec');
-  if (!rec) { recEl.className = 'rec same'; recEl.textContent = '此路段目前沒有車道資料'; }
-  else if (rec.laneId == null) { recEl.className = 'rec same'; recEl.textContent = `➖ ${rec.text}`; }
-  else { recEl.className = `rec ${sec.noLaneChange ? 'warn' : ''}`; recEl.textContent = `✅ 建議 ${laneName(rec.laneId, n)}（+${rec.diff}）`; }
+  if (!rec) { recEl.className = 'rec same'; setText(recEl, '此路段目前沒有車道資料'); }
+  else if (rec.laneId == null) { recEl.className = 'rec same'; setText(recEl, `➖ ${rec.text}`); }
+  else { recEl.className = `rec ${sec.noLaneChange ? 'warn' : ''}`; setText(recEl, `✅ 建議 ${laneName(rec.laneId, n)}（+${rec.diff}）`); }
 
-  $('#laneRow').innerHTML = speeds.map((s, i) => {
+  setHtml($('#laneRow'), speeds.map((s, i) => {
     const lv = level(s);
     return `<div class="lane ${rec?.laneId === i ? 'rec-l' : ''}" style="--c:${lv?.color || '#64748b'}"><div class="n">${laneName(i, n)}</div><div class="s">${s ?? '–'}<small> ${lv?.label || ''}</small></div></div>`;
-  }).join('');
+  }).join(''));
 
   // 前方隧道提醒
   const ta = $('#tunnelAhead');
@@ -467,17 +513,17 @@ function renderMain() {
   } else if (adv?.slow && adv.slow.dist <= 3) {
     const s = adv.slow;
     ta.hidden = false; ta.className = 'tunnel-ahead warn'; ta.style.removeProperty('--c');
-    ta.textContent = `⚠ ${s.dist >= 1 ? `${s.dist.toFixed(1)} 公里` : `${Math.round(s.dist * 10) * 100} 公尺`}後車流變慢（${s.sum.avg}）・建議${laneName(s.sum.recommend.laneId, s.sum.laneCount)}`;
+    setText(ta, `⚠ ${s.dist >= 1 ? `${s.dist.toFixed(1)} 公里` : `${Math.round(s.dist * 10) * 100} 公尺`}後車流變慢（${s.sum.avg}）・建議${laneName(s.sum.recommend.laneId, s.sum.laneCount)}`);
   } else if (adv?.tunnel) {
     const { t, dist, d } = adv.tunnel;
     ta.hidden = false; ta.className = 'tunnel-ahead warn'; ta.style.removeProperty('--c');
-    ta.textContent = `⚠ ${dist.toFixed(1)} 公里後 ${t.name}・禁止變換車道：請先換到${d.recommend.laneId != null ? laneName(d.recommend.laneId, d.laneCount) : '任一車道'}`;
+    setText(ta, `⚠ ${dist.toFixed(1)} 公里後 ${t.name}・禁止變換車道：請先換到${d.recommend.laneId != null ? laneName(d.recommend.laneId, d.laneCount) : '任一車道'}`);
   } else {
     const nt = !state.manual && state.match ? nextTunnels(state.match, 20)[0] : null;
     if (nt) {
       const lv = level(nt.d?.avg);
       ta.hidden = false; ta.className = 'tunnel-ahead'; ta.style.setProperty('--c', lv?.color || '#64748b');
-      ta.textContent = `${nt.dist > 0.2 ? `前方 ${nt.dist.toFixed(1)} 公里` : "目前在"} ${nt.t.name}・${lv?.label || '無資料'} ${nt.d?.avg ?? '–'} km/h${nt.d?.recommend?.laneId != null ? `・建議${laneName(nt.d.recommend.laneId, nt.d.laneCount)}` : ''}`;
+      setText(ta, `${nt.dist > 0.2 ? `前方 ${nt.dist.toFixed(1)} 公里` : "目前在"} ${nt.t.name}・${lv?.label || '無資料'} ${nt.d?.avg ?? '–'} km/h${nt.d?.recommend?.laneId != null ? `・建議${laneName(nt.d.recommend.laneId, nt.d.laneCount)}` : ''}`);
     } else ta.hidden = true;
   }
 }
@@ -504,7 +550,7 @@ function renderRoadList() {
   if (spec?.kind === 'road') { road = spec.road; dir = spec.dir; startVd = spec.vdId; }
   else if (spec?.kind === 'tunnel') { road = tunnelById(spec.id).road; dir = spec.dir || state.dir; }
   const r = tr?.roads?.[road];
-  if (!r) { el.innerHTML = '<div class="hint">開上國道／省道，或在地圖上點一個路段後，這裡會列出前方 20 公里每個偵測點的各車道車速。</div>'; return; }
+  if (!r) { setHtml(el, '<div class="hint">開上國道／省道，或在地圖上點一個路段後，這裡會列出前方 20 公里每個偵測點的各車道車速。</div>'); return; }
   const pts = r.dirs[dir];
   let i = startVd ? pts.findIndex((p) => p.vdId === startVd) : 0;
   if (spec?.kind === 'tunnel') { const t = tunnelById(spec.id); i = Math.max(0, pts.findIndex((p) => (dir === 'S' ? p.km >= t.km[0] - 2 : p.km <= t.km[1] + 2))); }
@@ -517,7 +563,7 @@ function renderRoadList() {
     rows.push(p);
     if (rows.length >= 30) break;
   }
-  el.innerHTML = `<div class="hint">${esc(r.short)} ${esc(roadDirLabel(r, dir))}・點一列查看該處前方 5 公里</div>` + rows.map((p) => {
+  const html = `<div class="hint">${esc(r.short)} ${esc(roadDirLabel(r, dir))}・點一列查看該處前方 5 公里</div>` + rows.map((p) => {
     const lv = level(p.avg);
     const bars = [...p.lanes].sort((a, b) => a.laneId - b.laneId).map((l) => `<i style="--c:${level(l.speed)?.color || '#475569'}"></i>`).join('');
     return `<button class="row ${p.vdId === startVd ? 'cur' : ''}" data-vd="${esc(p.vdId)}" style="--c:${lv?.color || '#64748b'}">
@@ -525,6 +571,7 @@ function renderRoadList() {
       <span class="bars">${bars}</span>
       <span class="av">${p.avg ?? '–'}<small>${lv?.label || ''}</small></span></button>`;
   }).join('');
+  if (!setHtml(el, html)) return;
   el.querySelectorAll('.row').forEach((b) => b.addEventListener('click', () => pick({ kind: 'road', road, dir, vdId: b.dataset.vd })));
 }
 
@@ -544,7 +591,7 @@ function renderTunnelList() {
     const ids = state.dir === 'S' ? config.tripToYilan : [...config.tripToYilan].reverse();
     items = [...ids.map(tunnelById), ...config.tunnels.filter((t) => !config.tripToYilan.includes(t.id))].map((t) => ({ t, dir: state.dir, dist: null }));
   }
-  el.innerHTML = items.map(({ t, dir, dist }) => {
+  const html = items.map(({ t, dir, dist }) => {
     const d = tr?.tunnels?.[t.id]?.[dir];
     const lv = level(d?.avg);
     const rec = d?.recommend?.laneId != null ? `建議${laneName(d.recommend.laneId, d.laneCount)}` : d?.recommend ? '各車道差不多' : '無資料';
@@ -552,6 +599,7 @@ function renderTunnelList() {
       <span class="nm"><b>${esc(t.name)}${t.noLaneChange ? ' ⚠' : ''}</b><span>${esc(t.roadShort)} ${t.dirs?.[dir] || ''}${dist != null ? `・${dist > 0 ? `${dist.toFixed(1)} 公里後` : '目前位置'}` : ''}・${rec}</span></span>
       <span class="av">${d?.avg ?? '–'}<small>${lv?.label || ''}</small></span></button>`;
   }).join('');
+  if (!setHtml(el, html)) return;
   el.querySelectorAll('.row').forEach((b) => b.addEventListener('click', () => pick({ kind: 'tunnel', id: b.dataset.id, dir: b.dataset.dir })));
 }
 
