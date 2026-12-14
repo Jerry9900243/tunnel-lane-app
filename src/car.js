@@ -5,6 +5,7 @@
 import 'leaflet/dist/leaflet.css';
 import './car.css';
 import L from 'leaflet';
+import 'leaflet-rotate';
 import { TunnelRenderer } from './tunnel-renderer.js';
 import { config, getTraffic } from './data/index.js';
 import { matchRoad, aheadAdvice, Notifier, looksDriving, distKm } from './driving.js';
@@ -26,6 +27,7 @@ const state = {
   map: null, roadLayer: null, tunnelLayer: null, carMarker: null, canvasRenderer: null,
   renderer: null, rendererKey: '',
   voice: localStorage.getItem('car-voice') !== '0',
+  northUp: localStorage.getItem('car-north') === '1', zoomBias: 0, bearing: 0,
 };
 const notifier = new Notifier();
 
@@ -62,6 +64,12 @@ function installNativeFetch() {
   };
 }
 
+function zoomBy(dz) {
+  if (!state.map) return;
+  if (state.follow) { state.zoomBias = Math.max(-5, Math.min(2.5, state.zoomBias + dz)); followView(); renderMap(); }
+  else state.map.setZoom(state.map.getZoom() + dz);
+}
+
 // ── 給原生端呼叫的介面 ───────────────────────────────
 window.__car = {
   // 車機上未被系統按鈕遮住的區域（CSS px）
@@ -70,13 +78,14 @@ window.__car = {
   scroll(dx, dy) { if (!state.map) return; setFollow(false); state.map.panBy([dx, dy], { animate: false }); },
   scale(x, y, f) {
     if (!state.map || !f) return;
+    if (state.follow) { zoomBy(Math.log2(f)); return; }
     const r = $('#map').getBoundingClientRect();
     const pt = L.point(x - r.left, y - r.top);
     state.map.setZoomAround(state.map.containerPointToLatLng(pt), state.map.getZoom() + Math.log2(f), { animate: false });
   },
   cmd(name) {
-    if (name === 'zoomIn') state.map?.zoomIn(1);
-    else if (name === 'zoomOut') state.map?.zoomOut(1);
+    if (name === 'zoomIn') zoomBy(1);
+    else if (name === 'zoomOut') zoomBy(-1);
     else if (name === 'recenter') { state.manual = null; setFollow(true); renderPanel(); }
     else if (name === 'voice') toggleVoice();
     return state.voice ? 'on' : 'off';
@@ -188,16 +197,21 @@ const dirName = (d) => {
 
 function initUi() {
   const canvasRenderer = L.canvas({ padding: 0.3, tolerance: 14 });
-  const map = L.map('map', { zoomControl: false, attributionControl: true, renderer: canvasRenderer, zoomSnap: 0, zoomDelta: 1, inertia: false });
-  const nlsc = L.tileLayer('https://wmts.nlsc.gov.tw/wmts/EMAP/default/GoogleMapsCompatible/{z}/{y}/{x}', { maxZoom: 19, attribution: '© 內政部國土測繪中心' }).addTo(map);
+  const map = L.map('map', {
+    zoomControl: false, attributionControl: true, renderer: canvasRenderer, zoomSnap: 0, zoomDelta: 1, inertia: false,
+    rotate: true, bearing: 0, rotateControl: false, touchRotate: false, shiftKeyRotate: false,
+  });
+  // 512px 圖磚 + zoomOffset -1：地圖上的路名字放大一倍，車機上比較看得清楚
+  const big = { tileSize: 512, zoomOffset: -1, maxZoom: 20, maxNativeZoom: 20 };
+  const nlsc = L.tileLayer('https://wmts.nlsc.gov.tw/wmts/EMAP/default/GoogleMapsCompatible/{z}/{y}/{x}', { ...big, attribution: '© 內政部國土測繪中心' }).addTo(map);
   let tileErrors = 0;
   nlsc.on('tileerror', () => {
     if (++tileErrors !== 6) return;
     map.removeLayer(nlsc);
-    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(map);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { ...big, attribution: '© OpenStreetMap' }).addTo(map);
   });
   map.setView([25.0, 121.6], 10);
-  state.map = map; state.canvasRenderer = canvasRenderer;
+  state.map = map; state.canvasRenderer = canvasRenderer; window.__map = map;
   state.roadLayer = L.layerGroup().addTo(map);
   state.tunnelLayer = L.layerGroup().addTo(map);
   map.on('dragstart', () => setFollow(false));
@@ -210,6 +224,13 @@ function initUi() {
   $('#dirBtn').addEventListener('click', () => { state.dir = state.dir === 'S' ? 'N' : 'S'; $('#dirBtn').textContent = dirName(state.dir); renderMap(); renderPanel(); });
   $('#alert').addEventListener('click', () => { $('#alert').hidden = true; });
   $('#dirBtn').textContent = dirName(state.dir);
+  $('#northBtn').addEventListener('click', () => {
+    state.northUp = !state.northUp;
+    localStorage.setItem('car-north', state.northUp ? '1' : '0');
+    renderNorth();
+    if (state.follow) followView(); else if (state.northUp) state.map.setBearing(0);
+  });
+  renderNorth();
   renderVoice();
   renderPanel();
 }
@@ -217,7 +238,36 @@ function initUi() {
 function setFollow(on) {
   state.follow = on;
   $('#followBtn').hidden = on || !state.loc;
-  if (on && state.loc) state.map.setView([state.loc.lat, state.loc.lon], Math.max(state.map.getZoom(), 13), { animate: false });
+  if (on) { state.zoomBias = 0; followView(); }
+}
+
+function renderNorth() {
+  const b = $('#northBtn');
+  if (b) b.textContent = state.northUp ? '🧭 北方朝上' : '🧭 車頭朝上';
+}
+
+// 導航視角：依車速自動縮放、車頭朝上、車子放在地圖下方看得到前方
+function followView() {
+  const loc = state.loc, map = state.map;
+  if (!loc || !map) return;
+  const kmh = loc.speed != null ? loc.speed * 3.6 : 0;
+  const z = Math.max(12, Math.min(19.5, (kmh < 30 ? 17.6 : kmh < 70 ? 17 : kmh < 100 ? 16.5 : 16.2) + state.zoomBias));
+  // 方向：車速夠快才更新，並做平滑
+  if (loc.heading != null && kmh > 8) {
+    const diff = ((loc.heading - state.bearing + 540) % 360) - 180;
+    state.bearing = (state.bearing + diff * 0.6 + 360) % 360;
+  }
+  // up = 畫面上方朝向的地理方位；leaflet-rotate 的 bearing 是順時針旋轉地圖，所以設成 -up
+  const up = state.northUp ? 0 : state.bearing;
+  const want = (360 - up) % 360;
+  if (Math.abs(((map.getBearing() - want + 540) % 360) - 180) > 0.5) map.setBearing(want);
+  // 車子放在地圖高度約 72% 處（前方多看一點）
+  const h = map.getSize().y;
+  const mpp = (156543.03392 * Math.cos((loc.lat * Math.PI) / 180)) / 2 ** z;
+  const d = h * 0.22 * mpp;
+  const r = (up * Math.PI) / 180;
+  const center = [loc.lat + (d * Math.cos(r)) / 111320, loc.lon + (d * Math.sin(r)) / (111320 * Math.cos((loc.lat * Math.PI) / 180))];
+  map.setView(center, z, { animate: false });
 }
 
 function setTab(tab) {
@@ -255,14 +305,15 @@ function renderMap() {
   const g = state.roadLayer;
   g.clearLayers();
   const z = map.getZoom();
-  const w = z >= 13 ? 9 : z >= 11 ? 6 : 4;
+  const w = z >= 15 ? 7 : z >= 13 ? 9 : z >= 11 ? 6 : 4;
+  const op = z >= 15 ? 0.6 : 0.95;
   for (const r of Object.values(tr.roads || {})) {
     const pts = r.dirs[state.dir];
     const hw = r.kind === 'highway';
     for (let i = 0; i < pts.length - 1; i++) {
       const a = pts[i], b = pts[i + 1];
       if (!Number.isFinite(a.lat) || !Number.isFinite(b.lat) || !Number.isFinite(a.km) || !Number.isFinite(b.km) || Math.abs(a.km - b.km) > (hw ? 6 : 4)) continue;
-      L.polyline([[a.lat, a.lon], [b.lat, b.lon]], { renderer: state.canvasRenderer, color: level(a.avg)?.color || '#64748b', weight: hw ? w * 0.8 : w, opacity: 0.95, lineCap: 'round' })
+      L.polyline([[a.lat, a.lon], [b.lat, b.lon]], { renderer: state.canvasRenderer, color: level(a.avg)?.color || '#64748b', weight: hw ? w * 0.8 : w, opacity: op, lineCap: 'round' })
         .addTo(g).on('click', () => pick({ kind: 'road', road: r.name, dir: state.dir, vdId: a.vdId }));
     }
     if (z < 11) continue;
@@ -297,17 +348,16 @@ function updateCarMarker() {
   const loc = state.loc, map = state.map;
   if (!loc || !map) return;
   const ll = [loc.lat, loc.lon];
-  const rot = loc.heading ?? 0;
-  const html = `<div class="car-pos"><svg viewBox="0 0 34 34" style="transform:rotate(${rot}deg)"><circle cx="17" cy="17" r="15" fill="#1d4ed8" stroke="#fff" stroke-width="3"/><path d="M17 6 L25 25 L17 21 L9 25 Z" fill="#fff"/></svg></div>`;
   if (!state.carMarker) {
+    const html = '<div class="car-pos"><svg viewBox="0 0 34 34"><circle cx="17" cy="17" r="15" fill="#1d4ed8" stroke="#fff" stroke-width="3"/><path d="M17 6 L25 25 L17 21 L9 25 Z" fill="#fff"/></svg></div>';
     state.carMarker = L.marker(ll, { interactive: false, zIndexOffset: 1000, icon: L.divIcon({ className: '', html, iconSize: [34, 34], iconAnchor: [17, 17] }) }).addTo(map);
-    setFollow(true);
-  } else {
-    state.carMarker.setLatLng(ll);
-    const svg = state.carMarker.getElement()?.querySelector('svg');
-    if (svg) svg.style.transform = `rotate(${rot}deg)`;
-    if (state.follow) map.panTo(ll, { animate: false });
-  }
+    state.follow = true;
+  } else state.carMarker.setLatLng(ll);
+  if (state.follow) followView();
+  // 箭頭方向 = 行進方向 − 地圖旋轉角
+  const rot = ((loc.heading ?? state.bearing) + (map.getBearing?.() || 0) + 360) % 360;
+  const svg = state.carMarker.getElement()?.querySelector('svg');
+  if (svg) svg.style.transform = `rotate(${rot}deg)`;
   $('#followBtn').hidden = state.follow;
 }
 
