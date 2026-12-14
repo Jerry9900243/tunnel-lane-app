@@ -35,6 +35,9 @@ public class YouTubePanel extends FrameLayout {
         d = getResources().getDisplayMetrics().density;
         setBackgroundColor(BG);
 
+        web = new WebView(ctx);
+        YtWeb.configure(web);
+        web.setBackgroundColor(BG);
         LinearLayout col = new LinearLayout(ctx);
         col.setOrientation(LinearLayout.VERTICAL);
         LinearLayout bar = new LinearLayout(ctx);
@@ -52,9 +55,6 @@ public class YouTubePanel extends FrameLayout {
         bar.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         col.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, px(52)));
 
-        web = new WebView(ctx);
-        YtWeb.configure(web);
-        web.setBackgroundColor(BG);
         web.setWebChromeClient(new WebChromeClient() {
             @Override
             public void onShowCustomView(View view, CustomViewCallback cb) {
