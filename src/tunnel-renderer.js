@@ -156,7 +156,7 @@ export class TunnelRenderer {
     ctx.drawImage(this.bg, 0, 0);
     ctx.restore();
 
-    // 建議車道／封閉車道的地面光帶（在車子下面，呼吸）
+    // 路面層：建議車道的流動呼吸箭頭、封閉車道紅色光帶（都在車子下面，車子從上面開過）
     if (!this.opts.camera) this.drawLaneBands(t);
 
     // 車輛（由遠而近）
@@ -168,7 +168,7 @@ export class TunnelRenderer {
       this.drawCar(this.laneX(i) + car.jitter, car);
     }
 
-    // 浮在車子上方的建議箭頭（綠色、依序往前亮＋呼吸）與封閉車道紅色 ✕（閃爍）
+    // 封閉車道紅色 ✕（浮在車子上方、閃爍）
     if (!this.opts.camera) this.drawLaneSignals(t);
 
     // 近處車道速度標籤
@@ -617,20 +617,43 @@ export class TunnelRenderer {
   // 呼吸：0..1，週期約 1.6 秒
   breath(t, period = 1600, phase = 0) { return 0.5 + 0.5 * Math.sin(((t / period) + phase) * Math.PI * 2); }
 
+  // 路面層（畫在車子下面）：建議車道的流動箭頭、封閉車道的紅色光帶
   drawLaneBands(t) {
     const n = this.speeds.length;
     const rec = this.opts.recommendLane;
     const closed = this.closed || new Set();
     for (let i = 0; i < n; i++) {
+      if (!closed.has(i)) continue;
       const lx = this.laneX(i), hw = LANE_W / 2 - 0.15;
-      if (closed.has(i)) {
-        const a = 0.18 + 0.22 * this.breath(t, 900);
-        this.quad([lx - hw, 0.012, Z_NEAR], [lx + hw, 0.012, Z_NEAR], [lx + hw, 0.012, 110], [lx - hw, 0.012, 110], `rgba(239,68,68,${a.toFixed(3)})`);
-      } else if (i === rec) {
-        const a = 0.12 + 0.2 * this.breath(t);
-        this.quad([lx - hw, 0.012, Z_NEAR], [lx + hw, 0.012, Z_NEAR], [lx + hw, 0.012, 110], [lx - hw, 0.012, 110], `rgba(34,197,94,${a.toFixed(3)})`);
-      }
+      const a = 0.18 + 0.22 * this.breath(t, 900);
+      this.quad([lx - hw, 0.012, Z_NEAR], [lx + hw, 0.012, Z_NEAR], [lx + hw, 0.012, 110], [lx - hw, 0.012, 110], `rgba(239,68,68,${a.toFixed(3)})`);
     }
+    if (rec == null || rec >= n || closed.has(rec)) return;
+    // 綠色箭頭：寬 2.8m（比車道 3.6m 窄、比車 1.8～2.5m 寬），一直往前流動，整體呼吸閃爍
+    const lx = this.laneX(rec);
+    const SP = 14, LEN = 6, SPEED = 9;                 // 間距 14m、箭頭長 6m、每秒往前 9m
+    const off = ((t / 1000) * SPEED) % SP;
+    const glow = 0.5 + 0.5 * this.breath(t, 1500);     // 呼吸 0.5～1
+    for (let z = 4 + off; z < 75; z += SP) {
+      const fade = Math.max(0, Math.min(1, (75 - z) / 30)) * Math.min(1, (z - 3) / 3);
+      if (fade <= 0.02) continue;
+      const a = glow * fade;
+      this.roadArrow(lx, z, LEN, 2.8, 1.05, `rgba(34,197,94,${(0.35 * a).toFixed(3)})`, 0.35);  // 外光暈
+      this.roadArrow(lx, z, LEN, 2.8, 1.05, `rgba(74,222,128,${(0.9 * a).toFixed(3)})`, 0);      // 本體
+      this.roadArrow(lx, z, LEN, 2.8, 1.05, `rgba(220,252,231,${(0.55 * a).toFixed(3)})`, -0.32); // 亮芯
+    }
+  }
+
+  // 路面上的箭頭（世界座標）：z = 箭尾，len 長度，headW 箭頭寬，shaftW 箭身寬；grow 正值往外擴（光暈）、負值往內縮（亮芯）
+  roadArrow(x, z, len, headW, shaftW, color, grow) {
+    const { ctx } = this;
+    const hl = len * 0.42;                               // 箭頭部分長度
+    const sw = Math.max(0.1, shaftW / 2 + grow), hw = Math.max(0.2, headW / 2 + grow * 1.4);
+    const z0 = z - Math.max(0, grow), z1 = z + len - hl, z2 = z + len + Math.max(0, grow) * 1.6;
+    const pts = [[x - sw, z0], [x + sw, z0], [x + sw, z1], [x + hw, z1], [x, z2], [x - hw, z1], [x - sw, z1]];
+    ctx.beginPath();
+    pts.forEach(([px, pz], k) => { const [sx, sy] = this.P(px, 0.02, Math.max(Z_NEAR + 0.2, pz)); k ? ctx.lineTo(sx, sy) : ctx.moveTo(sx, sy); });
+    ctx.closePath(); ctx.fillStyle = color; ctx.fill();
   }
 
   drawLaneSignals(t) {
@@ -640,24 +663,6 @@ export class TunnelRenderer {
     const closed = this.closed || new Set();
     ctx.save();
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-    // 綠色雙層 V 形箭頭，浮在約 1.8m 高，近→遠依序點亮（像往前流動）
-    if (rec != null && rec < n && !closed.has(rec)) {
-      const lx = this.laneX(rec);
-      const base = 0.55 + 0.45 * this.breath(t);
-      const zs = [11, 19, 30];
-      zs.forEach((z, k) => {
-        const wave = this.breath(t, 1200, -k * 0.22);
-        const a = Math.min(1, base * (0.35 + 0.65 * wave));
-        const [cx, cy] = this.P(lx, 1.8, z);
-        const [ex] = this.P(lx + LANE_W * 0.36, 1.8, z);
-        const w = ex - cx, h = w * 0.62;
-        const lw = Math.max(2, w * 0.24);
-        const path = () => { ctx.beginPath(); ctx.moveTo(cx - w, cy + h * 0.5); ctx.lineTo(cx, cy - h * 0.5); ctx.lineTo(cx + w, cy + h * 0.5); };
-        path(); ctx.strokeStyle = `rgba(0,0,0,${(0.35 * a).toFixed(3)})`; ctx.lineWidth = lw + 4; ctx.stroke();
-        path(); ctx.strokeStyle = `rgba(74,222,128,${(0.35 * a).toFixed(3)})`; ctx.lineWidth = lw * 2.4; ctx.stroke();
-        path(); ctx.strokeStyle = `rgba(187,247,208,${a.toFixed(3)})`; ctx.lineWidth = lw; ctx.stroke();
-      });
-    }
     // 封閉車道：紅色 ✕ 閃爍呼吸（近、中、遠三個）
     for (const i of closed) {
       if (i < 0 || i >= n) continue;

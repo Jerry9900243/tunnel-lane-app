@@ -742,11 +742,16 @@ function renderMain() {
     const what = e.name || e.type || '事件';
     const icon = /施工/.test(what + e.type) ? '🚧' : /事故|故障/.test(what + e.type) ? '🚨' : '⚠';
     setCls(ta, 'tunnel-ahead incident'); fadeShow(ta); ta.style.removeProperty('--c');
-    setText(ta, inside ? `${icon} 目前在${what}路段・請減速注意` : `${icon} ${dist >= 1 ? `${dist.toFixed(1)} 公里` : `${Math.max(100, Math.round(dist * 10) * 100)} 公尺`}後 ${what}・請減速注意`);
+    setText(ta, inside ? `${icon} 目前在${what}路段・請減速注意` : `${icon} ${fmtAhead(dist)}後 ${what}・請減速注意`);
   } else if (adv?.slow && adv.slow.dist <= 3) {
     const s = adv.slow;
     setCls(ta, 'tunnel-ahead warn'); fadeShow(ta); ta.style.removeProperty('--c');
-    setText(ta, `⚠ ${s.dist >= 1 ? `${s.dist.toFixed(1)} 公里` : `${Math.round(s.dist * 10) * 100} 公尺`}後車流變慢（${s.sum.avg}）・建議${laneName(s.sum.recommend.laneId, s.sum.laneCount)}`);
+    // 「內側降到 45・建議中線/外側」：最慢車道與速度差不多的好車道
+    const ls = [...s.sum.lanes].sort((a, b) => a.avgSpeed - b.avgSpeed);
+    const best = ls[ls.length - 1].avgSpeed;
+    const good = ls.filter((l) => l.avgSpeed >= best - 3 && l.avgSpeed >= ls[0].avgSpeed + 8).sort((a, b) => a.laneId - b.laneId);
+    const nm = (id) => laneName(id, s.sum.laneCount).replace('車道', '');
+    setText(ta, `⚠ ${fmtAhead(s.dist)}後 ${nm(ls[0].laneId)}降到 ${ls[0].avgSpeed}・建議${good.map((l) => nm(l.laneId)).join('/') || nm(s.sum.recommend.laneId)}`);
   } else if (adv?.tunnel) {
     const { t, dist, d } = adv.tunnel;
     setCls(ta, 'tunnel-ahead warn'); fadeShow(ta); ta.style.removeProperty('--c');
@@ -836,6 +841,9 @@ function placeBadge() {
   const tf = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) scale(${sc.toFixed(4)})`;
   if (b.style.transform !== tf) b.style.transform = tf;
 }
+
+// 距離文字：0.95 公里以上用「x.x 公里」，以下用「x00 公尺」（避免出現「1000 公尺」）
+function fmtAhead(km) { return km >= 0.95 ? `${km.toFixed(1)} 公里` : `${Math.max(100, Math.round(km * 10) * 100)} 公尺`; }
 
 function nextTunnels(m, maxKm) {
   const km = m.point.km;

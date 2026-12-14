@@ -8,7 +8,7 @@ const AHEAD_KM = 5;            // 看前方幾公里
 const TUNNEL_LOOKAHEAD_KM = 8; // 前方幾公里內有「禁止變換車道」隧道就提前提醒
 const MIN_SPEED_KMH = 25;      // 車速低於此（且非壅塞路段）不視為在國道上行駛
 const MIN_NOTIFY_GAP_MS = 90e3;
-const SLOW_LEAD_KM = 0.8;      // 前方車流降速：提前 800 公尺播報
+const SLOW_LEAD_KM = 1.0;      // 前方車流降速：提前 1 公里播報
 const SLOW_SCAN_KM = 3;        // 往前找降速點的範圍
 const SLOW_MIN_DIFF = 8;       // 「明顯」比較順的車道：至少快 8 km/h
 const ZONE_LEAD_KM = 0.3;      // 區間測速：進入前 300 公尺播報
@@ -225,7 +225,10 @@ export function aheadAdvice(traffic, tunnels, m, loc) {
       const d = ahead(p.km);
       if (d <= 0.1 || d > SLOW_SCAN_KM) continue;
       const pMin = p.lanes.length ? Math.min(...p.lanes.map((l) => l.speed)) : null;
-      if (!(p.avg < 60 || (pMin != null && pMin < 40))) continue;
+      const pMax = p.lanes.length ? Math.max(...p.lanes.map((l) => l.speed)) : null;
+      // 變慢：平均 < 60、或有車道 < 40、或「有車道 < 70 且跟最快車道差 12 以上」（例如內線突然降速、其他車道還順）
+      const laneGap = pMin != null && pMin < 70 && pMax - pMin >= 12;
+      if (!(p.avg < 60 || (pMin != null && pMin < 40) || laneGap)) continue;
       const tail = pts.filter((q) => Number.isFinite(q.km) && ahead(q.km) >= d - 0.01 && ahead(q.km) <= d + 2);
       const s2 = summarize(tail.length ? tail : [p], hint);
       if (s2.recommend?.laneId != null && s2.recommend.diff >= SLOW_MIN_DIFF) slow = { dist: d, point: p, sum: s2 };
@@ -276,7 +279,7 @@ export function aheadAdvice(traffic, tunnels, m, loc) {
   return { sum, busy, inJam, minLane, tunnel, slow, zone, inZone, incident, curKm, startKm: start.km, endKm: segs[segs.length - 1].km };
 }
 
-const fmtDist = (km) => (km >= 1 ? `${km.toFixed(1)} 公里` : `${Math.max(100, Math.round(km * 10) * 100)} 公尺`);
+const fmtDist = (km) => (km >= 0.95 ? `${km.toFixed(1)} 公里` : `${Math.max(100, Math.round(km * 10) * 100)} 公尺`);
 
 /** 決定要不要推播（避免重複轟炸） */
 export class Notifier {
@@ -341,16 +344,25 @@ export class Notifier {
       }
     }
 
-    // 3. 前方約 800 公尺車流降速，且有明顯較順的車道 → 提前播報
+    // 3. 前方約 1 公里車流降速，且有明顯較順的車道 → 提前播報
+    //    說出「最慢車道降到多少」和「建議車道（速度差不多的一起列）大約多快」。
+    //    （GPS 分不出目前在哪個車道，所以把各車道情況講清楚讓駕駛自己判斷）
     if (adv.slow && adv.slow.dist <= SLOW_LEAD_KM + 0.05) {
       const { dist, point, sum } = adv.slow;
-      const lane = laneName(sum.recommend.laneId, sum.laneCount);
-      const lv = levelOf(sum.avg);
-      if (now - this.lastAt >= 30e3 && once(`S|${point.vdId}|${sum.recommend.laneId}`, REPEAT_SAME_MS)) {
+      const lanes = [...sum.lanes].sort((a, b) => a.avgSpeed - b.avgSpeed);
+      const slowest = lanes[0];
+      const best = lanes[lanes.length - 1];
+      const good = lanes.filter((l) => l.avgSpeed >= best.avgSpeed - 3 && l.avgSpeed >= slowest.avgSpeed + SLOW_MIN_DIFF).sort((a, b) => a.laneId - b.laneId);
+      const n = sum.laneCount;
+      const slowName = laneName(slowest.laneId, n);
+      const goodNames = good.map((l) => laneName(l.laneId, n));
+      const goodText = goodNames.length > 1 ? `${goodNames.slice(0, -1).join('、')}或${goodNames[goodNames.length - 1]}` : goodNames[0];
+      const goodSpeed = Math.round(good.reduce((a, l) => a + l.avgSpeed, 0) / good.length);
+      if (now - this.lastAt >= 30e3 && once(`S|${point.vdId}|${good.map((l) => l.laneId).join('')}`, REPEAT_SAME_MS)) {
         return fire({
-          title: `前方 ${fmtDist(dist)} 車流變慢：建議${lane}`,
-          body: `前方 ${point.km.toFixed(1)}K 起${lv?.label || '車多'}，平均 ${sum.avg} km/h，${lane}比最慢車道快約 ${sum.recommend.diff} km/h。`,
-          speech: `前方${fmtDist(dist)}車流變慢，建議走${lane}`,
+          title: `前方 ${fmtDist(dist)}：${slowName}降到 ${slowest.avgSpeed}，建議改走${goodText}`,
+          body: `前方 ${point.km.toFixed(1)}K 起各車道：${[...sum.lanes].sort((a, b) => a.laneId - b.laneId).map((l) => `${laneName(l.laneId, n)} ${l.avgSpeed}`).join('、')} km/h。`,
+          speech: `前方${fmtDist(dist)}，${slowName}降到${slowest.avgSpeed}，建議改走${goodText}，大約${goodSpeed}`,
         }, 30e3);
       }
     }
