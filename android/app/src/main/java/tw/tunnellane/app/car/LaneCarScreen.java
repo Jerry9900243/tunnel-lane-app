@@ -48,7 +48,9 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
     private VirtualDisplay display;
     private Presentation presentation;
     private LaneEngine engine;
-    private int width, height;
+    private int width, height, dpi;
+    private Surface surfaceNow;
+    private Runnable pendingUp;
     private float density = 1f;
     private Rect visible;
     private boolean voiceOn = true;
@@ -137,10 +139,33 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
     public void onSurfaceAvailable(@NonNull SurfaceContainer sc) {
         Surface surface = sc.getSurface();
         if (surface == null) return;
-        release();
-        width = sc.getWidth();
-        height = sc.getHeight();
+        int w = sc.getWidth(), h = sc.getHeight();
         int dpi = sc.getDpi() > 0 ? sc.getDpi() : 160;
+        // 倒車顯影 / 切到別的畫面再回來：沿用原本的網頁，只把新的畫布接上去（不重新載入 → 不黑屏、音樂不斷）
+        if (display != null && engine != null && presentation != null) {
+            try {
+                if (w != width || h != height || dpi != this.dpi) {
+                    width = w; height = h; this.dpi = dpi; density = dpi / 160f;
+                    display.resize(w, h, dpi);
+                }
+                display.setSurface(surface);
+                if (root != null) { root.requestLayout(); root.invalidate(); }
+                engine.getView().invalidate();
+                engine.eval("window.dispatchEvent(new Event('resize'));window.__map&&window.__map.invalidateSize(false)");
+                return;
+            } catch (Exception e) {
+                Log.w(TAG, "重接畫布失敗，改為重建", e);
+            }
+        }
+        build(surface, w, h, dpi);
+    }
+
+    private void build(Surface surface, int w, int h, int dpi) {
+        release();
+        surfaceNow = surface;
+        width = w;
+        height = h;
+        this.dpi = dpi;
         density = dpi / 160f;
         try {
             DisplayManager dm = getCarContext().getSystemService(DisplayManager.class);
@@ -152,6 +177,12 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
             engine.setOnReady(() -> {
                 applyArea();
                 cmdQueryVoice();
+            });
+            // 網頁繪圖程序被回收 → 用目前的畫布整個重建
+            engine.setOnGone(() -> {
+                Surface s = surfaceNow;
+                if (s != null && s.isValid()) build(s, width, height, this.dpi);
+                else release();
             });
             engine.setYouTubeOpener(this::showYouTube);
             root = new FrameLayout(presentation.getContext());
@@ -221,9 +252,13 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
     @Override
     public void onClick(float x, float y) {
         if (root == null) return;
+        // 上一下的「放開」還沒送出就先送掉，避免快速連點時按下／放開交錯而被網頁丟掉
+        if (pendingUp != null) { main.removeCallbacks(pendingUp); pendingUp.run(); }
+        if (!ytShown && engine != null) engine.eval("window.__car&&window.__car.tapAt&&window.__car.tapAt(" + x / density + "," + y / density + ")");
         final long t = SystemClock.uptimeMillis();
         touch(t, t, MotionEvent.ACTION_DOWN, x, y);
-        main.postDelayed(() -> touch(t, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, x, y), 40);
+        pendingUp = () -> { pendingUp = null; touch(t, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, x, y); };
+        main.postDelayed(pendingUp, 30);
     }
 
     private void touch(long down, long time, int action, float x, float y) {
@@ -250,7 +285,9 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
 
     @Override
     public void onSurfaceDestroyed(@NonNull SurfaceContainer sc) {
-        release();
+        // 畫布暫時被拿走（倒車顯影、切換畫面）：網頁繼續在背景跑，等畫布回來再接上
+        surfaceNow = null;
+        if (display != null) { try { display.setSurface(null); } catch (Exception ignored) { } }
     }
 
     @Override
@@ -261,6 +298,7 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
     private void release() {
         boolean wasActive = engine != null;
         main.removeCallbacks(speedTick);
+        if (pendingUp != null) { main.removeCallbacks(pendingUp); pendingUp = null; }
         if (yt != null) { yt.destroy(); yt = null; }
         ytShown = false;
         root = null;

@@ -86,11 +86,13 @@ export class TunnelRenderer {
     if (this.running) return;
     this.running = true;
     // maxFps：車機上限制每秒張數，省下 CPU 給地圖與觸控；頁面看不到時（paused / 背景）不畫
-    const minGap = this.opts.maxFps ? 1000 / this.opts.maxFps - 2 : 0;
+    const minGap = !!this.opts.maxFps;
     const loop = (t) => {
       if (!this.running) return;
       this.raf = requestAnimationFrame(loop);
-      if (this.paused || document.hidden || (minGap && this.last && t - this.last < minGap)) { if (this.paused || document.hidden) this.last = 0; return; }
+      if (this.paused || document.hidden) { this.last = 0; return; }
+      // 用固定的時間格對齊（和地圖動畫在同一個畫面更新，不會各畫各的變成兩倍重繪）
+      if (minGap) { const idx = Math.floor((t * this.opts.maxFps) / 1000); if (idx === this.slot) return; this.slot = idx; }
       const dt = this.last ? Math.min(0.1, (t - this.last) / 1000) : 0;
       this.last = t;
       this.step(dt);

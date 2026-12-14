@@ -92,6 +92,11 @@ window.__car = {
       if (x || y) state.map.panBy([x, y], { animate: false });
     });
   },
+  // 車機點擊（原生端直接呼叫，比網頁 click 可靠）：點在「前方」就算一下
+  tapAt(x, y) {
+    const el = document.elementFromPoint(x, y);
+    if (el?.closest('.tabs [data-tab=main]')) { state.nativeTaps = true; tapMain(1); }
+  },
   // YouTube 蓋在上面時，原生端通知暫停車道動畫（把效能讓給影片）
   hidden(on) { state.hiddenByNative = !!on; syncAnim(); },
   scale(x, y, f) {
@@ -178,6 +183,10 @@ function onLocation(loc) {
   if (loc.speed == null && prev && loc.t - prev.t > 500 && loc.t - prev.t < 10_000) {
     loc.speed = (distKm(prev, loc) * 1000) / ((loc.t - prev.t) / 1000);
   }
+  loc.tp = performance.now();
+  // 畫面上的位置 → 新位置 的差，交給動畫慢慢修正（跳太遠就直接跳過去）
+  const shown = state.disp;
+  if (shown && distKm(shown, loc) < 0.2) loc.err = [shown.lat - loc.lat, shown.lon - loc.lon];
   state.loc = loc;
   evaluate();
   if (MODE === 'car') { updateCarMarker(); renderPanel(); }
@@ -233,7 +242,7 @@ function initUi() {
   let tileErrors = 0, useOsm = false, base = null;
   const setTiles = () => {
     if (base) map.removeLayer(base);
-    const o = state.sharp ? { tileSize: 256, zoomOffset: 0, maxZoom: 20, maxNativeZoom: 19 } : { tileSize: 512, zoomOffset: -1, maxZoom: 20, maxNativeZoom: 20 };
+    const o = state.sharp ? { updateWhenIdle: false, keepBuffer: 3, tileSize: 256, zoomOffset: 0, maxZoom: 20, maxNativeZoom: 19 } : { updateWhenIdle: false, keepBuffer: 3, tileSize: 512, zoomOffset: -1, maxZoom: 20, maxNativeZoom: 20 };
     base = useOsm
       ? L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { ...o, attribution: '© OpenStreetMap' })
       : L.tileLayer('https://wmts.nlsc.gov.tw/wmts/EMAP/default/GoogleMapsCompatible/{z}/{y}/{x}', { ...o, attribution: '© 內政部國土測繪中心' });
@@ -252,7 +261,7 @@ function initUi() {
 
   document.querySelectorAll('.tabs [data-tab]').forEach((b) => b.addEventListener('click', () => setTab(b.dataset.tab)));
   // 「前方」連點 5 下 → YouTube
-  document.querySelector('.tabs [data-tab=main]').addEventListener('click', () => tapMain(1));
+  document.querySelector('.tabs [data-tab=main]').addEventListener('click', () => { if (!N) tapMain(1); });
   $('#voiceBtn').addEventListener('click', toggleVoice);
   $('#backAuto').addEventListener('click', () => { state.manual = null; setFollow(true); setTab('main'); });
   $('#followBtn').addEventListener('click', () => { setFollow(true); });
@@ -310,27 +319,96 @@ function renderNorth() {
 }
 
 // 導航視角：依車速自動縮放、車頭朝上、車子放在地圖下方看得到前方
-function followView() {
+// GPS 一秒才一筆；畫面每秒 30 張，用「最後一筆位置 + 車速 × 經過時間」推估目前位置，
+// 新的一筆進來時把誤差在 0.7 秒內慢慢修掉 → 地圖像 Google 導航一樣連續滑動，不會一秒跳一次
+const M_PER_DEG = 111320;
+function displayPos(now) {
+  const loc = state.loc;
+  if (!loc) return null;
+  const dt = Math.min(1.5, Math.max(0, (now - loc.tp) / 1000));
+  let lat = loc.lat, lon = loc.lon;
+  const hd = loc.heading ?? (loc.speed > 2 ? state.bearing : null);
+  if (loc.speed > 1.5 && hd != null) {
+    const d = loc.speed * dt, r = (hd * Math.PI) / 180;
+    lat += (d * Math.cos(r)) / M_PER_DEG;
+    lon += (d * Math.sin(r)) / (M_PER_DEG * Math.cos((lat * Math.PI) / 180));
+  }
+  const k = Math.max(0, 1 - (now - loc.tp) / 700);
+  if (loc.err && k > 0) { lat += loc.err[0] * k; lon += loc.err[1] * k; }
+  return { lat, lon };
+}
+
+function targetZoom() {
+  const loc = state.loc;
+  const kmh = loc?.speed != null ? loc.speed * 3.6 : 0;
+  return Math.max(12, Math.min(19.5, (kmh < 30 ? 17.6 : kmh < 70 ? 17 : kmh < 100 ? 16.5 : 16.2) + state.zoomBias));
+}
+
+// 每個畫面呼叫一次；force = 立刻對準（按「目前位置」、改縮放時）
+function followView(force = true, frameDt = 0) {
   const loc = state.loc, map = state.map;
   if (!loc || !map) return;
+  const now = performance.now();
+  const pos = state.disp || displayPos(now);
+  if (!pos) return;
   const kmh = loc.speed != null ? loc.speed * 3.6 : 0;
-  const z = Math.max(12, Math.min(19.5, (kmh < 30 ? 17.6 : kmh < 70 ? 17 : kmh < 100 ? 16.5 : 16.2) + state.zoomBias));
-  // 方向：車速夠快才更新，並做平滑
+  // 方向：車速夠快才轉，平滑旋轉
   if (loc.heading != null && kmh > 8) {
     const diff = ((loc.heading - state.bearing + 540) % 360) - 180;
-    state.bearing = (state.bearing + diff * 0.6 + 360) % 360;
+    const a = force && !frameDt ? 1 : 1 - Math.exp(-frameDt / 0.45);
+    state.bearing = (state.bearing + diff * a + 360) % 360;
   }
-  // up = 畫面上方朝向的地理方位；leaflet-rotate 的 bearing 是順時針旋轉地圖，所以設成 -up
   const up = state.northUp ? 0 : state.bearing;
   const want = (360 - up) % 360;
-  if (Math.abs(((map.getBearing() - want + 540) % 360) - 180) > 0.5) map.setBearing(want);
+  if (Math.abs(((map.getBearing() - want + 540) % 360) - 180) > 0.15) map.setBearing(want);
+  const z = targetZoom();
   // 車子放在地圖高度約 72% 處（前方多看一點）
   const h = map.getSize().y;
-  const mpp = (156543.03392 * Math.cos((loc.lat * Math.PI) / 180)) / 2 ** z;
+  const mpp = (156543.03392 * Math.cos((pos.lat * Math.PI) / 180)) / 2 ** z;
   const d = h * 0.22 * mpp;
   const r = (up * Math.PI) / 180;
-  const center = [loc.lat + (d * Math.cos(r)) / 111320, loc.lon + (d * Math.sin(r)) / (111320 * Math.cos((loc.lat * Math.PI) / 180))];
-  map.setView(center, z, { animate: false });
+  const center = L.latLng(pos.lat + (d * Math.cos(r)) / M_PER_DEG, pos.lon + (d * Math.sin(r)) / (M_PER_DEG * Math.cos((pos.lat * Math.PI) / 180)));
+  if (Math.abs(map.getZoom() - z) > 0.01 || force) { map.setView(center, z, { animate: false }); return; }
+  // 小幅移動：直接平移圖層（不重設整張地圖），每 0.5 秒才通知圖層更新一次
+  const off = map.latLngToContainerPoint(center).subtract(map.getSize().divideBy(2));
+  if (Math.abs(off.x) > map.getSize().x / 2 || Math.abs(off.y) > h / 2) { map.setView(center, z, { animate: false }); return; }
+  if (Math.abs(off.x) < 0.05 && Math.abs(off.y) < 0.05) return;
+  map._rawPanBy(off);
+  map.fire('move');
+  if (now - (state.lastMoveEnd || 0) > 500) { state.lastMoveEnd = now; map.fire('moveend'); }
+}
+
+// 30fps 動畫：車子位置、箭頭、地圖跟隨
+function startNavLoop() {
+  let last = 0, slot = -1, fps = 30, prevT = 0;
+  const gaps = [];
+  const loop = (t) => {
+    requestAnimationFrame(loop);
+    if (!state.loc || !state.map || !state.carMarker || state.hiddenByNative || document.hidden) { last = 0; prevT = 0; return; }
+    // 自動降載：手機太慢（平均每張超過 45ms）就改每秒 15 張，順暢度優先於張數
+    if (prevT) { gaps.push(t - prevT); if (gaps.length > 90) gaps.shift(); }
+    prevT = t;
+    if (gaps.length === 90) { const avg = gaps.reduce((a, b) => a + b, 0) / 90; fps = avg > 45 ? 15 : avg < 25 ? 30 : fps; }
+    const idx = Math.floor((t * fps) / 1000);
+    if (idx === slot) return;
+    slot = idx;
+    const dt = last ? Math.min(0.2, (t - last) / 1000) : 0;
+    last = t;
+    const pos = displayPos(t);
+    state.disp = pos;
+    state.carMarker.setLatLng([pos.lat, pos.lon]);
+    if (state.follow) followView(false, dt);
+    setArrow();
+  };
+  requestAnimationFrame(loop);
+}
+
+function setArrow() {
+  const svg = state.carMarker?.getElement()?.querySelector('svg');
+  if (!svg) return;
+  // 箭頭方向 = 行進方向 + 地圖旋轉角
+  const rot = Math.round((((state.loc?.heading ?? state.bearing) + (state.map.getBearing?.() || 0) + 360) % 360) * 2) / 2;
+  if (svg.__rot !== rot) { svg.__rot = rot; svg.style.transform = `rotate(${rot}deg)`; }
 }
 
 function setTab(tab) {
@@ -431,17 +509,15 @@ function pick(spec) {
 function updateCarMarker() {
   const loc = state.loc, map = state.map;
   if (!loc || !map) return;
-  const ll = [loc.lat, loc.lon];
   if (!state.carMarker) {
     const html = '<div class="car-pos"><svg viewBox="0 0 34 34"><circle cx="17" cy="17" r="15" fill="#1d4ed8" stroke="#fff" stroke-width="3"/><path d="M17 6 L25 25 L17 21 L9 25 Z" fill="#fff"/></svg></div>';
-    state.carMarker = L.marker(ll, { interactive: false, zIndexOffset: 1000, icon: L.divIcon({ className: '', html, iconSize: [34, 34], iconAnchor: [17, 17] }) }).addTo(map);
+    state.carMarker = L.marker([loc.lat, loc.lon], { interactive: false, zIndexOffset: 1000, icon: L.divIcon({ className: '', html, iconSize: [34, 34], iconAnchor: [17, 17] }) }).addTo(map);
     state.follow = true;
-  } else state.carMarker.setLatLng(ll);
-  if (state.follow) followView();
-  // 箭頭方向 = 行進方向 − 地圖旋轉角
-  const rot = ((loc.heading ?? state.bearing) + (map.getBearing?.() || 0) + 360) % 360;
-  const svg = state.carMarker.getElement()?.querySelector('svg');
-  if (svg) svg.style.transform = `rotate(${rot}deg)`;
+    state.disp = { lat: loc.lat, lon: loc.lon };
+    followView(true);
+    setArrow();
+    startNavLoop();
+  }
   $('#followBtn').hidden = state.follow;
 }
 

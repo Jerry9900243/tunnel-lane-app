@@ -117,6 +117,14 @@ public class LaneEngine {
                 return loader.shouldInterceptRequest(u);
             }
 
+            // 網頁繪圖程序被系統回收（例如倒車顯影時記憶體吃緊）：不要讓整個 App 當掉，交給外面重建
+            @Override
+            public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
+                Log.w("LaneEngine", "WebView renderer gone; crashed=" + (detail != null && detail.didCrash()));
+                if (onGone != null) main.post(onGone);
+                return true;
+            }
+
             @Override
             public void onPageFinished(WebView view, String url) {
                 ready = true;
@@ -141,6 +149,8 @@ public class LaneEngine {
     }
     public boolean isReady() { return ready; }
     public void setAlerts(Alerts a) { alerts = a; }
+    private Runnable onGone;
+    public void setOnGone(Runnable r) { onGone = r; }
     public void setOnReady(Runnable r) { onReady = r; if (ready && r != null) r.run(); }
 
     public void eval(String js) {
