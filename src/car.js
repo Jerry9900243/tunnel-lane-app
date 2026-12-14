@@ -220,15 +220,23 @@ function initUi() {
     zoomControl: false, attributionControl: true, renderer: canvasRenderer, zoomSnap: 0, zoomDelta: 1, inertia: false,
     rotate: true, bearing: 0, rotateControl: false, touchRotate: false, shiftKeyRotate: false,
   });
-  // 512px 圖磚 + zoomOffset -1：地圖上的路名字放大一倍，車機上比較看得清楚
-  const big = { tileSize: 512, zoomOffset: -1, maxZoom: 20, maxNativeZoom: 20 };
-  const nlsc = L.tileLayer('https://wmts.nlsc.gov.tw/wmts/EMAP/default/GoogleMapsCompatible/{z}/{y}/{x}', { ...big, attribution: '© 內政部國土測繪中心' }).addTo(map);
-  let tileErrors = 0;
-  nlsc.on('tileerror', () => {
-    if (++tileErrors !== 6) return;
-    map.removeLayer(nlsc);
-    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { ...big, attribution: '© OpenStreetMap' }).addTo(map);
-  });
+  // 地圖兩種模式：
+  //  大字：512px 圖磚 + zoomOffset -1 → 路名放大一倍（但放大會略糊）
+  //  清晰：原生 256px 圖磚 1:1 顯示 → 最銳利（字比較小）
+  state.sharp = localStorage.getItem('car-sharp') === '1';
+  let tileErrors = 0, useOsm = false, base = null;
+  const setTiles = () => {
+    if (base) map.removeLayer(base);
+    const o = state.sharp ? { tileSize: 256, zoomOffset: 0, maxZoom: 20, maxNativeZoom: 19 } : { tileSize: 512, zoomOffset: -1, maxZoom: 20, maxNativeZoom: 20 };
+    base = useOsm
+      ? L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { ...o, attribution: '© OpenStreetMap' })
+      : L.tileLayer('https://wmts.nlsc.gov.tw/wmts/EMAP/default/GoogleMapsCompatible/{z}/{y}/{x}', { ...o, attribution: '© 內政部國土測繪中心' });
+    base.on('tileerror', () => { if (!useOsm && ++tileErrors === 6) { useOsm = true; setTiles(); } });
+    base.addTo(map);
+    base.bringToBack();
+  };
+  state.setTiles = setTiles;
+  setTiles();
   map.setView([25.0, 121.6], 10);
   state.map = map; state.canvasRenderer = canvasRenderer; window.__map = map;
   state.roadLayer = L.layerGroup().addTo(map);
@@ -261,6 +269,12 @@ function initUi() {
     renderNorth();
     if (state.follow) followView(); else if (state.northUp) state.map.setBearing(0);
   });
+  $('#sharpBtn').addEventListener('click', () => {
+    state.sharp = !state.sharp;
+    localStorage.setItem('car-sharp', state.sharp ? '1' : '0');
+    renderSharp(); state.setTiles();
+  });
+  renderSharp();
   renderNorth();
   renderVoice();
   renderPanel();
@@ -271,6 +285,8 @@ function setFollow(on) {
   $('#followBtn').hidden = on || !state.loc;
   if (on) { state.zoomBias = 0; followView(); }
 }
+
+function renderSharp() { const b = $('#sharpBtn'); if (b) b.textContent = state.sharp ? '🔍 清晰' : '🔍 大字'; }
 
 function renderNorth() {
   const b = $('#northBtn');
