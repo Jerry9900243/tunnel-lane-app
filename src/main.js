@@ -11,6 +11,7 @@ import { LocalNotifications } from '@capacitor/local-notifications';
 import { matchRoad, aheadAdvice, Notifier, looksDriving } from './driving.js';
 
 const BackgroundGeolocation = registerPlugin('BackgroundGeolocation');
+const LaneAuto = registerPlugin('LaneAuto');
 const DRIVE_KEY = 'drive-settings';
 const getDrive = () => { try { return { autoLocate: true, notify: true, background: true, voice: false, ...JSON.parse(localStorage.getItem(DRIVE_KEY) || '{}') }; } catch { return { autoLocate: true, notify: true, background: true, voice: false }; } };
 const saveDrive = (d) => localStorage.setItem(DRIVE_KEY, JSON.stringify(d));
@@ -18,7 +19,6 @@ const notifier = new Notifier();
 
 const FORCE_DEMO = new URLSearchParams(location.search).has('demo');
 const REFRESH_MS = 60_000;
-const AHEAD_KM = 5; // 點選國道路段時，看「前方幾公里」的車道平均
 const $ = (s) => document.querySelector(s);
 const state = {
   pos: null, posMarker: null, watcherId: null, webWatch: false, firstFix: true, follow: false, match: null, matchHist: null,
@@ -27,65 +27,9 @@ const state = {
   openSpec: null, sectionRenderer: null, openCam: null, camRenderer: null, camSnapTimer: null,
 };
 
-// ── 共用 ───────────────────────────────────────────
-function level(speed) {
-  if (speed == null) return null;
-  return config.levels.find((l) => l.min == null || speed >= l.min);
-}
-function laneName(id, count) {
-  if (count <= 1) return '車道';
-  if (id === 0) return '內側車道';
-  if (id === count - 1) return '外側車道';
-  return count === 3 ? '中線車道' : `第${id + 1}車道`;
-}
-const tunnelById = (id) => config.tunnels.find((t) => t.id === id);
-function esc(s) { return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
-const tunnelDirLabel = (t, dir = state.dir) => t.dirs?.[dir] || (dir === 'S' ? '南下' : '北上');
-const roadDirLabel = (r, dir) => r?.dirLabel?.[dir] || (dir === 'S' ? '南下' : '北上');
-const fmtKm = (km) => (Number.isFinite(km) ? `${Math.floor(km)}K+${String(Math.round((km % 1) * 1000)).padStart(3, '0')}` : '');
-const roadNum = (name) => parseFloat(String(name).replace(/[^\d.]/g, '')) || 999;
-
-// ── 區段（隧道 / 國道前方 N 公里）────────────────────
-// spec: { kind:'tunnel', id } 或 { kind:'road', road, dir, vdId }
-function getSection(spec) {
-  const tr = state.traffic;
-  if (!tr) return null;
-  if (spec.kind === 'tunnel') {
-    const t = tunnelById(spec.id);
-    const dir = spec.dir || state.dir;
-    const d = tr.tunnels?.[spec.id]?.[dir];
-    return {
-      title: `${t.roadShort} ${t.name}`,
-      openRoad: false,
-      sub: `${tunnelDirLabel(t, dir)}・${t.km[0]}K–${t.km[1]}K（約 ${(t.km[1] - t.km[0]).toFixed(1)} 公里）・各車道平均車速`,
-      noLaneChange: !!t.noLaneChange,
-      segments: d?.segments || [],
-      sum: d || { lanes: [], laneCount: t.lanes, recommend: null },
-      cams: tr.tunnels?.[spec.id]?.cctvs || [],
-    };
-  }
-  const r = tr.roads?.[spec.road];
-  const pts = r?.dirs?.[spec.dir] || [];
-  let i = pts.findIndex((p) => p.vdId === spec.vdId);
-  if (i < 0 && spec.km != null && pts.length) i = pts.reduce((b, p, k) => (Math.abs(p.km - spec.km) < Math.abs(pts[b].km - spec.km) ? k : b), 0);
-  if (i < 0) return null;
-  const start = pts[i];
-  const segments = [];
-  if (!Number.isFinite(start.km)) segments.push(start);
-  else for (let k = i; k < pts.length && Number.isFinite(pts[k].km) && Math.abs(pts[k].km - start.km) <= AHEAD_KM; k++) segments.push(pts[k]);
-  const end = segments[segments.length - 1];
-  const lo = Math.min(start.km, end.km) - 0.5, hi = Math.max(start.km, end.km) + 0.5;
-  const t = config.tunnels.find((x) => x.road === spec.road && start.km >= x.km[0] - 1 && start.km <= x.km[1]);
-  return {
-    title: `${r.short} ${roadDirLabel(r, spec.dir)} ${fmtKm(start.km)}`,
-    openRoad: !t,
-    sub: segments.length > 1 ? `前方 ${Math.abs(end.km - start.km).toFixed(1)} 公里（至 ${end.km.toFixed(1)}K）各車道平均車速` : '此偵測點各車道車速',
-    noLaneChange: !!t?.noLaneChange,
-    segments,
-    sum: summarize(segments, r.kind === 'highway' ? 1 : 2, !!t?.noLaneChange),
-    cams: (tr.cctvs || []).filter((c) => c.road === spec.road && c.km >= lo && c.km <= hi && (!c.dir || dirGroup(c.dir) === spec.dir)).sort((a, b) => a.km - b.km),
-  };
-}
+import { AHEAD_KM, level, laneName, esc, tunnelById, roadDirLabel, fmtKm, roadNum, tunnelDirLabel as tdl, getSection as sharedSection } from './shared.js';
+const tunnelDirLabel = (t, dir = state.dir) => tdl(t, dir);
+const getSection = (spec) => sharedSection(state.traffic, spec, state.dir);
 
 // ── 初始化 ─────────────────────────────────────────
 async function init() {
@@ -321,6 +265,9 @@ function evaluateDriving() {
   if (!state.match || !m.dirKnown) return;
   const d = getDrive();
   if (!d.notify && !d.voice) return;
+  if (state.traffic.mode === 'demo' && !FORCE_DEMO) return; // 示範資料不推播
+  // 車機畫面或 Android Auto 背景引擎正在播報 → 手機這邊不重複
+  if (Date.now() - Number(localStorage.getItem('engine-alive') || 0) < 30_000) return;
   const msg = notifier.decide(m, adv, level);
   if (!msg) return;
   if (d.notify) pushNotify(msg, { kind: 'road', road: m.road.name, dir: m.dir, vdId: m.point.vdId });
@@ -437,7 +384,44 @@ function renderRoadChips() {
 }
 
 // ── 設定：TDX 金鑰（只存在本機）────────────────────
+// ── Android Auto（僅 Android App）──────────────────
+const isAndroidApp = () => Capacitor.getPlatform() === 'android';
+async function renderAutoStatus() {
+  if (!isAndroidApp()) return;
+  let st;
+  try { st = await LaneAuto.getStatus(); } catch { return; }
+  $('#aaSection').hidden = false;
+  $('#aaAuto').checked = !!st.autoStart;
+  const items = [
+    ['location', st.location, '定位權限'],
+    ['bgLocation', st.bgLocation, '定位「一律允許」（背景自動啟動需要）'],
+    ['bluetooth', st.bluetooth, '附近裝置／藍牙（偵測接上車子）'],
+    ['notify', st.notify, '通知權限'],
+    ['battery', st.battery, '電池「不受限制」（避免被系統關掉）'],
+  ];
+  $('#aaList').innerHTML = items.map(([k, ok, label]) =>
+    `<div class="aa-item ${ok ? 'ok' : ''}"><span>${ok ? '✅' : '⚠️'} ${label}</span>${ok ? '' : `<button data-perm="${k}">${k === 'bgLocation' || k === 'battery' ? '去設定' : '允許'}</button>`}</div>`).join('');
+  $('#aaList').querySelectorAll('[data-perm]').forEach((b) => b.addEventListener('click', async () => {
+    await LaneAuto.request({ name: b.dataset.perm });
+    setTimeout(renderAutoStatus, 1500);
+  }));
+}
+
+function initAuto() {
+  if (!isAndroidApp()) return;
+  $('#aaAuto').addEventListener('change', async (e) => {
+    await LaneAuto.setAutoStart({ enabled: e.target.checked });
+    renderAutoStatus();
+  });
+  $('#aaTest').addEventListener('click', async () => {
+    try { await LaneAuto.test(); $('#aaTest').textContent = '✅ 已在背景啟動，前方壅塞時會語音播報（10 分鐘）'; }
+    catch (e) { $('#aaTest').textContent = `❌ ${e.message || e}（請先允許定位）`; }
+  });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('#settingsModal').hidden) renderAutoStatus(); });
+}
+
 function initSettings() {
+  initAuto();
   $('#settingsBtn').addEventListener('click', openSettings);
   $('#stShow').addEventListener('change', (e) => { $('#stSecret').type = e.target.checked ? 'text' : 'password'; });
   const read = () => ({ enabled: $('#stEnabled').checked, clientId: $('#stId').value.trim(), clientSecret: $('#stSecret').value.trim() });
@@ -474,6 +458,7 @@ function openSettings() {
   const d = getDrive();
   $('#dvAuto').checked = d.autoLocate; $('#dvNotify').checked = d.notify; $('#dvBg').checked = d.background; $('#dvVoice').checked = d.voice;
   $('#settingsModal').hidden = false;
+  renderAutoStatus();
 }
 
 // ── 區段詳情（隧道 / 國道）──────────────────────────

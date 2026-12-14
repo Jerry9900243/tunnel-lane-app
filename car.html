@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <title>車機・國道即時車道</title>
+</head>
+<body class="car">
+  <div id="map"></div>
+  <div class="map-btns">
+    <button id="dirBtn" class="mbtn">南下</button>
+    <button id="followBtn" class="mbtn" hidden>◎ 目前位置</button>
+  </div>
+  <div id="alert" class="alert" hidden></div>
+  <aside id="panel">
+    <header class="hdr">
+      <div class="road-badge" id="rb">—</div>
+      <div class="hinfo">
+        <div class="h-title" id="hTitle">定位中…</div>
+        <div class="h-sub" id="hSub"></div>
+      </div>
+      <button id="backAuto" class="back" hidden>↩ 跟隨</button>
+    </header>
+    <section id="viewMain" class="view">
+      <div class="cv-wrap"><canvas id="lanesCv"></canvas><div id="emptyMsg" class="empty" hidden></div></div>
+      <div id="rec" class="rec same">—</div>
+      <div id="laneRow" class="lane-row"></div>
+      <div id="tunnelAhead" class="tunnel-ahead" hidden></div>
+    </section>
+    <section id="viewList" class="view list" hidden></section>
+    <nav class="tabs">
+      <button data-tab="main" class="active">前方</button>
+      <button data-tab="road">路段</button>
+      <button data-tab="tunnel">隧道</button>
+      <button id="voiceBtn" class="voice">🔊</button>
+    </nav>
+  </aside>
+  <script type="module" src="/src/car.js"></script>
+</body>
+</html>

@@ -1,0 +1,111 @@
+package tw.tunnellane.app;
+
+import android.Manifest;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.os.Build;
+import android.os.PowerManager;
+import android.provider.Settings;
+
+import androidx.core.app.ActivityCompat;
+import androidx.core.content.ContextCompat;
+
+import com.getcapacitor.JSObject;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+
+import tw.tunnellane.app.auto.AutoPrefs;
+import tw.tunnellane.app.auto.DriveService;
+
+/** 手機設定頁用：Android Auto 自動啟動開關、權限檢查與申請、測試播報 */
+@CapacitorPlugin(name = "LaneAuto")
+public class LaneAutoPlugin extends Plugin {
+    private boolean granted(String p) {
+        return ContextCompat.checkSelfPermission(getContext(), p) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    @PluginMethod
+    public void getStatus(PluginCall call) {
+        Context c = getContext();
+        JSObject r = new JSObject();
+        r.put("autoStart", AutoPrefs.autoStart(c));
+        r.put("bluetooth", Build.VERSION.SDK_INT < 31 || granted(Manifest.permission.BLUETOOTH_CONNECT));
+        r.put("location", granted(Manifest.permission.ACCESS_FINE_LOCATION));
+        r.put("bgLocation", Build.VERSION.SDK_INT < 29 || granted(Manifest.permission.ACCESS_BACKGROUND_LOCATION));
+        r.put("notify", Build.VERSION.SDK_INT < 33 || granted(Manifest.permission.POST_NOTIFICATIONS));
+        PowerManager pm = (PowerManager) c.getSystemService(Context.POWER_SERVICE);
+        r.put("battery", pm != null && pm.isIgnoringBatteryOptimizations(c.getPackageName()));
+        r.put("running", DriveService.running);
+        call.resolve(r);
+    }
+
+    @PluginMethod
+    public void setAutoStart(PluginCall call) {
+        AutoPrefs.setAutoStart(getContext(), Boolean.TRUE.equals(call.getBoolean("enabled", false)));
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void request(PluginCall call) {
+        String name = call.getString("name", "");
+        String[] perms;
+        switch (name) {
+            case "bluetooth":
+                perms = Build.VERSION.SDK_INT >= 31 ? new String[]{Manifest.permission.BLUETOOTH_CONNECT} : new String[0];
+                break;
+            case "location":
+                perms = new String[]{Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION};
+                break;
+            case "bgLocation":
+                perms = Build.VERSION.SDK_INT >= 29 ? new String[]{Manifest.permission.ACCESS_BACKGROUND_LOCATION} : new String[0];
+                break;
+            case "notify":
+                perms = Build.VERSION.SDK_INT >= 33 ? new String[]{Manifest.permission.POST_NOTIFICATIONS} : new String[0];
+                break;
+            case "battery":
+                Intent i = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getContext().getPackageName()));
+                try { getActivity().startActivity(i); } catch (Exception e) { openSettings(); }
+                call.resolve();
+                return;
+            default:
+                openSettings();
+                call.resolve();
+                return;
+        }
+        if (perms.length > 0) ActivityCompat.requestPermissions(getActivity(), perms, 7341);
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void openAppSettings(PluginCall call) {
+        openSettings();
+        call.resolve();
+    }
+
+    private void openSettings() {
+        Intent i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getContext().getPackageName()));
+        getActivity().startActivity(i);
+    }
+
+    @PluginMethod
+    public void test(PluginCall call) {
+        try {
+            ContextCompat.startForegroundService(getContext(), new Intent(getContext(), DriveService.class).setAction(DriveService.ACTION_TEST));
+            call.resolve();
+        } catch (Exception e) {
+            call.reject(String.valueOf(e.getMessage()));
+        }
+    }
+
+    @PluginMethod
+    public void stop(PluginCall call) {
+        if (DriveService.running) {
+            getContext().startService(new Intent(getContext(), DriveService.class).setAction(DriveService.ACTION_STOP));
+        }
+        call.resolve();
+    }
+}
