@@ -59,21 +59,6 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
     private boolean ytShown, moving;
     private long stillSince;
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final Runnable speedTick = new Runnable() {
-        @Override public void run() {
-            if (engine == null) return;
-            float kmh = engine.speedKmh();
-            long now = SystemClock.elapsedRealtime();
-            if (kmh > 8) { moving = true; stillSince = 0; }
-            else if (kmh >= 0 && kmh < 3) {
-                if (stillSince == 0) stillSince = now;
-                if (now - stillSince > 1000) moving = false;
-            }
-            if (yt != null) yt.setMoving(moving);
-            main.postDelayed(this, 500);
-        }
-    };
-
     public LaneCarScreen(@NonNull CarContext ctx) {
         super(ctx);
         getLifecycle().addObserver(this);
