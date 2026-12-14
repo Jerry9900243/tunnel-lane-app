@@ -3,10 +3,19 @@
   "appName": "隧道車道",
   "webDir": "dist",
   "android": {
-    "allowMixedContent": true
+    "allowMixedContent": true,
+    "useLegacyBridge": true
   },
   "plugins": {
-    "CapacitorHttp": { "enabled": true },
-    "SplashScreen": { "launchAutoHide": true }
+    "CapacitorHttp": {
+      "enabled": true
+    },
+    "SplashScreen": {
+      "launchAutoHide": true
+    },
+    "LocalNotifications": {
+      "smallIcon": "ic_stat_lane",
+      "iconColor": "#22c55e"
+    }
   }
 }

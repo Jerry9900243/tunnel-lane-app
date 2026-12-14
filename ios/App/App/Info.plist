@@ -77,5 +77,13 @@
 	<false/>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>顯示你附近國道路段的各車道車速</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>開車時（切到導航或關螢幕）持續偵測前方車流，壅塞時推播建議車道</string>
+	<key>NSLocationAlwaysUsageDescription</key>
+	<string>開車時持續偵測前方車流，壅塞時推播建議車道</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>location</string>
+	</array>
 </dict>
 </plist>

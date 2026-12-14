@@ -28,6 +28,7 @@
   </header>
 
   <div id="map"></div>
+  <button class="drive-banner" id="driveBanner" hidden></button>
 
   <div class="legend" id="legend"></div>
   <button class="locate-btn" id="locateBtn" title="我的位置">📍</button>
@@ -92,10 +93,16 @@
       <div class="modal-head">
         <div>
           <h2>⚙ 設定</h2>
-          <div class="sub">省道・快速公路資料來自交通部 TDX，需要免費金鑰</div>
+          <div class="sub">行車推播、省道・快速公路（TDX 金鑰）</div>
         </div>
         <button class="close" data-close>✕</button>
       </div>
+      <h3 class="sec">🚗 行車模式</h3>
+      <label class="st-row"><input type="checkbox" id="dvAuto" /> 開啟 App 自動定位</label>
+      <label class="st-row"><input type="checkbox" id="dvNotify" /> 前方車多時推播建議車道</label>
+      <label class="st-row"><input type="checkbox" id="dvBg" /> 切到導航 / 關螢幕也持續偵測（會顯示常駐通知、較耗電）</label>
+      <label class="st-row"><input type="checkbox" id="dvVoice" /> 推播時同時語音唸出</label>
+      <h3 class="sec">🛤 省道・快速公路（TDX）</h3>
       <label class="st-row"><input type="checkbox" id="stEnabled" /> 顯示省道・快速公路車道車速</label>
       <label class="st-label" for="stId">Client Id</label>
       <input class="st-input" id="stId" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="貼上 TDX 的 Client Id" />

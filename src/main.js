@@ -1,18 +1,27 @@
 import 'leaflet/dist/leaflet.css';
 import './style.css';
 import L from 'leaflet';
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import { TextToSpeech } from '@capacitor-community/text-to-speech';
 import { TunnelRenderer } from './tunnel-renderer.js';
 import { config, getTraffic } from './data/index.js';
 import { summarize, dirGroup } from './data/freeway.js';
 import { getTdxSettings, saveTdxSettings, testTdx } from './data/tdx.js';
+import { LocalNotifications } from '@capacitor/local-notifications';
+import { matchRoad, aheadAdvice, Notifier, looksDriving } from './driving.js';
+
+const BackgroundGeolocation = registerPlugin('BackgroundGeolocation');
+const DRIVE_KEY = 'drive-settings';
+const getDrive = () => { try { return { autoLocate: true, notify: true, background: true, voice: false, ...JSON.parse(localStorage.getItem(DRIVE_KEY) || '{}') }; } catch { return { autoLocate: true, notify: true, background: true, voice: false }; } };
+const saveDrive = (d) => localStorage.setItem(DRIVE_KEY, JSON.stringify(d));
+const notifier = new Notifier();
 
 const FORCE_DEMO = new URLSearchParams(location.search).has('demo');
 const REFRESH_MS = 60_000;
 const AHEAD_KM = 5; // 點選國道路段時，看「前方幾公里」的車道平均
 const $ = (s) => document.querySelector(s);
 const state = {
+  pos: null, posMarker: null, watcherId: null, webWatch: false, firstFix: true, follow: false, match: null, matchHist: null,
   lastRefresh: 0, refreshing: false,
   traffic: null, dir: 'S', map: null, roadLayer: null, tunnelLayer: null, camLayer: null, renderer: null,
   openSpec: null, sectionRenderer: null, openCam: null, camRenderer: null, camSnapTimer: null,
@@ -98,6 +107,9 @@ async function init() {
   $('#speakBtn').addEventListener('click', speak);
   $('#locateBtn').addEventListener('click', locateMe);
   initSettings();
+  initNotifications();
+  $('#driveBanner').addEventListener('click', () => { const m = state.match?.m; if (m) openSection({ kind: 'road', road: m.road.name, dir: m.dir, vdId: m.point.vdId }); });
+  state.map.on('dragstart', () => { state.follow = false; });
   $('#cmOpenSection').addEventListener('click', () => {
     const spec = state.openCam?.spec;
     closeModal($('#camModal'));
@@ -105,6 +117,7 @@ async function init() {
   });
   await refresh();
   // 背景暫停：App 切到背景 / 螢幕關閉時不更新（省 TDX 用量與流量、電量），回到前景立刻補抓
+  startTracking();
   setInterval(() => { if (!document.hidden) refresh(); }, REFRESH_MS);
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden && Date.now() - state.lastRefresh > REFRESH_MS - 5000) refresh();
@@ -131,6 +144,7 @@ async function doRefresh() {
   const t = new Date(state.traffic.updatedAt);
   $('#updated').textContent = `更新 ${t.toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' })}・每分鐘自動更新${state.traffic.tdxError ? '・⚠ 省道連線失敗' : ''}`;
   renderAll();
+  evaluateDriving();
   if (state.openSpec) updateSectionModal(false);
   if (state.openCam) updateCamLanes();
 }
@@ -240,29 +254,134 @@ function renderLegend() {
   $('#legend').innerHTML = config.levels.map((l, i) => `<div><i style="background:${l.color}"></i>${l.label} <span style="color:#94a3b8">${range[i]}</span></div>`).join('');
 }
 
-// 我的位置 → 找最近的國道偵測點，開啟前方路段
-function locateMe() {
-  if (!navigator.geolocation) return alert('此裝置無法定位');
-  const btn = $('#locateBtn');
-  btn.disabled = true;
-  navigator.geolocation.getCurrentPosition(
-    (pos) => {
-      btn.disabled = false;
-      const { latitude: lat, longitude: lon } = pos.coords;
-      state.map.setView([lat, lon], 14);
-      L.circleMarker([lat, lon], { radius: 8, color: '#fff', weight: 3, fillColor: '#3b82f6', fillOpacity: 1 }).addTo(state.camLayer);
-      let best = null;
-      for (const r of Object.values(state.traffic?.roads || {})) {
-        for (const p of r.dirs[state.dir]) {
-          const d = Math.hypot((p.lat - lat) * 111, (p.lon - lon) * 101);
-          if (!best || d < best.d) best = { d, r, p };
-        }
+// ── 行車模式：定位、比對道路、推播建議車道 ─────────────
+async function startTracking() {
+  await stopTracking();
+  const d = getDrive();
+  if (!d.autoLocate) { renderDriveBanner(); return; }
+  if (Capacitor.isNativePlatform()) {
+    try {
+      if (d.notify) await LocalNotifications.requestPermissions();
+      const opts = { requestPermissions: true, stale: false, distanceFilter: 60 };
+      if (d.background && (d.notify || d.voice)) {
+        // Android 規定背景定位需顯示常駐通知
+        opts.backgroundTitle = '行車車道偵測中';
+        opts.backgroundMessage = '在國道上偵測前方車流，壅塞時推播建議車道';
       }
-      if (best && best.d < 3) openSection({ kind: 'road', road: best.r.name, dir: state.dir, vdId: best.p.vdId });
-    },
-    (err) => { btn.disabled = false; alert(`無法取得位置：${err.message}`); },
-    { enableHighAccuracy: true, timeout: 15000 },
-  );
+      state.watcherId = await BackgroundGeolocation.addWatcher(opts, (loc, err) => {
+        if (err) {
+          if (err.code === 'NOT_AUTHORIZED') renderDriveBanner('未取得定位權限，請到手機設定允許「位置」');
+          return;
+        }
+        onLocation({ lat: loc.latitude, lon: loc.longitude, speed: loc.speed, heading: loc.bearing, acc: loc.accuracy });
+      });
+    } catch (e) { console.warn('定位啟動失敗', e); }
+  } else if (navigator.geolocation) {
+    state.webWatch = true;
+    state.watcherId = navigator.geolocation.watchPosition(
+      (p) => onLocation({ lat: p.coords.latitude, lon: p.coords.longitude, speed: p.coords.speed, heading: p.coords.heading, acc: p.coords.accuracy }),
+      (e) => console.warn('定位失敗', e),
+      { enableHighAccuracy: true, maximumAge: 10000 },
+    );
+  }
+}
+
+async function stopTracking() {
+  if (state.watcherId == null) return;
+  try {
+    if (state.webWatch) navigator.geolocation.clearWatch(state.watcherId);
+    else await BackgroundGeolocation.removeWatcher({ id: state.watcherId });
+  } catch { /* ignore */ }
+  state.watcherId = null; state.webWatch = false;
+}
+
+function onLocation(loc) {
+  if (!Number.isFinite(loc.lat) || !Number.isFinite(loc.lon)) return;
+  state.pos = loc;
+  const ll = [loc.lat, loc.lon];
+  if (!state.posMarker) {
+    state.posMarker = L.circleMarker(ll, { radius: 8, color: '#fff', weight: 3, fillColor: '#3b82f6', fillOpacity: 1, interactive: false }).addTo(state.map);
+  } else state.posMarker.setLatLng(ll);
+  if (state.firstFix) { state.firstFix = false; state.map.setView(ll, 12); }
+  else if (state.follow) state.map.panTo(ll, { animate: false });
+  // 行車中（在路上）即使 App 在背景也持續更新路況
+  if (Date.now() - state.lastRefresh > REFRESH_MS && !state.refreshing && (!document.hidden || state.match)) refresh();
+  evaluateDriving();
+}
+
+function evaluateDriving() {
+  const loc = state.pos;
+  if (!loc || !state.traffic) return;
+  const m = matchRoad(state.traffic.roads, loc, state.matchHist);
+  if (!m) { state.match = null; renderDriveBanner(); return; }
+  state.matchHist = { road: m.road.name, km: m.point.km };
+  const adv = aheadAdvice(state.traffic, config.tunnels, m);
+  state.match = looksDriving(loc, adv) ? { m, adv } : null;
+  renderDriveBanner();
+  if (!state.match || !m.dirKnown) return;
+  const d = getDrive();
+  if (!d.notify && !d.voice) return;
+  const msg = notifier.decide(m, adv, level);
+  if (!msg) return;
+  if (d.notify) pushNotify(msg, { kind: 'road', road: m.road.name, dir: m.dir, vdId: m.point.vdId });
+  if (d.voice) sayText(`${msg.title}。`);
+}
+
+function renderDriveBanner(text) {
+  const el = $('#driveBanner');
+  if (text) { el.hidden = false; el.className = 'drive-banner warn'; el.textContent = text; return; }
+  const cur = state.match;
+  if (!cur) { el.hidden = true; return; }
+  const { m, adv } = cur;
+  const dirLabel = m.road.dirLabel?.[m.dir] || '';
+  const km = Number.isFinite(m.point.km) ? `${m.point.km.toFixed(1)}K` : '';
+  const lv = level(adv.sum.avg);
+  const rec = adv.tunnel?.d?.recommend?.laneId != null
+    ? `${adv.tunnel.t.name}前請走${laneName(adv.tunnel.d.recommend.laneId, adv.tunnel.d.laneCount)}`
+    : adv.sum.recommend?.laneId != null ? `建議${laneName(adv.sum.recommend.laneId, adv.sum.laneCount)}` : '各車道差不多';
+  el.hidden = false;
+  el.className = 'drive-banner';
+  el.style.setProperty('--c', lv?.color || '#64748b');
+  el.innerHTML = m.dirKnown
+    ? `<b>🚗 ${esc(m.road.short)} ${dirLabel} ${km}</b><span>前方 ${lv?.label || ''} ${adv.sum.avg ?? '–'} km/h・<strong>${esc(rec)}</strong> ›</span>`
+    : `<b>🚗 ${esc(m.road.short)} ${km}</b><span>判斷行車方向中…</span>`;
+}
+
+async function initNotifications() {
+  if (Capacitor.isNativePlatform()) {
+    try {
+      await LocalNotifications.createChannel({ id: 'lane', name: '車道建議', description: '前方壅塞時的建議車道', importance: 5, vibration: true, visibility: 1 });
+      await LocalNotifications.addListener('localNotificationActionPerformed', (e) => {
+        const spec = e.notification?.extra;
+        if (spec?.road) openSection(spec);
+      });
+    } catch (e) { console.warn(e); }
+  }
+}
+
+async function pushNotify({ title, body }, spec) {
+  try {
+    if (Capacitor.isNativePlatform()) {
+      await LocalNotifications.schedule({ notifications: [{ id: Math.floor(Date.now() / 1000) % 2147483647, title, body, channelId: 'lane', extra: spec }] });
+    } else if ('Notification' in window) {
+      if (Notification.permission === 'default') await Notification.requestPermission();
+      if (Notification.permission === 'granted') new Notification(title, { body, tag: 'lane' });
+    }
+  } catch (e) { console.warn('推播失敗', e); }
+}
+
+// 我的位置：移到目前位置並跟隨；在路上時開啟前方路段
+function locateMe() {
+  if (state.pos) {
+    state.follow = true;
+    state.map.setView([state.pos.lat, state.pos.lon], 14);
+    const m = state.match?.m;
+    if (m) openSection({ kind: 'road', road: m.road.name, dir: m.dir, vdId: m.point.vdId });
+    return;
+  }
+  if (!getDrive().autoLocate) { saveDrive({ ...getDrive(), autoLocate: true }); }
+  state.firstFix = true;
+  startTracking();
 }
 
 // ── 底部面板 ───────────────────────────────────────
@@ -322,6 +441,7 @@ function initSettings() {
   $('#settingsBtn').addEventListener('click', openSettings);
   $('#stShow').addEventListener('change', (e) => { $('#stSecret').type = e.target.checked ? 'text' : 'password'; });
   const read = () => ({ enabled: $('#stEnabled').checked, clientId: $('#stId').value.trim(), clientSecret: $('#stSecret').value.trim() });
+  const readDrive = () => ({ autoLocate: $('#dvAuto').checked, notify: $('#dvNotify').checked, background: $('#dvBg').checked, voice: $('#dvVoice').checked });
   $('#stTest').addEventListener('click', async () => {
     const s = read();
     if (!s.clientId || !s.clientSecret) { $('#stResult').textContent = '請先填入 Client Id 與 Client Secret'; return; }
@@ -336,6 +456,9 @@ function initSettings() {
   });
   $('#stSave').addEventListener('click', async () => {
     saveTdxSettings(read());
+    const before = JSON.stringify(getDrive());
+    saveDrive(readDrive());
+    if (JSON.stringify(getDrive()) !== before) startTracking();
     closeModal($('#settingsModal'));
     $('#updated').textContent = '重新載入中…';
     await refresh();
@@ -348,6 +471,8 @@ function openSettings() {
   $('#stId').value = s.clientId;
   $('#stSecret').value = s.clientSecret;
   $('#stResult').textContent = '';
+  const d = getDrive();
+  $('#dvAuto').checked = d.autoLocate; $('#dvNotify').checked = d.notify; $('#dvBg').checked = d.background; $('#dvVoice').checked = d.voice;
   $('#settingsModal').hidden = false;
 }
 
@@ -522,7 +647,10 @@ async function speak() {
     const rec = d.recommend?.laneId == null ? '各車道差不多' : `建議走${laneName(d.recommend.laneId, d.laneCount)}`;
     return `${t.name}，${lv?.label}，平均${d.avg}公里，${rec}`;
   });
-  const text = `${state.dir === 'S' ? '往宜蘭' : '往台北'}隧道路況。${parts.join('。')}。`;
+  sayText(`${state.dir === 'S' ? '往宜蘭' : '往台北'}隧道路況。${parts.join('。')}。`, true);
+}
+
+async function sayText(text, alertOnError = false) {
   try {
     if (Capacitor.isNativePlatform()) {
       // App 內用手機原生語音（Android WebView 沒有內建語音合成）
@@ -535,7 +663,7 @@ async function speak() {
       speechSynthesis.speak(u);
     }
   } catch (e) {
-    alert(`語音播報失敗：${e.message || e}`);
+    if (alertOnError) alert(`語音播報失敗：${e.message || e}`);
   }
 }
 
