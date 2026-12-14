@@ -69,3 +69,20 @@ button { font: inherit; color: inherit; border: 0; cursor: pointer; }
 [hidden] { display: none !important; }
 .rec, .lane-row, .tunnel-ahead, .row, .hint, .hdr, .tabs { flex-shrink: 0; }
 .row .nm span { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+
+/* ── 自適應字級：以車機畫面高度為準（Focus SYNC3 8 吋 ≈ 800×480）── */
+.h-title { font-size: clamp(16px, 4.2vh, 22px); }
+.h-sub { font-size: clamp(12px, 2.9vh, 15px); }
+.road-badge { font-size: clamp(15px, 3.8vh, 20px); height: clamp(32px, 8.4vh, 42px); min-width: clamp(44px, 10vh, 54px); }
+.hdr { min-height: clamp(46px, 11vh, 60px); padding: clamp(4px, 1.2vh, 8px) 10px; }
+.rec { font-size: clamp(14px, 3.5vh, 19px); padding: clamp(4px, 1.1vh, 7px) 10px; }
+.rec.same { font-size: clamp(13px, 3.2vh, 17px); }
+.lane .s { font-size: clamp(16px, 4.2vh, 23px); }
+.lane .n { font-size: clamp(10px, 2.4vh, 12px); }
+.tunnel-ahead { font-size: clamp(12px, 3vh, 16px); padding: clamp(3px, 1vh, 6px) 10px; }
+.tunnel-ahead.zone { background:#1e1b4b; color:#c7d2fe; border-left-color:#818cf8; font-weight:700; }
+.tabs button { height: clamp(40px, 10vh, 54px); font-size: clamp(14px, 3.6vh, 18px); }
+.view { gap: clamp(3px, 1vh, 6px); padding: clamp(4px, 1.2vh, 8px) 10px; }
+.alert { font-size: clamp(16px, 4vh, 21px); }
+.alert small { font-size: clamp(12px, 3vh, 15px); }
+.mbtn { height: clamp(42px, 10vh, 52px); font-size: clamp(14px, 3.4vh, 17px); }

@@ -134,7 +134,7 @@ function evaluate() {
   const m = matchRoad(tr.roads, loc, state.hist);
   if (!m) { state.match = null; state.adv = null; state.driving = false; return; }
   state.hist = { road: m.road.name, km: m.point.km };
-  const adv = aheadAdvice(tr, config.tunnels, m);
+  const adv = aheadAdvice(tr, config.tunnels, m, loc);
   state.driving = looksDriving(loc, adv);
   state.match = state.driving ? m : null;
   state.adv = state.driving ? adv : null;
@@ -147,7 +147,7 @@ function evaluate() {
   if (tr.mode === 'demo' && !FORCE_DEMO) return;
   const msg = notifier.decide(m, adv, level);
   if (!msg) return;
-  if (state.voice) speak(msg.title);
+  if (state.voice) speak(msg.speech || msg.title);
   if (MODE === 'car') showAlert(msg);
   N?.notify(msg.title, msg.body);
 }
@@ -369,7 +369,17 @@ function renderMain() {
   // 前方隧道提醒
   const ta = $('#tunnelAhead');
   const adv = !state.manual ? state.adv : null;
-  if (adv?.tunnel) {
+  if (adv?.inZone || adv?.zone) {
+    const zz = adv.inZone || adv.zone;
+    ta.hidden = false; ta.className = 'tunnel-ahead zone'; ta.style.removeProperty('--c');
+    ta.textContent = adv.inZone
+      ? `📷 區間測速中・限速 ${zz.z.limit}・剩 ${zz.left.toFixed(1)} 公里`
+      : `📷 ${Math.max(100, Math.round(zz.dist * 10) * 100)} 公尺後 區間測速・全長 ${zz.len.toFixed(1)} 公里・限速 ${zz.z.limit}`;
+  } else if (adv?.slow && adv.slow.dist <= 3) {
+    const s = adv.slow;
+    ta.hidden = false; ta.className = 'tunnel-ahead warn'; ta.style.removeProperty('--c');
+    ta.textContent = `⚠ ${s.dist >= 1 ? `${s.dist.toFixed(1)} 公里` : `${Math.round(s.dist * 10) * 100} 公尺`}後車流變慢（${s.sum.avg}）・建議${laneName(s.sum.recommend.laneId, s.sum.laneCount)}`;
+  } else if (adv?.tunnel) {
     const { t, dist, d } = adv.tunnel;
     ta.hidden = false; ta.className = 'tunnel-ahead warn'; ta.style.removeProperty('--c');
     ta.textContent = `⚠ ${dist.toFixed(1)} 公里後 ${t.name}・禁止變換車道：請先換到${d.recommend.laneId != null ? laneName(d.recommend.laneId, d.laneCount) : '任一車道'}`;

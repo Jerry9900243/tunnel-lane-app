@@ -259,7 +259,7 @@ function evaluateDriving() {
   const m = matchRoad(state.traffic.roads, loc, state.matchHist);
   if (!m) { state.match = null; renderDriveBanner(); return; }
   state.matchHist = { road: m.road.name, km: m.point.km };
-  const adv = aheadAdvice(state.traffic, config.tunnels, m);
+  const adv = aheadAdvice(state.traffic, config.tunnels, m, state.pos);
   state.match = looksDriving(loc, adv) ? { m, adv } : null;
   renderDriveBanner();
   if (!state.match || !m.dirKnown) return;
@@ -271,7 +271,7 @@ function evaluateDriving() {
   const msg = notifier.decide(m, adv, level);
   if (!msg) return;
   if (d.notify) pushNotify(msg, { kind: 'road', road: m.road.name, dir: m.dir, vdId: m.point.vdId });
-  if (d.voice) sayText(`${msg.title}。`);
+  if (d.voice) sayText(msg.speech || msg.title);
 }
 
 function renderDriveBanner(text) {
