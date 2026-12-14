@@ -25,15 +25,16 @@
       <button id="backAuto" class="back" hidden>↩ 跟隨</button>
     </header>
     <section id="viewMain" class="view">
-      <div class="cv-wrap"><canvas id="lanesCv"></canvas><div id="emptyMsg" class="empty" hidden></div>
-        <div id="spdBadge" class="spd" hidden>
-          <div class="spd-cur"><b id="spdNum">0</b><span>km/h</span></div>
-          <div class="spd-lim" id="spdLim" hidden><b id="limNum">50</b></div>
-        </div>
-      </div>
+      <div class="cv-wrap"><canvas id="lanesCv"></canvas><div id="emptyMsg" class="empty" hidden></div></div>
       <div id="rec" class="rec same">—</div>
       <div id="laneRow" class="lane-row"></div>
       <div id="tunnelAhead" class="tunnel-ahead" hidden></div>
+      <!-- 時速＋限速雙圓：浮在整個區塊上（不受下面元件出現／消失影響大小） -->
+      <div id="freeMsg" class="free-msg">目前不在國道／省道上・開上後自動顯示前方車道車速</div>
+      <div id="spdBadge" class="spd nolim" hidden>
+        <div class="spd-cur"><b id="spdNum">0</b><span>km/h</span></div>
+        <div class="spd-lim" id="spdLim"><b id="limNum">–</b></div>
+      </div>
     </section>
     <section id="viewList" class="view list" hidden></section>
     <nav class="tabs">

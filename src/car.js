@@ -596,45 +596,55 @@ function renderMain() {
   renderHeader(sec);
   const empty = $('#emptyMsg');
   const wrap = $('.cv-wrap');
+  const recEl0 = $('#rec'), rowEl0 = $('#laneRow'), free = $('#freeMsg');
   if (!sec) {
+    const ta0 = $('#tunnelAhead');
+    if (!state.loc) ta0.hidden = true;
     if (state.loc) {
-      // 平面道路：車道動畫淡出 → 時速＋限速雙圓放大到中間
-      empty.hidden = false; empty.className = 'empty sub';
-      setHtml(empty, '目前不在國道／省道上・開上後自動顯示前方車道車速');
+      // 平面道路：車道動畫、建議列淡出（版面先不動）→ 淡出完才收起版面；雙圓同時放大到中間
+      empty.hidden = true;
       wrap.classList.add('off', 'free');
-      $('#tunnelAhead').hidden = true;
-      if (state.renderer && !state.fadeT) {
-        $('#rec').style.opacity = '0'; $('#laneRow').style.opacity = '0';
-        state.fadeT = setTimeout(() => {
+      free.classList.add('show');
+      // 版面（隧道提醒列、建議列）等雙圓動畫（0.8 秒）跑完、內容都透明了才收起 → 看不到任何跳動
+      if (state.renderer || !recEl0.hidden || !ta0.hidden) {
+        recEl0.classList.add('fade'); rowEl0.classList.add('fade'); ta0.classList.add('fade');
+        if (!state.fadeT) state.fadeT = setTimeout(() => {
           state.fadeT = 0;
           state.renderer?.stop(); state.renderer = null; state.rendererKey = '';
-          $('#rec').hidden = true; $('#laneRow').hidden = true;
-          placeBadge();
-        }, 650);
-      } else if (!state.renderer) { $('#rec').hidden = true; $('#laneRow').hidden = true; }
+          recEl0.hidden = true; rowEl0.hidden = true; ta0.hidden = true; ta0.classList.remove('fade');
+        }, 1000);
+      }
       updateBadge(false);
     } else {
-      empty.hidden = false; empty.className = 'empty';
+      empty.hidden = false;
       setHtml(empty, !state.traffic ? '載入路況中…' : `等待 GPS 定位…${diagHtml()}`);
-      $('#rec').hidden = true; $('#laneRow').hidden = true;
-      $('#tunnelAhead').hidden = true;
+      recEl0.hidden = true; rowEl0.hidden = true;
+      free.classList.remove('show');
       $('#spdBadge').hidden = true;
     }
     return;
   }
-  // 上了國道／快速道路：雙圓縮到動畫右上角，車道動畫淡入
+  // 上了國道／快速道路：雙圓縮到動畫右上角，建議列與車道動畫淡入
   if (state.fadeT) { clearTimeout(state.fadeT); state.fadeT = 0; }
   empty.hidden = true;
+  free.classList.remove('show');
   wrap.classList.remove('free');
-  $('#rec').hidden = false; $('#laneRow').hidden = false;
-  $('#rec').style.opacity = ''; $('#laneRow').style.opacity = '';
+  fadeShow(recEl0); fadeShow(rowEl0);
   const { lanes } = sec.sum;
   const n = sec.sum.laneCount || Math.max(2, ...lanes.map((l) => l.laneId + 1));
   const speeds = Array.from({ length: n }, (_, i) => lanes.find((l) => l.laneId === i)?.avgSpeed ?? null);
   const rec = sec.sum.recommend;
   // 沿路前進時偵測點會一直換，不要因此重建動畫（會閃一下、也耗效能）
   const key = `${spec.kind}|${spec.kind === 'tunnel' ? spec.id : spec.road}|${spec.dir}|${n}|${sec.openRoad}|${sec.noLaneChange}`;
-  if (key !== state.rendererKey || !state.renderer) {
+  // 從平面道路剛上來：先讓雙圓縮到右上角，再建立車道動畫
+  // （其餘文字內容照常填好，只有車道動畫延後建立）
+  if ((key !== state.rendererKey || !state.renderer) && wrap.classList.contains('off') && !state.rendererPending && !state.rendererGo) {
+    state.rendererPending = true;
+    // 雙圓縮小動畫 0.8 秒跑完才建立車道動畫並淡入（建立動畫要花一點時間，放在移動中會掉一格）
+    setTimeout(() => { state.rendererPending = false; state.rendererGo = true; renderMain(); state.rendererGo = false; }, 920);
+  }
+  if (state.rendererPending) { /* 等雙圓動畫跑完 */ }
+  else if (key !== state.rendererKey || !state.renderer) {
     state.renderer?.stop();
     state.renderer = new TunnelRenderer($('#lanesCv'), { lanes: speeds, levels: level, noLaneChange: sec.noLaneChange, recommendLane: rec?.laneId ?? null, openRoad: sec.openRoad, maxFps: 30 });
     syncAnim();
@@ -646,9 +656,9 @@ function renderMain() {
   updateBadge(!!state.loc);
 
   const recEl = $('#rec');
-  if (!rec) { recEl.className = 'rec same'; setText(recEl, '此路段目前沒有車道資料'); }
-  else if (rec.laneId == null) { recEl.className = 'rec same'; setText(recEl, `➖ ${rec.text}`); }
-  else { recEl.className = `rec ${sec.noLaneChange ? 'warn' : ''}`; setText(recEl, `✅ 建議 ${laneName(rec.laneId, n)}（+${rec.diff}）`); }
+  if (!rec) { setCls(recEl, 'rec same'); setText(recEl, '此路段目前沒有車道資料'); }
+  else if (rec.laneId == null) { setCls(recEl, 'rec same'); setText(recEl, `➖ ${rec.text}`); }
+  else { setCls(recEl, `rec ${sec.noLaneChange ? 'warn' : ''}`); setText(recEl, `✅ 建議 ${laneName(rec.laneId, n)}（+${rec.diff}）`); }
 
   setHtml($('#laneRow'), speeds.map((s, i) => {
     const lv = level(s);
@@ -660,23 +670,23 @@ function renderMain() {
   const adv = !state.manual ? state.adv : null;
   if (adv?.inZone || adv?.zone) {
     const zz = adv.inZone || adv.zone;
-    ta.hidden = false; ta.className = 'tunnel-ahead zone'; ta.style.removeProperty('--c');
+    setCls(ta, 'tunnel-ahead zone'); fadeShow(ta); ta.style.removeProperty('--c');
     ta.textContent = adv.inZone
       ? `📷 區間測速中・限速 ${zz.z.limit}・剩 ${zz.left.toFixed(1)} 公里`
       : `📷 ${Math.max(100, Math.round(zz.dist * 10) * 100)} 公尺後 區間測速・全長 ${zz.len.toFixed(1)} 公里・限速 ${zz.z.limit}`;
   } else if (adv?.slow && adv.slow.dist <= 3) {
     const s = adv.slow;
-    ta.hidden = false; ta.className = 'tunnel-ahead warn'; ta.style.removeProperty('--c');
+    setCls(ta, 'tunnel-ahead warn'); fadeShow(ta); ta.style.removeProperty('--c');
     setText(ta, `⚠ ${s.dist >= 1 ? `${s.dist.toFixed(1)} 公里` : `${Math.round(s.dist * 10) * 100} 公尺`}後車流變慢（${s.sum.avg}）・建議${laneName(s.sum.recommend.laneId, s.sum.laneCount)}`);
   } else if (adv?.tunnel) {
     const { t, dist, d } = adv.tunnel;
-    ta.hidden = false; ta.className = 'tunnel-ahead warn'; ta.style.removeProperty('--c');
+    setCls(ta, 'tunnel-ahead warn'); fadeShow(ta); ta.style.removeProperty('--c');
     setText(ta, `⚠ ${dist.toFixed(1)} 公里後 ${t.name}・禁止變換車道：請先換到${d.recommend.laneId != null ? laneName(d.recommend.laneId, d.laneCount) : '任一車道'}`);
   } else {
     const nt = !state.manual && state.match ? nextTunnels(state.match, 20)[0] : null;
     if (nt) {
       const lv = level(nt.d?.avg);
-      ta.hidden = false; ta.className = 'tunnel-ahead'; ta.style.setProperty('--c', lv?.color || '#64748b');
+      setCls(ta, 'tunnel-ahead'); fadeShow(ta); ta.style.setProperty('--c', lv?.color || '#64748b');
       setText(ta, `${nt.dist > 0.2 ? `前方 ${nt.dist.toFixed(1)} 公里` : "目前在"} ${nt.t.name}・${lv?.label || '無資料'} ${nt.d?.avg ?? '–'} km/h${nt.d?.recommend?.laneId != null ? `・建議${laneName(nt.d.recommend.laneId, nt.d.laneCount)}` : ''}`);
     } else ta.hidden = true;
   }
@@ -684,6 +694,25 @@ function renderMain() {
 
 // ── 時速＋限速雙圓 ──
 // big = 平面道路時放在左側中間；small = 有車流畫面時縮在動畫右上角。用 transform 動畫移動／縮放
+// 元素出現時淡入：先帶著透明 class 顯示，等兩個畫面（瀏覽器記住「透明」狀態）再拿掉 → 觸發淡入。
+// 同一個畫面內被重畫多次也不會提早拿掉（之前的問題：直接全亮出現）
+// 改 class 時保留淡入淡出狀態（直接設 className 會把 fade 洗掉 → 元件瞬間全亮）
+function setCls(el, cls) {
+  const f = el.classList.contains('fade');
+  if (el.className !== cls + (f ? ' fade' : '')) { el.className = cls; if (f) el.classList.add('fade'); }
+}
+
+function fadeShow(el) {
+  if (el.hidden) {
+    el.classList.add('fade');
+    el.hidden = false;
+    el._fadeIn = true;
+    requestAnimationFrame(() => requestAnimationFrame(() => { el._fadeIn = false; el.classList.remove('fade'); }));
+  } else if (!el._fadeIn && el.classList.contains('fade')) {
+    el.classList.remove('fade');   // 從「正在淡出」回來：直接淡回來
+  }
+}
+
 function updateBadge(small) {
   const b = $('#spdBadge');
   if (!state.loc) { b.hidden = true; return; }
@@ -692,37 +721,50 @@ function updateBadge(small) {
   const kmh = state.loc.speed != null ? Math.round(state.loc.speed * 3.6) : null;
   setText($('#spdNum'), kmh == null ? '–' : String(kmh));
   const lim = state.limit;
-  const limEl = $('#spdLim');
-  limEl.hidden = lim == null;
-  if (lim != null) { setText($('#limNum'), String(lim)); limEl.classList.toggle('w3', lim >= 100); }
+  // 限速圈淡入淡出（不直接消失），位置也一起平滑移動
+  b.classList.toggle('nolim', lim == null);
+  if (lim != null) { setText($('#limNum'), String(lim)); $('#spdLim').classList.toggle('w3', lim >= 100); }
   b.classList.toggle('over', lim != null && kmh != null && kmh > lim);
-  state.badgeSmall = small;
-  if (first) b.classList.add('noanim');
+  if (first) {
+    state.badgeSmall = small;
+    b.classList.add('noanim');
+    placeBadge();
+    requestAnimationFrame(() => requestAnimationFrame(() => b.classList.remove('noanim')));
+    return;
+  }
+  if (state.badgeSmall !== small) {
+    // 上／下國道切換：這一刻畫面很多東西同時改變（建議列、標題、提醒…），要重畫一次。
+    // 等那一次重畫完成（兩個畫面後）才開始移動雙圓，動畫第一格就不會被重畫拖慢而「跳」過去
+    state.badgeSmall = small;
+    clearTimeout(state.badgeMoveT);
+    requestAnimationFrame(() => requestAnimationFrame(() => { state.badgeMoveT = setTimeout(placeBadge, 0); }));
+    return;
+  }
   placeBadge();
-  if (first) requestAnimationFrame(() => b.classList.remove('noanim'));
 }
 
+// 位置只用 transform；大小以整個左側區塊計算（固定不變），不會因為下面元件出現／消失而跳動
 function placeBadge() {
-  const b = $('#spdBadge'), wrap = $('.cv-wrap');
-  if (!b || b.hidden || !wrap) return;
-  const W = wrap.clientWidth, H = wrap.clientHeight;
+  const b = $('#spdBadge'), vm = $('#viewMain'), wrap = $('.cv-wrap');
+  if (!b || b.hidden || !vm || vm.hidden) return;
+  const W = vm.clientWidth, H = vm.clientHeight;
   if (!W || !H) return;
-  const two = !$('#spdLim').hidden;
-  const k = two ? 2.12 : 1;
-  // 大尺寸：依左側區塊大小自適應
-  const D = Math.max(60, Math.round(Math.min(H * 0.62, (W - 28) / k, 190)));
+  const D = Math.max(60, Math.round(Math.min(H * 0.55, (W - 28) / 2.12, 190)));
   if (state.badgeD !== D) { state.badgeD = D; b.style.setProperty('--d', `${D}px`); }
-  const bw = D * k;
+  const two = !b.classList.contains('nolim');
+  const bw = two ? D * 2.12 : D;              // 看得到的寬度（沒有限速時只算時速圈）
   let x, y, sc;
   if (state.badgeSmall) {
-    const d = Math.max(38, Math.min(60, H * 0.24));
+    // 車道動畫右上角（動畫框的位置在國道畫面是固定的）
+    const d = Math.max(38, Math.min(60, H * 0.16));
     sc = d / D;
-    x = W - bw * sc - 8; y = 8;
+    const right = wrap.offsetLeft + wrap.clientWidth - 8;
+    x = right - bw * sc; y = wrap.offsetTop + 8;
   } else {
     sc = 1;
-    x = (W - bw) / 2; y = Math.max(6, (H - D) / 2 - Math.min(16, H * 0.05));
+    x = (W - bw) / 2; y = Math.max(6, (H - D) / 2 - Math.min(18, H * 0.05));
   }
-  const tf = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) scale(${sc.toFixed(4)})`;
+  const tf = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) scale(${sc.toFixed(4)})`;
   if (b.style.transform !== tf) b.style.transform = tf;
 }
 
