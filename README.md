@@ -13,7 +13,13 @@
 | Android | `tunnel-lane.apk` | 用手機開 Releases 頁面 → 下載 APK → 允許「安裝不明來源應用程式」→ 安裝。新版可以直接覆蓋安裝。 |
 | iPhone | `tunnel-lane-unsigned.ipa` | Apple 不允許直接安裝 App Store 以外的檔案，有三種方式，見下方。 |
 
-### iPhone 安裝方式
+### iPhone 推薦：網頁 App（加到主畫面）
+用 Cloudflare Pages 免費架設，iPhone 用 Safari 打開網址，點「分享」→「加入主畫面」即可，不需要 Apple 簽署。
+- Cloudflare → Workers & Pages → Create → Pages → 連接這個 GitHub repo
+- Build command：`npm run build`；Build output directory：`dist`
+- `functions/` 內的中繼程式會自動部署（代理高公局資料與 CCTV 串流，解決瀏覽器 CORS 問題）
+
+### iPhone 原生 App 安裝方式（選用）
 1. **免費**：在 Windows 或 Mac 上用 [Sideloadly](https://sideloadly.io) 或 AltStore，以自己的 Apple ID 簽署 IPA 後安裝到 iPhone。限制：每 **7 天**要重新簽署一次。AltStore 可以在同一個 Wi-Fi 下自動續簽。
 2. **付費 Apple Developer（US$99／年）**：用 TestFlight 安裝，或上架 App Store。不需要每週重簽。
 3. 有 Mac：用 Xcode 打開 `ios/App/App.xcodeproj`，接上 iPhone，按 ▶ 直接安裝（免費帳號一樣是 7 天）。

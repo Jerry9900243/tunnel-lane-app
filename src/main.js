@@ -270,7 +270,9 @@ function openCam(tunnelId, cam) {
       }
       view.innerHTML = `<div class="err">監視器畫面暫時無法載入<br>（高公局可能維修中）<br><a href="${esc(cam.streamUrl)}" target="_blank" rel="noopener" style="color:#93c5fd">直接開啟串流</a></div>`;
     };
-    img.src = cam.streamUrl;
+    // 網頁版（iPhone 主畫面）：http 串流經 /cctv 中繼，避免被 https 頁面擋下
+    const viaProxy = !Capacitor.isNativePlatform() && cam.streamUrl.startsWith('http:');
+    img.src = viaProxy ? `./cctv?url=${encodeURIComponent(cam.streamUrl)}` : cam.streamUrl;
     view.appendChild(img);
   }
   updateCamLanes();
