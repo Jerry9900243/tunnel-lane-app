@@ -79,6 +79,10 @@ public class LaneEngine {
     private LocationListener listener;
     private long lastGpsAt;
     private int fixes;
+    private volatile float speedMs = -1f;
+    private volatile long speedAt;
+    private Location prevLoc;
+    private Runnable youtubeOpener;
     private String locError = "";
     private final Runnable diagTick = new Runnable() {
         @Override public void run() {
@@ -128,6 +132,13 @@ public class LaneEngine {
     }
 
     public WebView getView() { return web; }
+    public void setYouTubeOpener(Runnable r) { youtubeOpener = r; }
+
+    /** 目前車速 km/h；沒有資料（或超過 10 秒沒更新）回傳 -1 */
+    public float speedKmh() {
+        if (speedMs < 0 || SystemClock.elapsedRealtime() - speedAt > 10000) return -1f;
+        return speedMs * 3.6f;
+    }
     public boolean isReady() { return ready; }
     public void setAlerts(Alerts a) { alerts = a; }
     public void setOnReady(Runnable r) { onReady = r; if (ready && r != null) r.run(); }
@@ -294,6 +305,9 @@ public class LaneEngine {
 
         @JavascriptInterface
         public String mode() { return mode; }
+
+        @JavascriptInterface
+        public void openYouTube() { main.post(() -> { if (youtubeOpener != null && !destroyed) youtubeOpener.run(); }); }
     }
 
     // ── 語音：導航語音音訊類型，連著 Android Auto 時從車上喇叭播放，並暫時壓低音樂 ──
@@ -412,6 +426,10 @@ public class LaneEngine {
         long now = SystemClock.elapsedRealtime();
         if (gps) lastGpsAt = now;
         else if (now - lastGpsAt < 15000) return; // 有 GPS 時忽略網路定位
+        if (l.hasSpeed()) speedMs = l.getSpeed();
+        else if (prevLoc != null && l.getTime() > prevLoc.getTime()) speedMs = prevLoc.distanceTo(l) / ((l.getTime() - prevLoc.getTime()) / 1000f);
+        speedAt = now;
+        prevLoc = l;
         String speed = l.hasSpeed() ? String.valueOf(l.getSpeed()) : "null";
         String brg = l.hasBearing() ? String.valueOf(l.getBearing()) : "null";
         eval("window.__nativeLoc&&window.__nativeLoc(" + l.getLatitude() + "," + l.getLongitude() + "," + speed + "," + brg + "," + l.getAccuracy() + ")");

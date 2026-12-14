@@ -102,6 +102,19 @@ public class LaneAutoPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void youtubeLogin(PluginCall call) {
+        getActivity().startActivity(new Intent(getContext(), YouTubeLoginActivity.class));
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void youtubeStatus(PluginCall call) {
+        JSObject r = new JSObject();
+        r.put("loggedIn", YtWeb.loggedIn());
+        call.resolve(r);
+    }
+
+    @PluginMethod
     public void stop(PluginCall call) {
         if (DriveService.running) {
             getContext().startService(new Intent(getContext(), DriveService.class).setAction(DriveService.ACTION_STOP));

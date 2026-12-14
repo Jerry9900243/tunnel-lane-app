@@ -8,6 +8,13 @@ import android.graphics.Rect;
 import android.graphics.drawable.ColorDrawable;
 import android.hardware.display.DisplayManager;
 import android.hardware.display.VirtualDisplay;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.view.InputDevice;
+import android.view.MotionEvent;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
 import android.util.Log;
 import android.view.Surface;
 
@@ -45,6 +52,25 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
     private float density = 1f;
     private Rect visible;
     private boolean voiceOn = true;
+    private FrameLayout root;
+    private YouTubePanel yt;
+    private boolean ytShown, moving;
+    private long stillSince;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final Runnable speedTick = new Runnable() {
+        @Override public void run() {
+            if (engine == null) return;
+            float kmh = engine.speedKmh();
+            long now = SystemClock.elapsedRealtime();
+            if (kmh > 8) { moving = true; stillSince = 0; }
+            else if (kmh >= 0 && kmh < 3) {
+                if (stillSince == 0) stillSince = now;
+                if (now - stillSince > 3000) moving = false;
+            }
+            if (yt != null) yt.setMoving(moving);
+            main.postDelayed(this, 1000);
+        }
+    };
 
     public LaneCarScreen(@NonNull CarContext ctx) {
         super(ctx);
@@ -127,8 +153,12 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
                 applyArea();
                 cmdQueryVoice();
             });
-            presentation.setContentView(engine.getView());
+            engine.setYouTubeOpener(this::showYouTube);
+            root = new FrameLayout(presentation.getContext());
+            root.addView(engine.getView(), new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            presentation.setContentView(root);
             presentation.show();
+            main.postDelayed(speedTick, 1000);
             DriveService.setCarScreenActive(getCarContext(), true);
         } catch (Exception e) {
             Log.e(TAG, "車機畫面啟動失敗", e);
@@ -162,13 +192,48 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
         engine.eval("window.__car&&window.__car.area(" + l + "," + t + "," + r + "," + b + ")");
     }
 
+    // ── YouTube（路況畫面「前方」連點 5 下開啟）──
+    private void showYouTube() {
+        if (root == null) return;
+        if (yt == null) {
+            yt = new YouTubePanel(root.getContext(), this::hideYouTube);
+            // 放在路況畫面下面，用 bringToFront 切換：兩個畫面都保持「可見」，切回路況時音樂繼續播
+            root.addView(yt, 0, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            yt.setMoving(moving);
+        }
+        yt.bringToFront();
+        root.requestLayout();
+        root.invalidate();
+        ytShown = true;
+    }
+
+    private void hideYouTube() {
+        if (root == null || engine == null) return;
+        engine.getView().bringToFront();
+        root.requestLayout();
+        root.invalidate();
+        ytShown = false;
+    }
+
     @Override
     public void onClick(float x, float y) {
-        if (engine != null) engine.tap(x, y);
+        if (root == null) return;
+        final long t = SystemClock.uptimeMillis();
+        touch(t, t, MotionEvent.ACTION_DOWN, x, y);
+        main.postDelayed(() -> touch(t, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, x, y), 40);
+    }
+
+    private void touch(long down, long time, int action, float x, float y) {
+        if (root == null) return;
+        MotionEvent e = MotionEvent.obtain(down, time, action, x, y, 0);
+        e.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+        root.dispatchTouchEvent(e);
+        e.recycle();
     }
 
     @Override
     public void onScroll(float distanceX, float distanceY) {
+        if (ytShown && yt != null) { yt.scroll(distanceX / density, distanceY / density); return; }
         if (engine != null) engine.eval("window.__car&&window.__car.scroll(" + distanceX / density + "," + distanceY / density + ")");
     }
 
@@ -192,6 +257,10 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
 
     private void release() {
         boolean wasActive = engine != null;
+        main.removeCallbacks(speedTick);
+        if (yt != null) { yt.destroy(); yt = null; }
+        ytShown = false;
+        root = null;
         if (presentation != null) { try { presentation.dismiss(); } catch (Exception ignored) { } presentation = null; }
         if (engine != null) { engine.destroy(); engine = null; }
         if (display != null) { display.release(); display = null; }

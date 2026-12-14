@@ -401,6 +401,12 @@ async function renderAutoStatus() {
   ];
   $('#aaList').innerHTML = items.map(([k, ok, label]) =>
     `<div class="aa-item ${ok ? 'ok' : ''}"><span>${ok ? '✅' : '⚠️'} ${label}</span>${ok ? '' : `<button data-perm="${k}">${k === 'bgLocation' || k === 'battery' ? '去設定' : '允許'}</button>`}</div>`).join('');
+  try {
+    const yt = await LaneAuto.youtubeStatus();
+    $('#ytRow').classList.toggle('ok', !!yt.loggedIn);
+    $('#ytLogin').textContent = yt.loggedIn ? '帳號' : '登入';
+    $('#ytRow span').textContent = `🎵 車機 YouTube${yt.loggedIn ? '（已登入）' : ''}：車機「前方」連點 5 下開啟`;
+  } catch { /* 舊版原生端 */ }
   $('#aaList').querySelectorAll('[data-perm]').forEach((b) => b.addEventListener('click', async () => {
     await LaneAuto.request({ name: b.dataset.perm });
     setTimeout(renderAutoStatus, 1500);
@@ -413,6 +419,7 @@ function initAuto() {
     await LaneAuto.setAutoStart({ enabled: e.target.checked });
     renderAutoStatus();
   });
+  $('#ytLogin').addEventListener('click', () => LaneAuto.youtubeLogin());
   $('#aaTest').addEventListener('click', async () => {
     try { await LaneAuto.test(); $('#aaTest').textContent = '✅ 已在背景啟動，前方壅塞時會語音播報（10 分鐘）'; }
     catch (e) { $('#aaTest').textContent = `❌ ${e.message || e}（請先允許定位）`; }

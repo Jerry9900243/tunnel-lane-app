@@ -218,6 +218,18 @@ function initUi() {
   map.on('zoomend', () => renderMap());
 
   document.querySelectorAll('.tabs [data-tab]').forEach((b) => b.addEventListener('click', () => setTab(b.dataset.tab)));
+  // 「前方」連點 5 下 → YouTube
+  let taps = [];
+  document.querySelector('.tabs [data-tab=main]').addEventListener('click', () => {
+    const now = Date.now();
+    taps = taps.filter((t) => now - t < 2500);
+    taps.push(now);
+    if (taps.length >= 5) {
+      taps = [];
+      if (N?.openYouTube) N.openYouTube();
+      else showAlert({ title: 'YouTube', body: '只能在車機（Android Auto）上使用' });
+    }
+  });
   $('#voiceBtn').addEventListener('click', toggleVoice);
   $('#backAuto').addEventListener('click', () => { state.manual = null; setFollow(true); setTab('main'); });
   $('#followBtn').addEventListener('click', () => { setFollow(true); });
