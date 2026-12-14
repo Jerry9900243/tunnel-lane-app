@@ -48,6 +48,8 @@ public class DriveService extends Service {
     private static final long TEST_MS = 10 * 60_000;
 
     public static volatile boolean running;
+    /** 給車機畫面顯示的診斷資訊 */
+    public static volatile String fgStatus = "未啟動";
     private static volatile boolean carScreenActive;
 
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -64,6 +66,7 @@ public class DriveService extends Service {
             ContextCompat.startForegroundService(ctx, new Intent(ctx, DriveService.class).setAction(active ? ACTION_CAR_ON : ACTION_CAR_OFF));
         } catch (Exception e) {
             Log.w(TAG, "無法啟動前景服務", e);
+            fgStatus = "啟動失敗：" + e.getClass().getSimpleName();
         }
     }
 
@@ -153,9 +156,11 @@ public class DriveService extends Service {
             int type = Build.VERSION.SDK_INT >= 29 ? ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION : 0;
             ServiceCompat.startForeground(this, NOTIF_ID, buildNotification(), type);
             foreground = true;
+            fgStatus = "運作中";
             return true;
         } catch (Exception e) {
             Log.w(TAG, "前景服務被系統拒絕（缺定位權限？）", e);
+            fgStatus = "被系統拒絕：" + e.getClass().getSimpleName();
             return false;
         }
     }
@@ -200,6 +205,7 @@ public class DriveService extends Service {
     @Override
     public void onDestroy() {
         running = false;
+        if (foreground) fgStatus = "已停止";
         main.removeCallbacksAndMessages(null);
         if (connection != null && observer != null) connection.getType().removeObserver(observer);
         if (engine != null) { engine.destroy(); engine = null; }

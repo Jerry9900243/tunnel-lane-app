@@ -78,6 +78,15 @@ public class LaneEngine {
     private LocationManager lm;
     private LocationListener listener;
     private long lastGpsAt;
+    private int fixes;
+    private String locError = "";
+    private final Runnable diagTick = new Runnable() {
+        @Override public void run() {
+            if (destroyed) return;
+            pushDiag();
+            main.postDelayed(this, 3000);
+        }
+    };
 
     @SuppressLint("SetJavaScriptEnabled")
     public LaneEngine(Context viewContext, String mode) {
@@ -115,6 +124,7 @@ public class LaneEngine {
         audio = (AudioManager) app.getSystemService(Context.AUDIO_SERVICE);
         initTts();
         startLocation();
+        main.postDelayed(diagTick, 2000);
     }
 
     public WebView getView() { return web; }
@@ -340,10 +350,39 @@ public class LaneEngine {
     }
 
     // ── GPS → JS ──
+    /** 取得權限後重新開始定位 */
+    public void restartLocation() {
+        main.post(() -> {
+            if (lm != null && listener != null) { try { lm.removeUpdates(listener); } catch (Exception ignored) { } }
+            startLocation();
+            pushDiag();
+        });
+    }
+
+    private void pushDiag() {
+        boolean fine = ContextCompat.checkSelfPermission(app, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+        boolean coarse = ContextCompat.checkSelfPermission(app, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+        boolean bg = Build.VERSION.SDK_INT < 29 || ContextCompat.checkSelfPermission(app, Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED;
+        LocationManager m = (LocationManager) app.getSystemService(Context.LOCATION_SERVICE);
+        boolean gpsOn = false, netOn = false;
+        try { gpsOn = m.isProviderEnabled(LocationManager.GPS_PROVIDER); netOn = m.isProviderEnabled(LocationManager.NETWORK_PROVIDER); } catch (Exception ignored) { }
+        try {
+            JSONObject o = new JSONObject();
+            o.put("perm", fine ? (bg ? "always" : "whileInUse") : coarse ? "coarse" : "none");
+            o.put("gps", gpsOn);
+            o.put("net", netOn);
+            o.put("fixes", fixes);
+            o.put("fg", tw.tunnellane.app.auto.DriveService.fgStatus);
+            o.put("err", locError);
+            eval("window.__nativeDiag&&window.__nativeDiag(" + o + ")");
+        } catch (Exception ignored) { }
+    }
+
     private void startLocation() {
         boolean fine = ContextCompat.checkSelfPermission(app, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
         boolean coarse = ContextCompat.checkSelfPermission(app, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
-        if (!fine && !coarse) { Log.w(TAG, "沒有定位權限"); return; }
+        if (!fine && !coarse) { Log.w(TAG, "沒有定位權限"); locError = "沒有定位權限"; return; }
+        locError = "";
         lm = (LocationManager) app.getSystemService(Context.LOCATION_SERVICE);
         listener = new LocationListener() {
             @Override public void onLocationChanged(Location l) { push(l); }
@@ -362,11 +401,13 @@ public class LaneEngine {
             if (first != null) main.postDelayed(() -> push(first), 3000);
         } catch (SecurityException | IllegalArgumentException e) {
             Log.w(TAG, "定位啟動失敗", e);
+            locError = e.getClass().getSimpleName();
         }
     }
 
     private void push(Location l) {
         if (destroyed || l == null) return;
+        fixes++;
         boolean gps = LocationManager.GPS_PROVIDER.equals(l.getProvider());
         long now = SystemClock.elapsedRealtime();
         if (gps) lastGpsAt = now;

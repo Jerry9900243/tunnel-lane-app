@@ -50,6 +50,27 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
         super(ctx);
         getLifecycle().addObserver(this);
         ctx.getCarService(AppManager.class).setSurfaceCallback(this);
+        // 車機畫面開啟時就啟動前景服務（背景也能持續拿到 GPS）
+        DriveService.setCarScreenActive(ctx, true);
+        askLocationPermission();
+    }
+
+    /** 沒有定位權限時，直接在車機上詢問（手機上會跳出允許視窗） */
+    private void askLocationPermission() {
+        String fine = android.Manifest.permission.ACCESS_FINE_LOCATION;
+        if (androidx.core.content.ContextCompat.checkSelfPermission(getCarContext(), fine) == android.content.pm.PackageManager.PERMISSION_GRANTED) return;
+        try {
+            getCarContext().requestPermissions(java.util.Arrays.asList(fine, android.Manifest.permission.ACCESS_COARSE_LOCATION), (granted, rejected) -> {
+                if (!granted.isEmpty()) {
+                    DriveService.setCarScreenActive(getCarContext(), true);
+                    if (engine != null) engine.restartLocation();
+                } else {
+                    CarToast.makeText(getCarContext(), "需要定位權限才能顯示前方路況", CarToast.LENGTH_LONG).show();
+                }
+            });
+        } catch (Exception e) {
+            Log.w(TAG, "無法詢問定位權限", e);
+        }
     }
 
     @NonNull

@@ -88,6 +88,25 @@ window.__car = {
   voiceOn: () => state.voice,
 };
 window.__nativeLoc = (lat, lon, speed, heading, acc) => onLocation({ lat, lon, speed, heading, acc });
+window.__nativeDiag = (d) => { state.diag = d; if (MODE === 'car' && !state.loc) renderPanel(); };
+
+function diagHtml() {
+  const d = state.diag;
+  if (!d) return '';
+  const perm = { always: '一律允許 ✅', whileInUse: '僅使用時允許 ⚠️', coarse: '大概位置 ⚠️', none: '未授權 ❌' }[d.perm] || d.perm;
+  const lines = [
+    `定位權限：${perm}`,
+    `手機 GPS：${d.gps ? '開啟 ✅' : '關閉 ❌'}`,
+    `背景服務：${esc(d.fg)}`,
+    `已收到定位：${d.fixes} 次`,
+  ];
+  if (d.err) lines.push(`錯誤：${esc(d.err)}`);
+  let tip = '';
+  if (d.perm === 'none') tip = '請在手機上允許「隧道車道」使用位置';
+  else if (!d.gps) tip = '請打開手機的「位置」開關';
+  else if (d.perm !== 'always') tip = '建議手機 App ⚙ 設定 → Android Auto → 定位改「一律允許」';
+  return `<div style="margin-top:10px;font-size:13px;color:#94a3b8;line-height:1.6;text-align:left">${lines.join('<br>')}${tip ? `<br><b style="color:#fbbf24">${tip}</b>` : ''}</div>`;
+}
 
 // ── 初始化 ─────────────────────────────────────────
 async function init() {
@@ -336,7 +355,7 @@ function renderMain() {
     empty.hidden = false;
     empty.innerHTML = !state.traffic ? '載入路況中…' : state.loc
       ? '目前不在國道／省道上<br>開上國道後會自動顯示前方車道車速<br><small style="color:#94a3b8">點地圖上的彩色路段可查看任一路段</small>'
-      : '等待 GPS 定位…';
+      : `等待 GPS 定位…${diagHtml()}`;
     state.renderer?.stop(); state.renderer = null; state.rendererKey = '';
     $('#rec').className = 'rec same'; $('#rec').textContent = '—';
     $('#laneRow').innerHTML = '';
