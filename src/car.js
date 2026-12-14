@@ -96,6 +96,12 @@ window.__car = {
   hidden(on) { state.hiddenByNative = !!on; syncAnim(); },
   scale(x, y, f) {
     if (!state.map || !f) return;
+    // 在左側面板上的手勢（包含雙擊）不縮放地圖；雙擊「前方」= 點 2 下
+    const el = x >= 0 && y >= 0 ? document.elementFromPoint(x, y) : null;
+    if (el?.closest('#panel')) {
+      if (f > 1.5 && el.closest('.tabs [data-tab=main]')) { tapMain(2); if (state.tab !== 'main') setTab('main'); }
+      return;
+    }
     if (state.follow) { zoomBy(Math.log2(f)); return; }
     const r = $('#map').getBoundingClientRect();
     const pt = L.point(x - r.left, y - r.top);
@@ -246,17 +252,7 @@ function initUi() {
 
   document.querySelectorAll('.tabs [data-tab]').forEach((b) => b.addEventListener('click', () => setTab(b.dataset.tab)));
   // 「前方」連點 5 下 → YouTube
-  let taps = [];
-  document.querySelector('.tabs [data-tab=main]').addEventListener('click', () => {
-    const now = Date.now();
-    taps = taps.filter((t) => now - t < 2500);
-    taps.push(now);
-    if (taps.length >= 5) {
-      taps = [];
-      if (N?.openYouTube) N.openYouTube();
-      else showAlert({ title: 'YouTube', body: '只能在車機（Android Auto）上使用' });
-    }
-  });
+  document.querySelector('.tabs [data-tab=main]').addEventListener('click', () => tapMain(1));
   $('#voiceBtn').addEventListener('click', toggleVoice);
   $('#backAuto').addEventListener('click', () => { state.manual = null; setFollow(true); setTab('main'); });
   $('#followBtn').addEventListener('click', () => { setFollow(true); });
@@ -278,6 +274,26 @@ function initUi() {
   renderNorth();
   renderVoice();
   renderPanel();
+}
+
+// 「前方」連點計數。車機會把快速連點當成「雙擊縮放」送來（onScale ×2），
+// 所以雙擊也算 2 下；4 秒內累積 5 下就開 YouTube，第 2 下起在按鈕上顯示進度
+let taps = [], tapLblTimer = 0;
+function tapMain(n) {
+  const now = Date.now();
+  taps = taps.filter((t) => now - t < 4000);
+  for (let i = 0; i < n; i++) taps.push(now);
+  const b = document.querySelector('.tabs [data-tab=main]');
+  clearTimeout(tapLblTimer);
+  if (taps.length >= 5) {
+    taps = [];
+    b.textContent = '前方';
+    if (N?.openYouTube) N.openYouTube();
+    else showAlert({ title: 'YouTube', body: '只能在車機（Android Auto）上使用' });
+    return;
+  }
+  b.textContent = taps.length >= 2 ? `${taps.length} / 5` : "前方";
+  tapLblTimer = setTimeout(() => { taps = []; b.textContent = '前方'; }, 4000);
 }
 
 function setFollow(on) {
