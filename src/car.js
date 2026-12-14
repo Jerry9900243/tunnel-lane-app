@@ -11,6 +11,7 @@ import { config, getTraffic } from './data/index.js';
 import { matchRoad, aheadAdvice, Notifier, looksDriving, distKm, RoadLock, GpsFilter } from './driving.js';
 import { SpeedLimits } from './speedlimit.js';
 import { isHazard } from './data/incidents.js';
+import { camsNear, liveSnapshot, liveSrc } from './cctv.js';
 import { level, laneName, esc, tunnelById, roadDirLabel, getSection } from './shared.js';
 
 const N = window.LaneNative || null;
@@ -128,6 +129,8 @@ window.__car = {
     return state.voice ? 'on' : 'off';
   },
   voiceOn: () => state.voice,
+  // 測試用：讀取目前路況資料
+  _traffic: () => state.traffic,
 };
 window.__nativeLoc = (lat, lon, speed, heading, acc) => onLocation({ lat, lon, speed, heading, acc });
 window.__nativeDiag = (d) => { state.diag = d; if (MODE === 'car' && !state.loc) renderPanel(); };
@@ -225,7 +228,7 @@ function evaluate() {
   const msg = notifier.decide(m, adv, level);
   if (!msg) return;
   if (state.voice) speak(msg.speech || msg.title);
-  if (MODE === 'car') showAlert(msg);
+  if (MODE === 'car') { showAlert(msg); if (msg.kind) popCamFor(msg); }
   N?.notify(msg.title, msg.body);
 }
 
@@ -284,6 +287,7 @@ function initUi() {
   $('#followBtn').addEventListener('click', () => { setFollow(true); });
   $('#dirBtn').addEventListener('click', () => { state.dir = state.dir === 'S' ? 'N' : 'S'; $('#dirBtn').textContent = dirName(state.dir); renderMap(); renderPanel(); });
   $('#alert').addEventListener('click', () => { $('#alert').hidden = true; });
+  $('#camViewClose').addEventListener('click', () => state.closeCamView?.());
   $('#dirBtn').textContent = dirName(state.dir);
   $('#northBtn').addEventListener('click', () => {
     state.view = { '3d': '2d', '2d': 'north', north: '3d' }[state.view] || '3d';
@@ -559,6 +563,14 @@ function renderMap() {
     if (!ll) continue;
     const icon = /施工/.test(e.name + e.type) ? '🚧' : /事故|故障/.test(e.name + e.type) ? '🚨' : '⚠';
     L.marker(ll, { interactive: false, zIndexOffset: 500, icon: L.divIcon({ className: '', html: `<span class="inc-pin">${icon}</span>`, iconSize: [0, 0] }) }).addTo(tg);
+  }
+  // 監視器位置（藍點，點一下看畫面）
+  if (z >= 12) {
+    for (const cam of tr.cctvs || []) {
+      if (cam.simulated || !Number.isFinite(cam.lat) || !(cam.streamUrl || cam.imageUrl)) continue;
+      L.circleMarker([cam.lat, cam.lon], { renderer: state.canvasRenderer, radius: 6, color: '#0b1220', weight: 2, fillColor: '#38bdf8', fillOpacity: 1 })
+        .addTo(tg).on('click', () => openCamView(cam));
+    }
   }
   if (z < 11) return;
   for (const t of config.tunnels) {
@@ -845,6 +857,56 @@ function placeBadge() {
 // 距離文字：0.95 公里以上用「x.x 公里」，以下用「x00 公尺」（避免出現「1000 公尺」）
 function fmtAhead(km) { return km >= 0.95 ? `${km.toFixed(1)} 公里` : `${Math.max(100, Math.round(km * 10) * 100)} 公尺`; }
 
+// ── 監視器彈出：前方 1 公里降速／事件時，找那附近有訊號的監視器，電視布幕拉開 5 秒再拉上 ──
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function popCamFor(msg) {
+  if (state.camPopBusy || state.hiddenByNative || !$('#camView').hidden) return;
+  const cams = camsNear(state.traffic, msg.road, msg.dir, msg.km, 1.0).slice(0, 3);
+  if (!cams.length) return;
+  state.camPopBusy = true;
+  try {
+    let snap = null, cam = null;
+    for (const c of cams) { snap = await liveSnapshot(c); if (snap) { cam = c; break; } }
+    if (!snap) return; // 附近都沒訊號（維修中、黑屏）→ 不彈出
+    const pop = $('#camPop');
+    $('#camPopImg').src = snap;
+    setText($('#camPopCap'), `📷 ${cam.name}・即時畫面`);
+    pop.hidden = false;
+    await sleep(30); pop.classList.add('show');
+    await sleep(320); pop.classList.add('open');       // 布幕拉開
+    await sleep(850 + 5000);                            // 完全打開後停 5 秒
+    pop.classList.remove('open');                       // 布幕拉上
+    await sleep(900); pop.classList.remove('show');
+    await sleep(350); pop.hidden = true; $('#camPopImg').removeAttribute('src');
+  } finally { state.camPopBusy = false; }
+}
+
+// ── 監視器檢視：停車（< 3 km/h 持續 1 秒）播放即時影像；行駛中（> 8 km/h）只顯示靜態畫面 ──
+function openCamView(cam) {
+  const v = $('#camView'), img = $('#camViewImg'), note = $('#camViewNote');
+  setText($('#camViewTitle'), `📷 ${cam.name}`);
+  v.hidden = false;
+  let mode = '', still = 0, moving = false;
+  const tick = async () => {
+    const kmh = state.loc?.speed != null ? state.loc.speed * 3.6 : 0;
+    if (kmh > 8) { moving = true; still = 0; } else if (kmh < 3 && ++still >= 2) moving = false;
+    if (!moving && mode !== 'live') {
+      mode = 'live'; setText(note, '');
+      img.onerror = () => setText(note, '監視器畫面暫時無法載入（高公局可能維修中）');
+      img.src = liveSrc(cam);
+    } else if (moving && mode !== 'still') {
+      mode = 'still'; img.removeAttribute('src');
+      setText(note, '行駛中只顯示靜態畫面，停車後自動播放即時影像');
+      const snap = await liveSnapshot(cam);
+      if (mode === 'still') { if (snap) img.src = snap; else setText(note, '行駛中只顯示靜態畫面（目前讀不到畫面）'); }
+    }
+  };
+  clearInterval(state.camViewT);
+  state.camViewT = setInterval(tick, 1000);
+  tick();
+  state.closeCamView = () => { clearInterval(state.camViewT); img.onerror = null; img.removeAttribute('src'); v.hidden = true; };
+}
+
 function nextTunnels(m, maxKm) {
   const km = m.point.km;
   if (!Number.isFinite(km)) return [];
@@ -883,13 +945,15 @@ function renderRoadList() {
   const html = `<div class="hint">${esc(r.short)} ${esc(roadDirLabel(r, dir))}・點一列查看該處前方 5 公里</div>` + rows.map((p) => {
     const lv = level(p.avg);
     const bars = [...p.lanes].sort((a, b) => a.laneId - b.laneId).map((l) => `<i style="--c:${level(l.speed)?.color || '#475569'}"></i>`).join('');
-    return `<button class="row ${p.vdId === startVd ? 'cur' : ''}" data-vd="${esc(p.vdId)}" style="--c:${lv?.color || '#64748b'}">
+    const cam = camsNear(tr, road, dir, p.km, 0.5)[0];
+    return `<div class="row-w"><button class="row ${p.vdId === startVd ? 'cur' : ''}" data-vd="${esc(p.vdId)}" style="--c:${lv?.color || '#64748b'}">
       <span class="km">${Number.isFinite(p.km) ? `${p.km.toFixed(1)}K` : '—'}</span>
       <span class="bars">${bars}</span>
-      <span class="av">${p.avg ?? '–'}<small>${lv?.label || ''}</small></span></button>`;
+      <span class="av">${p.avg ?? '–'}<small>${lv?.label || ''}</small></span></button>${cam ? `<button class="row-cam" data-cam="${esc(cam.id)}">📷</button>` : ''}</div>`;
   }).join('');
   if (!setHtml(el, html)) return;
   el.querySelectorAll('.row').forEach((b) => b.addEventListener('click', () => pick({ kind: 'road', road, dir, vdId: b.dataset.vd })));
+  el.querySelectorAll('.row-cam').forEach((b) => b.addEventListener('click', () => { const cam = tr.cctvs.find((c) => c.id === b.dataset.cam); if (cam) openCamView(cam); }));
 }
 
 // 隧道：在路上 → 這條路前方的隧道；否則 → 去宜蘭國 5 隧道

@@ -305,6 +305,60 @@ public class LaneEngine {
             });
         }
 
+        /**
+         * 監視器截圖：連上監視器（單張 JPEG 或 MJPEG 串流都可），讀到第一張完整 JPEG 就斷線，
+         * 以 data URL 回傳（window.__nativeSnapDone(id, dataUrl)；失敗回傳空字串）。最多 5 秒、3MB。
+         */
+        @JavascriptInterface
+        public void snapshot(String id, String url) {
+            io.execute(() -> {
+                String out = "";
+                HttpURLConnection c = null;
+                try {
+                    c = (HttpURLConnection) new URL(url).openConnection();
+                    c.setConnectTimeout(4000);
+                    c.setReadTimeout(5000);
+                    c.setInstanceFollowRedirects(true);
+                    c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) LaneApp");
+                    c.setUseCaches(false);
+                    c.setRequestProperty("Cache-Control", "no-cache");
+                    if (c.getResponseCode() < 400) {
+                        InputStream is = c.getInputStream();
+                        ByteArrayOutputStream buf = new ByteArrayOutputStream();
+                        byte[] b = new byte[16384];
+                        long deadline = SystemClock.elapsedRealtime() + 5000;
+                        int start = -1, prev = -1, total = 0, n;
+                        byte[] jpg = null;
+                        outer:
+                        while ((n = is.read(b)) > 0 && SystemClock.elapsedRealtime() < deadline && total < 3_000_000) {
+                            int base = buf.size();
+                            buf.write(b, 0, n);
+                            total += n;
+                            for (int i = 0; i < n; i++) {
+                                int v = b[i] & 0xFF;
+                                if (start < 0 && prev == 0xFF && v == 0xD8) start = base + i - 1;
+                                else if (start >= 0 && prev == 0xFF && v == 0xD9) {
+                                    byte[] all = buf.toByteArray();
+                                    int end = base + i + 1;
+                                    jpg = java.util.Arrays.copyOfRange(all, start, end);
+                                    break outer;
+                                }
+                                prev = v;
+                            }
+                        }
+                        if (jpg != null && jpg.length > 2000) {
+                            out = "data:image/jpeg;base64," + android.util.Base64.encodeToString(jpg, android.util.Base64.NO_WRAP);
+                        }
+                    }
+                } catch (Exception e) {
+                    Log.w(TAG, "snapshot failed: " + e.getMessage());
+                } finally {
+                    if (c != null) { try { c.disconnect(); } catch (Exception ignored) { } }
+                }
+                eval("window.__nativeSnapDone&&window.__nativeSnapDone(" + JSONObject.quote(id) + "," + JSONObject.quote(out) + ")");
+            });
+        }
+
         @JavascriptInterface
         public void speak(String text) { main.post(() -> LaneEngine.this.speak(text)); }
 

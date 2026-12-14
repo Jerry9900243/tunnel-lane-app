@@ -62,7 +62,10 @@ export async function getHighwayRaw(s = getTdxSettings()) {
   let cctv = null;
   try { cctv = await api('/CCTV/Highway?$format=JSON', s, 6 * 3600e3); } catch (e) { console.warn(e); }
   const { points, latest } = extractPoints(vd?.VDs ?? vd, live?.VDLives ?? live, { rampFilter: false });
-  return { points, cctvs: extractCctvs(cctv?.CCTVs ?? cctv ?? []), latest };
+  // 監視器只留快速公路（台61、62、64、65、66、68、72、74、76、78、82、84、86、88），市區省道的不要
+  const EXPRESS = /^(台|快速公路)\s*(61|62|64|65|66|68|72|74|76|78|82|84|86|88)(線|號|甲|乙)?/;
+  const cctvs = extractCctvs(cctv?.CCTVs ?? cctv ?? []).filter((c) => EXPRESS.test(c.road.replace(/\s/g, '')));
+  return { points, cctvs, latest };
 }
 
 /** 設定畫面的「測試連線」 */

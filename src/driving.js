@@ -322,6 +322,7 @@ export class Notifier {
         const what = e.name || e.type || '事件';
         const range = e.toKm != null && Math.abs(e.toKm - e.fromKm) > 0.05 ? `${Math.min(e.fromKm, e.toKm).toFixed(1)}–${Math.max(e.fromKm, e.toKm).toFixed(1)}K` : `${e.fromKm.toFixed(1)}K`;
         return {
+          kind: 'incident', road: m.road.name, dir: m.dir, km: e.fromKm,
           title: `前方 ${fmtDist(dist)} ${what}，請減速注意`,
           body: `${short} ${dirLabel} ${range}・${e.type || what}${e.location ? `（${e.location}）` : ''}。`,
           speech: `前方${fmtDist(dist)}有${what}，請減速注意`,
@@ -360,6 +361,7 @@ export class Notifier {
       const goodSpeed = Math.round(good.reduce((a, l) => a + l.avgSpeed, 0) / good.length);
       if (now - this.lastAt >= 30e3 && once(`S|${point.vdId}|${good.map((l) => l.laneId).join('')}`, REPEAT_SAME_MS)) {
         return fire({
+          kind: 'slow', road: m.road.name, dir: m.dir, km: point.km,
           title: `前方 ${fmtDist(dist)}：${slowName}降到 ${slowest.avgSpeed}，建議改走${goodText}`,
           body: `前方 ${point.km.toFixed(1)}K 起各車道：${[...sum.lanes].sort((a, b) => a.laneId - b.laneId).map((l) => `${laneName(l.laneId, n)} ${l.avgSpeed}`).join('、')} km/h。`,
           speech: `前方${fmtDist(dist)}，${slowName}降到${slowest.avgSpeed}，建議改走${goodText}，大約${goodSpeed}`,

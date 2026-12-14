@@ -15,6 +15,15 @@
   </div>
   <div id="gpsWeak" class="gps-weak" hidden>📡 GPS 訊號弱・地圖暫停更新</div>
   <div id="alert" class="alert" hidden></div>
+  <!-- 前方降速／事件時彈出的監視器即時畫面（電視＋布幕，5 秒自動關閉） -->
+  <div id="camPop" class="cam-pop" hidden>
+    <div class="tv"><img id="camPopImg" alt="" /><div class="curtain l"></div><div class="curtain r"></div><div class="valance"></div><div class="tv-cap" id="camPopCap"></div></div>
+  </div>
+  <!-- 監視器檢視（停車＝即時影像；行駛中＝靜態畫面） -->
+  <div id="camView" class="cam-view" hidden>
+    <div class="cvw-head"><span id="camViewTitle"></span><button id="camViewClose">✕ 關閉</button></div>
+    <div class="cvw-body"><img id="camViewImg" alt="" /><div class="cvw-note" id="camViewNote"></div></div>
+  </div>
   <aside id="panel">
     <header class="hdr">
       <div class="road-badge" id="rb">—</div>
