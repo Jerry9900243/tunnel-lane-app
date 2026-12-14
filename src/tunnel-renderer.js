@@ -45,6 +45,9 @@ export class TunnelRenderer {
     this.staticVer = (this.staticVer || 0) + 1;
   }
 
+  // 封閉車道（laneId 陣列，0 = 內側）：畫紅色 ✕；建議車道若被封閉就不畫綠箭頭
+  setClosed(lanes) { this.closed = new Set(lanes || []); }
+
   setLanes(speeds, recommendLane = this.opts.recommendLane) {
     const sig = `${speeds.join(',')}|${recommendLane}`;
     if (sig !== this.laneSig) { this.laneSig = sig; this.staticVer = (this.staticVer || 0) + 1; }
@@ -153,6 +156,9 @@ export class TunnelRenderer {
     ctx.drawImage(this.bg, 0, 0);
     ctx.restore();
 
+    // 建議車道／封閉車道的地面光帶（在車子下面，呼吸）
+    if (!this.opts.camera) this.drawLaneBands(t);
+
     // 車輛（由遠而近）
     const all = [];
     this.cars.forEach((list, i) => list.forEach((c) => all.push([i, c])));
@@ -161,6 +167,9 @@ export class TunnelRenderer {
       if (car.z < Z_NEAR + 1 || car.z > Z_FAR) continue;
       this.drawCar(this.laneX(i) + car.jitter, car);
     }
+
+    // 浮在車子上方的建議箭頭（綠色、依序往前亮＋呼吸）與封閉車道紅色 ✕（閃爍）
+    if (!this.opts.camera) this.drawLaneSignals(t);
 
     // 近處車道速度標籤
     if (!this.opts.camera) this.drawLaneLabels();
@@ -282,12 +291,6 @@ export class TunnelRenderer {
       }
     }
 
-    // 建議車道箭頭
-    const rec = this.opts.recommendLane;
-    if (rec != null && rec < n && !this.opts.camera) {
-      const lx = this.laneX(rec);
-      for (const z0 of [9, 20, 34]) this.arrow(lx, z0, 'rgba(74,222,128,0.85)');
-    }
 
     if (open) this.drawRoadside(halfRoad);
     else {
@@ -609,6 +612,68 @@ export class TunnelRenderer {
         ctx.fillRect(p0 + w * 0.3, q0 + h * 0.58, w * 0.4, Math.max(1, h * 0.1));
       }
     }
+  }
+
+  // 呼吸：0..1，週期約 1.6 秒
+  breath(t, period = 1600, phase = 0) { return 0.5 + 0.5 * Math.sin(((t / period) + phase) * Math.PI * 2); }
+
+  drawLaneBands(t) {
+    const n = this.speeds.length;
+    const rec = this.opts.recommendLane;
+    const closed = this.closed || new Set();
+    for (let i = 0; i < n; i++) {
+      const lx = this.laneX(i), hw = LANE_W / 2 - 0.15;
+      if (closed.has(i)) {
+        const a = 0.18 + 0.22 * this.breath(t, 900);
+        this.quad([lx - hw, 0.012, Z_NEAR], [lx + hw, 0.012, Z_NEAR], [lx + hw, 0.012, 110], [lx - hw, 0.012, 110], `rgba(239,68,68,${a.toFixed(3)})`);
+      } else if (i === rec) {
+        const a = 0.12 + 0.2 * this.breath(t);
+        this.quad([lx - hw, 0.012, Z_NEAR], [lx + hw, 0.012, Z_NEAR], [lx + hw, 0.012, 110], [lx - hw, 0.012, 110], `rgba(34,197,94,${a.toFixed(3)})`);
+      }
+    }
+  }
+
+  drawLaneSignals(t) {
+    const { ctx } = this;
+    const n = this.speeds.length;
+    const rec = this.opts.recommendLane;
+    const closed = this.closed || new Set();
+    ctx.save();
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    // 綠色雙層 V 形箭頭，浮在約 1.8m 高，近→遠依序點亮（像往前流動）
+    if (rec != null && rec < n && !closed.has(rec)) {
+      const lx = this.laneX(rec);
+      const base = 0.55 + 0.45 * this.breath(t);
+      const zs = [11, 19, 30];
+      zs.forEach((z, k) => {
+        const wave = this.breath(t, 1200, -k * 0.22);
+        const a = Math.min(1, base * (0.35 + 0.65 * wave));
+        const [cx, cy] = this.P(lx, 1.8, z);
+        const [ex] = this.P(lx + LANE_W * 0.36, 1.8, z);
+        const w = ex - cx, h = w * 0.62;
+        const lw = Math.max(2, w * 0.24);
+        const path = () => { ctx.beginPath(); ctx.moveTo(cx - w, cy + h * 0.5); ctx.lineTo(cx, cy - h * 0.5); ctx.lineTo(cx + w, cy + h * 0.5); };
+        path(); ctx.strokeStyle = `rgba(0,0,0,${(0.35 * a).toFixed(3)})`; ctx.lineWidth = lw + 4; ctx.stroke();
+        path(); ctx.strokeStyle = `rgba(74,222,128,${(0.35 * a).toFixed(3)})`; ctx.lineWidth = lw * 2.4; ctx.stroke();
+        path(); ctx.strokeStyle = `rgba(187,247,208,${a.toFixed(3)})`; ctx.lineWidth = lw; ctx.stroke();
+      });
+    }
+    // 封閉車道：紅色 ✕ 閃爍呼吸（近、中、遠三個）
+    for (const i of closed) {
+      if (i < 0 || i >= n) continue;
+      const lx = this.laneX(i);
+      const a = 0.45 + 0.55 * this.breath(t, 900);
+      for (const z of [12, 26]) {
+        const [cx, cy] = this.P(lx, 1.6, z);
+        const [ex] = this.P(lx + LANE_W * 0.3, 1.6, z);
+        const r = ex - cx, lw = Math.max(2, r * 0.26);
+        const path = () => { ctx.beginPath(); ctx.moveTo(cx - r, cy - r); ctx.lineTo(cx + r, cy + r); ctx.moveTo(cx + r, cy - r); ctx.lineTo(cx - r, cy + r); };
+        path(); ctx.strokeStyle = `rgba(0,0,0,${(0.4 * a).toFixed(3)})`; ctx.lineWidth = lw + 4; ctx.stroke();
+        path(); ctx.strokeStyle = `rgba(239,68,68,${(0.4 * a).toFixed(3)})`; ctx.lineWidth = lw * 2.4; ctx.stroke();
+        path(); ctx.strokeStyle = `rgba(254,202,202,${a.toFixed(3)})`; ctx.lineWidth = lw; ctx.stroke();
+      }
+    }
+    ctx.restore();
   }
 
   line(x, col, w, dashed) {
