@@ -517,9 +517,10 @@ function updateSectionModal(rebuild) {
   const recLane = sec.sum.recommend?.laneId ?? null;
   if (rebuild || !state.sectionRenderer) {
     state.sectionRenderer?.stop();
-    state.sectionRenderer = new TunnelRenderer($('#tmCanvas'), { lanes: speeds, levels: level, noLaneChange: sec.noLaneChange, recommendLane: recLane, openRoad: sec.openRoad });
+    state.sectionRenderer = new TunnelRenderer($('#tmCanvas'), { lanes: speeds, levels: level, noLaneChange: sec.noLaneChange, recommendLane: recLane, openRoad: sec.openRoad, scene: sec.scene });
     state.sectionRenderer.start();
   } else {
+    state.sectionRenderer.setScene(sec.scene);
     state.sectionRenderer.setLanes(speeds, recLane);
   }
 
@@ -574,6 +575,7 @@ function openCam(cam) {
     view.appendChild(c);
     state.camRenderer = new TunnelRenderer(c, {
       lanes: localSpeeds(cam), levels: level, noLaneChange: false, recommendLane: null, camera: true, openRoad: spec.kind !== 'tunnel',
+      scene: spec.kind === 'tunnel' ? { tunnelId: spec.id } : { road: cam.road || spec.road, km: Math.round(cam.km || 0), dir: spec.dir },
       camLabel: `${cam.name}`,
     });
     state.camRenderer.start();

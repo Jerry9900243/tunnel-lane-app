@@ -24,6 +24,8 @@ export class TunnelRenderer {
     this.running = false;
     this.last = 0;
     this.seed = 1;
+    this.staticVer = 0;
+    this.setScene(opts.scene);
     this.setLanes(opts.lanes);
     this.resize();
     this._onResize = () => this.resize();
@@ -32,7 +34,20 @@ export class TunnelRenderer {
 
   rand() { this.seed = (this.seed * 16807) % 2147483647; return (this.seed - 1) / 2147483646; }
 
+  // 場景：{ tunnelId } 或 { road, km, dir }，決定隧道內部或沿線景觀
+  setScene(scene) {
+    const key = JSON.stringify(scene || null);
+    if (key === this.sceneKey) return;
+    this.sceneKey = key;
+    this.scene = scene || null;
+    this.tunnelStyle = tunnelStyle(scene?.tunnelId);
+    this.roadStyle = roadStyle(scene);
+    this.staticVer = (this.staticVer || 0) + 1;
+  }
+
   setLanes(speeds, recommendLane = this.opts.recommendLane) {
+    const sig = `${speeds.join(',')}|${recommendLane}`;
+    if (sig !== this.laneSig) { this.laneSig = sig; this.staticVer = (this.staticVer || 0) + 1; }
     this.raw = speeds;
     this.speeds = speeds.map((s) => (s == null ? 60 : s));
     this.opts.recommendLane = recommendLane;
@@ -71,7 +86,9 @@ export class TunnelRenderer {
     this.H = Math.max(120, r.height);
     this.c.width = this.W * dpr;
     this.c.height = this.H * dpr;
+    this.dpr = dpr;
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    this.staticVer++;
     this.f = this.W * 0.62;
     this.cx = this.W / 2;
     this.hy = this.H * (this.opts.camera ? 0.36 : 0.40);
@@ -127,19 +144,58 @@ export class TunnelRenderer {
     return -((n * LANE_W) / 2) + LANE_W * (i + 0.5);
   }
 
+  // 每一格：貼上快取好的靜態場景，再畫會動的車和標籤（靜態場景只在改變時重畫一次 → 細節多也不吃效能）
   draw(t) {
+    const { ctx } = this;
+    this.ensureStatic();
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, this.c.width, this.c.height);
+    ctx.drawImage(this.bg, 0, 0);
+    ctx.restore();
+
+    // 車輛（由遠而近）
+    const all = [];
+    this.cars.forEach((list, i) => list.forEach((c) => all.push([i, c])));
+    all.sort((a, b) => b[1].z - a[1].z);
+    for (const [i, car] of all) {
+      if (car.z < Z_NEAR + 1 || car.z > Z_FAR) continue;
+      this.drawCar(this.laneX(i) + car.jitter, car);
+    }
+
+    // 近處車道速度標籤
+    if (!this.opts.camera) this.drawLaneLabels();
+    else this.drawCameraOverlay(t);
+  }
+
+  ensureStatic() {
+    const night = isNight();
+    const key = `${this.c.width}x${this.c.height}|${night}|${this.staticVer}`;
+    if (key === this.bgKey && this.bg) return;
+    this.bgKey = key;
+    this.night = night;
+    if (!this.bg) this.bg = document.createElement('canvas');
+    this.bg.width = this.c.width; this.bg.height = this.c.height;
+    const bctx = this.bg.getContext('2d');
+    bctx.setTransform(this.dpr || 1, 0, 0, this.dpr || 1, 0, 0);
+    const real = this.ctx;
+    this.ctx = bctx;
+    try { this.drawStatic(); } finally { this.ctx = real; }
+  }
+
+  drawStatic() {
     const { ctx, W, H } = this;
     const n = this.speeds.length;
     const halfRoad = (n * LANE_W) / 2 + SHOULDER;
+    const T = this.tunnelStyle;
     ctx.clearRect(0, 0, W, H);
 
     const open = !!this.opts.openRoad;
     if (open) this.drawOpenScene(halfRoad, n);
     else {
-      // 遠端出口光
+      // 遠端出口光（顏色依隧道照明）
       const [ex, ey] = this.P(0, 2.5, Z_FAR);
       const g0 = ctx.createRadialGradient(ex, ey, 1, ex, ey, W * 0.25);
-      g0.addColorStop(0, '#fff7da'); g0.addColorStop(0.08, '#7a6a45'); g0.addColorStop(1, '#0b0a08');
+      g0.addColorStop(0, T.exit[0]); g0.addColorStop(0.08, T.exit[1]); g0.addColorStop(1, T.exit[2]);
       ctx.fillStyle = g0; ctx.fillRect(0, 0, W, H);
 
       // 隧道斷面（牆 + 拱）點
@@ -164,12 +220,12 @@ export class TunnelRenderer {
           const [xa, ya] = prof[k], [xb, yb] = prof[k + 1];
           const midY = (ya + yb) / 2;
           let base;
-          if (midY < 0.9) base = [120, 118, 110]; // 側溝/路緣
-          else if (midY < 3.2) base = ringIdx % 2 ? [205, 203, 192] : [196, 194, 184]; // 白色磁磚
-          else if (midY < WALL_H + 0.3) base = [120, 117, 108];
-          else base = [70, 68, 63]; // 拱頂混凝土
+          if (midY < 0.9) base = T.curb; // 側溝/路緣
+          else if (midY < T.tileTop) base = ringIdx % 2 ? T.tile : T.tile.map((v) => v - 9); // 磁磚／壁板
+          else if (midY < WALL_H + 0.3) base = T.upper;
+          else base = T.arch; // 拱頂
           const shade = 0.55 + 0.45 * Math.abs(Math.cos((k / (prof.length - 1)) * Math.PI));
-          const fogC = [26, 23, 17];
+          const fogC = T.fog;
           const col = base.map((c, j) => Math.round(c * shade * (1 - fog) + fogC[j] * fog));
           this.quad([xa, ya, z0], [xb, yb, z0], [xb, yb, z1], [xa, ya, z1], `rgb(${col})`);
         }
@@ -178,6 +234,14 @@ export class TunnelRenderer {
         ctx.beginPath();
         prof.forEach(([x, y], k) => { const [sx, sy] = this.P(x, y, z1); k ? ctx.lineTo(sx, sy) : ctx.moveTo(sx, sy); });
         ctx.stroke();
+        // 壁面色帶（例如雪山隧道的藍色線條）
+        if (T.stripe) {
+          const a = 1 - fog;
+          for (const sx of [-1, 1]) {
+            const x = sx * (halfRoad + 0.8);
+            this.quad([x, T.tileTop - 0.2, z0], [x, T.tileTop - 0.06, z0], [x, T.tileTop - 0.06, z1], [x, T.tileTop - 0.2, z1], hexA(T.stripe, 0.7 * a));
+          }
+        }
 
         // 路面
         const asph = Math.round(52 * (1 - fog) + 20 * fog);
@@ -227,104 +291,322 @@ export class TunnelRenderer {
 
     if (open) this.drawRoadside(halfRoad);
     else {
-      // 照明燈（兩側上方）
-      for (let z = Z_FAR; z > Z_NEAR + 2; z -= 12) {
-        const fog = Math.min(1, z / Z_FAR);
-        for (const side of [-1, 1]) {
-          const x = side * (halfRoad + 0.5), y = WALL_H + 0.9;
-          const [sx, sy] = this.P(x, y, z);
-          const s = Math.max(1, (1.6 * this.f) / z);
-          const gl = ctx.createRadialGradient(sx, sy, 0, sx, sy, s * 2.4);
-          gl.addColorStop(0, `rgba(255,246,214,${0.95 - fog * 0.4})`);
-          gl.addColorStop(0.3, `rgba(255,214,140,${0.35 - fog * 0.2})`);
-          gl.addColorStop(1, 'rgba(255,200,120,0)');
-          ctx.fillStyle = gl; ctx.fillRect(sx - s * 2.4, sy - s * 2.4, s * 4.8, s * 4.8);
-          ctx.fillStyle = '#fffbe9'; ctx.fillRect(sx - s * 0.5, sy - s * 0.12, s, s * 0.24);
-        }
-      }
-      // 緊急出口 / 避難指示（綠燈箱）
-      for (let z = 40; z < Z_FAR; z += 90) {
-        const x = -(halfRoad + 0.75);
-        this.quad([x, 1.6, z], [x, 2.2, z], [x, 2.2, z + 1.2], [x, 1.6, z + 1.2], 'rgba(34,197,94,0.9)');
-      }
+      this.drawTunnelFixtures(halfRoad);
 
     }
 
-    // 車輛（由遠而近）
-    const all = [];
-    this.cars.forEach((list, i) => list.forEach((c) => all.push([i, c])));
-    all.sort((a, b) => b[1].z - a[1].z);
-    for (const [i, car] of all) {
-      if (car.z < Z_NEAR + 1 || car.z > Z_FAR) continue;
-      this.drawCar(this.laneX(i) + car.jitter, car);
-    }
-
-    // 近處車道速度標籤
-    if (!this.opts.camera) this.drawLaneLabels();
-    else this.drawCameraOverlay(t);
   }
 
-  // ── 開放道路（一般國道路段）：天空、遠山、草地、路面 ──
+  // ── 隧道內部設施（依各隧道風格）──
+  drawTunnelFixtures(halfRoad) {
+    const { ctx } = this;
+    const T = this.tunnelStyle;
+    const [lr, lg, lb] = T.light;
+    if (T.lightType === 'strip') {
+      // 連續燈帶（兩側上緣一整條）
+      for (const side of [-1, 1]) {
+        const x = side * (halfRoad + 0.55), y = WALL_H + 0.75;
+        this.quad([x, y - 0.18, Z_NEAR], [x, y + 0.18, Z_NEAR], [x, y + 0.18, Z_FAR], [x, y - 0.18, Z_FAR], `rgba(${lr},${lg},${lb},0.22)`);
+        this.quad([x, y - 0.06, Z_NEAR], [x, y + 0.06, Z_NEAR], [x, y + 0.06, Z_FAR], [x, y - 0.06, Z_FAR], `rgb(${lr},${lg},${lb})`);
+      }
+    }
+    // 燈具（strip 也有稍亮的燈點）
+    const step = T.lightType === 'sodium' ? 10 : T.lightType === 'strip' ? 24 : 12;
+    for (let z = Z_FAR - (Z_FAR % step); z > Z_NEAR + 2; z -= step) {
+      const fog = Math.min(1, z / Z_FAR);
+      for (const side of [-1, 1]) {
+        const x = side * (halfRoad + 0.5), y = WALL_H + 0.9;
+        const [sx, sy] = this.P(x, y, z);
+        const s = Math.max(1, (1.6 * this.f) / z);
+        const gl = ctx.createRadialGradient(sx, sy, 0, sx, sy, s * 2.4);
+        gl.addColorStop(0, `rgba(${lr},${lg},${lb},${0.95 - fog * 0.4})`);
+        gl.addColorStop(0.3, `rgba(${lr},${Math.round(lg * 0.9)},${Math.round(lb * 0.75)},${0.35 - fog * 0.2})`);
+        gl.addColorStop(1, `rgba(${lr},${lg},${lb},0)`);
+        ctx.fillStyle = gl; ctx.fillRect(sx - s * 2.4, sy - s * 2.4, s * 4.8, s * 4.8);
+        ctx.fillStyle = `rgb(${Math.min(255, lr + 20)},${Math.min(255, lg + 20)},${Math.min(255, lb + 30)})`;
+        ctx.fillRect(sx - s * 0.5, sy - s * 0.12, s, s * 0.24);
+      }
+    }
+    // 噴流風機（成對吊在拱頂）
+    if (T.fans) {
+      for (let z = 160; z > 15; z -= 70) {
+        for (const fx of [-1.6, 1.6]) {
+          const y = WALL_H + 0.9;
+          const fog = Math.min(0.7, z / Z_FAR);
+          // 吊架 + 風機本體（銀灰色圓筒）
+          this.quad([fx - 0.05, y + 0.45, z + 1.5], [fx + 0.05, y + 0.45, z + 1.5], [fx + 0.05, WALL_H + ARCH_H, z + 1.5], [fx - 0.05, WALL_H + ARCH_H, z + 1.5], mix('#6b7078', '#1a1712', fog));
+          this.quad([fx - 0.6, y + 0.5, z + 4], [fx + 0.6, y + 0.5, z + 4], [fx + 0.6, y + 0.5, z], [fx - 0.6, y + 0.5, z], mix('#9aa0a8', '#1a1712', fog));
+          const [cx, cy] = this.P(fx, y, z);
+          const r = Math.max(1.5, (0.6 * this.f) / z);
+          ctx.fillStyle = mix('#a3a9b1', '#1a1712', fog); ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = mix('#2a2d31', '#1a1712', fog); ctx.beginPath(); ctx.arc(cx, cy, r * 0.74, 0, Math.PI * 2); ctx.fill();
+          ctx.strokeStyle = mix('#7d838b', '#1a1712', fog); ctx.lineWidth = Math.max(0.5, r * 0.08);
+          ctx.beginPath(); ctx.moveTo(cx - r * 0.7, cy); ctx.lineTo(cx + r * 0.7, cy); ctx.moveTo(cx, cy - r * 0.7); ctx.lineTo(cx, cy + r * 0.7); ctx.stroke();
+        }
+      }
+    }
+    // 緊急出口 / 避難指示（左側綠燈箱）、消防栓箱（右側紅箱）
+    for (let z = 40; z < Z_FAR; z += T.exitEvery) {
+      const x = -(halfRoad + 0.75);
+      this.quad([x, 1.6, z], [x, 2.2, z], [x, 2.2, z + 1.2], [x, 1.6, z + 1.2], 'rgba(34,197,94,0.9)');
+    }
+    for (let z = 25; z < Z_FAR; z += 50) {
+      const x = halfRoad + 0.78;
+      this.quad([x, 0.9, z], [x, 1.7, z], [x, 1.7, z + 0.9], [x, 0.9, z + 0.9], 'rgba(200,30,30,0.85)');
+    }
+    // 雪山隧道：距離標示牌（白底）
+    if (T.kmPlates) {
+      for (let z = 60; z < Z_FAR; z += 100) {
+        const x = halfRoad + 0.78;
+        this.quad([x, 2.4, z], [x, 2.9, z], [x, 2.9, z + 1.4], [x, 2.4, z + 1.4], 'rgba(235,240,245,0.9)');
+      }
+    }
+  }
+
+  // ── 開放道路：依路線（國1／國3／國5／快速公路／西濱…）換景觀 ──
   drawOpenScene(halfRoad, n) {
     const { ctx, W, H } = this;
-    const hr = new Date().getHours();
-    const night = hr < 6 || hr >= 18;
+    const S = this.roadStyle, night = this.night;
+    const rnd = prng(S.seed);
+    // 天空
     const sky = ctx.createLinearGradient(0, 0, 0, this.hy);
-    if (night) { sky.addColorStop(0, '#05070f'); sky.addColorStop(1, '#1b2338'); }
-    else { sky.addColorStop(0, '#5b9bd5'); sky.addColorStop(1, '#cfe3f1'); }
+    if (night) { sky.addColorStop(0, '#05070f'); sky.addColorStop(1, S.far === 'city' ? '#2a2a3a' : '#1b2338'); }
+    else { sky.addColorStop(0, '#5b9bd5'); sky.addColorStop(1, S.far === 'coast' ? '#e3eef5' : '#cfe3f1'); }
     ctx.fillStyle = sky; ctx.fillRect(0, 0, W, this.hy + 1);
-    // 遠山
-    ctx.fillStyle = night ? '#111827' : '#7f9a86';
-    ctx.beginPath(); ctx.moveTo(0, this.hy);
-    for (let x = 0; x <= W; x += W / 24) ctx.lineTo(x, this.hy - (Math.sin(x / W * 7 + 1.3) * 0.5 + Math.sin(x / W * 17) * 0.25 + 0.8) * H * 0.06);
-    ctx.lineTo(W, this.hy); ctx.closePath(); ctx.fill();
-    // 地面（草地）
+    if (!night && S.far !== 'city') {
+      // 幾朵雲
+      ctx.fillStyle = 'rgba(255,255,255,0.75)';
+      for (let k = 0; k < 4; k++) {
+        const cx = rnd() * W, cy = this.hy * (0.15 + rnd() * 0.45), w = W * (0.08 + rnd() * 0.1);
+        for (let j = 0; j < 4; j++) { ctx.beginPath(); ctx.ellipse(cx + (j - 1.5) * w * 0.35, cy + (j % 2) * w * 0.06, w * 0.32, w * 0.14, 0, 0, Math.PI * 2); ctx.fill(); }
+      }
+    }
+    // 遠景
+    if (S.far === 'mountain' || S.far === 'yilan') {
+      const layers = night ? ['#0d1320', '#111a24', '#131f1a'] : ['#8ea3b6', '#6f8e83', '#557a5c'];
+      const hs = S.far === 'yilan' ? [0.2, 0.13, 0.06] : [0.22, 0.15, 0.09];
+      layers.forEach((c, k) => this.ridge(c, hs[k] * H, 3 + k * 2, rnd, S.far === 'yilan' ? 'right' : null));
+    } else if (S.far === 'hills') {
+      this.ridge(night ? '#0f1622' : '#94a9b4', H * 0.1, 3, rnd);
+      this.ridge(night ? '#121c16' : '#6f9070', H * 0.06, 6, rnd);
+    } else if (S.far === 'plain') {
+      this.ridge(night ? '#101722' : '#a3b5bf', H * 0.045, 2, rnd);
+      this.treeLine(night ? '#0f1710' : '#5d7d4c', rnd);
+    } else if (S.far === 'city') {
+      this.ridge(night ? '#0e1420' : '#9fb0bc', H * 0.06, 2, rnd);
+      this.skyline(rnd);
+    } else if (S.far === 'coast') {
+      this.ridge(night ? '#101722' : '#a7b8c2', H * 0.035, 2, rnd, S.seaSide === 1 ? 'left' : 'right');
+    }
+    // 地面
+    const groundTop = { grass: ['#9fb38a', '#4f6b3a'], forest: ['#6f8f62', '#34502c'], paddy: ['#a9c46c', '#557a2e'], city: ['#8f978f', '#5a625a'], coast: ['#b8b48f', '#6e7a4f'] }[S.ground] || ['#9fb38a', '#4f6b3a'];
     const gr = ctx.createLinearGradient(0, this.hy, 0, H);
-    gr.addColorStop(0, night ? '#151b14' : '#9fb38a'); gr.addColorStop(1, night ? '#0c100b' : '#4f6b3a');
+    gr.addColorStop(0, night ? '#151b14' : groundTop[0]); gr.addColorStop(1, night ? '#0c100b' : groundTop[1]);
     ctx.fillStyle = gr; ctx.fillRect(0, this.hy, W, H - this.hy);
+    if (S.ground === 'paddy' && !night) {
+      // 稻田田埂
+      ctx.strokeStyle = 'rgba(80,110,40,0.35)'; ctx.lineWidth = 1;
+      for (let z = 12; z < Z_FAR; z *= 1.35) { for (const sd of [-1, 1]) { const [a, b] = this.P(sd * (halfRoad + 4), 0, z), [c2, d] = this.P(sd * 300, 0, z); ctx.beginPath(); ctx.moveTo(a, b); ctx.lineTo(c2, d); ctx.stroke(); } }
+    }
+    if (S.far === 'coast') this.sea(halfRoad, S.seaSide);
     // 路面（由遠而近，遠處偏霧色）
     const slab = 10;
+    const wide = S.median === 'shrub' ? 4.5 : 1.2;
     for (let z = Z_FAR; z > Z_NEAR; z -= slab) {
       const z0 = Math.max(Z_NEAR, z - slab), z1 = z;
       const fog = Math.min(1, (z0 - Z_NEAR) / Z_FAR);
       const base = night ? 34 : 78, haze = night ? 30 : 150;
       const c = Math.round(base * (1 - fog) + haze * fog);
       this.quad([-halfRoad - 1.2, 0, z0], [halfRoad + 1.4, 0, z0], [halfRoad + 1.4, 0, z1], [-halfRoad - 1.2, 0, z1], `rgb(${c},${c},${c + 2})`);
+      if (S.median === 'shrub') {
+        // 寬中央分隔帶（草地）
+        const g = night ? [24, 34, 22] : [104, 140, 80];
+        const gc = g.map((v) => Math.round(v * (1 - fog) + haze * fog * 0.6));
+        this.quad([-halfRoad - wide - 1.2, 0.02, z0], [-halfRoad - 1.4, 0.02, z0], [-halfRoad - 1.4, 0.02, z1], [-halfRoad - wide - 1.2, 0.02, z1], `rgb(${gc})`);
+      }
       for (let i = 0; i < n; i++) {
         const lx = this.laneX(i);
         for (const off of [-0.9, 0.9]) this.quad([lx + off - 0.35, 0, z0], [lx + off + 0.35, 0, z0], [lx + off + 0.35, 0, z1], [lx + off - 0.35, 0, z1], `rgba(0,0,0,${0.12 * (1 - fog)})`);
       }
     }
+    if (S.far === 'coast' && S.windmills) this.windmills(halfRoad, S.seaSide, rnd);
   }
 
-  // 中央紐澤西護欄、路側鋼板護欄、路燈
+  // 遠山稜線（螢幕座標）；side = 'left' / 'right' 只畫一側
+  ridge(color, height, waves, rnd, side = null) {
+    const { ctx, W } = this;
+    const ph = rnd() * 10, ph2 = rnd() * 10;
+    ctx.fillStyle = color;
+    ctx.beginPath(); ctx.moveTo(0, this.hy + 1);
+    for (let x = 0; x <= W; x += W / 48) {
+      let k = 1;
+      if (side === 'right') k = Math.max(0.08, Math.min(1, (x / W - 0.35) * 2.2));
+      if (side === 'left') k = Math.max(0.08, Math.min(1, (0.65 - x / W) * 2.2));
+      const y = (Math.sin((x / W) * waves + ph) * 0.45 + Math.sin((x / W) * waves * 2.7 + ph2) * 0.2 + 0.75) * height * k;
+      ctx.lineTo(x, this.hy - y);
+    }
+    ctx.lineTo(W, this.hy + 1); ctx.closePath(); ctx.fill();
+  }
+
+  treeLine(color, rnd) {
+    const { ctx, W } = this;
+    ctx.fillStyle = color;
+    for (let x = 0; x < W; x += 3 + rnd() * 6) {
+      const r = 2 + rnd() * 4;
+      ctx.beginPath(); ctx.ellipse(x, this.hy - r * 0.6, r, r * 0.9, 0, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+
+  // 城市天際線（夜間有亮燈的窗戶）
+  skyline(rnd) {
+    const { ctx, W, H } = this;
+    const night = this.night;
+    let x = -10;
+    while (x < W) {
+      const w = 8 + rnd() * 26, h = H * (0.03 + rnd() * rnd() * 0.16);
+      const t = 60 + Math.round(rnd() * 40);
+      ctx.fillStyle = night ? `rgb(${18 + t * 0.1},${20 + t * 0.1},${30 + t * 0.12})` : `rgb(${120 + t},${128 + t},${138 + t})`;
+      ctx.fillRect(x, this.hy - h, w, h + 1);
+      if (night) {
+        for (let wy = this.hy - h + 3; wy < this.hy - 2; wy += 4) for (let wx = x + 2; wx < x + w - 2; wx += 4) {
+          if (rnd() < 0.32) { ctx.fillStyle = rnd() < 0.8 ? 'rgba(255,214,140,0.85)' : 'rgba(200,225,255,0.8)'; ctx.fillRect(wx, wy, 1.6, 1.6); }
+        }
+      }
+      x += w + rnd() * 3;
+    }
+  }
+
+  // 海（side：1 = 右側、-1 = 左側）
+  sea(halfRoad, side) {
+    const { ctx, W, H } = this;
+    const night = this.night;
+    const [ax, ay] = this.P(side * (halfRoad + 25), 0, Z_FAR), [bx] = this.P(side * (halfRoad + 25), 0, 6);
+    const edgeX = side > 0 ? Math.min(ax, bx) : Math.max(ax, bx);
+    const g = ctx.createLinearGradient(0, this.hy, 0, H);
+    g.addColorStop(0, night ? '#0b1626' : '#8fb8d0'); g.addColorStop(1, night ? '#061020' : '#2f6f9a');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    const [nx, ny] = this.P(side * (halfRoad + 25), 0, 6);
+    ctx.moveTo(ax, ay);
+    ctx.lineTo(side > 0 ? W : 0, this.hy); ctx.lineTo(side > 0 ? W : 0, H); ctx.lineTo(nx, Math.min(H, ny)); ctx.closePath(); ctx.fill();
+    // 沙灘線
+    ctx.strokeStyle = night ? 'rgba(120,120,100,0.4)' : 'rgba(230,220,180,0.9)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(nx, ny); ctx.stroke();
+    void edgeX;
+  }
+
+  // 風力發電機（西濱沿線）
+  windmills(halfRoad, side, rnd) {
+    const { ctx } = this;
+    const night = this.night;
+    for (let z = 210; z > 30; z -= 45 + rnd() * 20) {
+      const x = side * (halfRoad + 14 + rnd() * 8);
+      const [bx, by] = this.P(x, 0, z), [tx, ty] = this.P(x, 60, z);
+      const r = (ty - by) * -0.42;
+      ctx.strokeStyle = night ? 'rgba(160,170,180,0.5)' : 'rgba(250,250,250,0.95)';
+      ctx.lineWidth = Math.max(0.8, (1.2 * this.f) / z);
+      ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(tx, ty); ctx.stroke();
+      const a0 = rnd() * Math.PI * 2;
+      ctx.lineWidth = Math.max(0.6, (0.8 * this.f) / z);
+      for (let k = 0; k < 3; k++) { const a = a0 + (k * Math.PI * 2) / 3; ctx.beginPath(); ctx.moveTo(tx, ty); ctx.lineTo(tx + Math.cos(a) * r, ty + Math.sin(a) * r); ctx.stroke(); }
+      if (night) { ctx.fillStyle = 'rgba(255,40,40,0.9)'; ctx.fillRect(tx - 1, ty - 2, 2, 2); }
+    }
+  }
+
+  // 路側設施：中央分隔（護欄／防眩板／綠帶）、右側（護欄／隔音牆／高架護牆／邊坡）、路燈、門架標誌
   drawRoadside(halfRoad) {
-    const night = (() => { const h = new Date().getHours(); return h < 6 || h >= 18; })();
+    const S = this.roadStyle, night = this.night;
     const mx = -halfRoad - 1.2;
+    const k0 = (fog) => (v) => Math.round(v * (1 - fog * 0.6) + (night ? 20 : 170) * fog * 0.6);
+    // 右側邊坡（先畫在後面）
+    if (S.right === 'slope') {
+      const sx = halfRoad + 2.2;
+      for (let z = Z_FAR; z > Z_NEAR; z -= 10) {
+        const z0 = Math.max(Z_NEAR, z - 10), fog = Math.min(1, z0 / Z_FAR), k = k0(fog);
+        const c = night ? [22, 32, 22] : [92, 130, 70];
+        this.quad([sx, 0, z0], [sx + 14, 9, z0], [sx + 14, 9, z], [sx, 0, z], `rgb(${k(c[0])},${k(c[1])},${k(c[2])})`);
+        // 框格植生
+        if (z % 20 === 0) this.quad([sx + 0.2, 0.15, z - 0.2], [sx + 14, 9.1, z - 0.2], [sx + 14, 9.1, z], [sx + 0.2, 0.15, z], `rgba(220,220,200,${night ? 0.08 : 0.35 * (1 - fog)})`);
+      }
+    }
     for (let z = Z_FAR; z > Z_NEAR; z -= 8) {
       const z0 = Math.max(Z_NEAR, z - 8);
-      const fog = Math.min(1, z0 / Z_FAR);
-      const k = (v) => Math.round(v * (1 - fog * 0.6) + (night ? 20 : 170) * fog * 0.6);
+      const fog = Math.min(1, z0 / Z_FAR), k = k0(fog);
+      // 中央紐澤西護欄
       this.quad([mx, 0, z0], [mx + 0.25, 0.9, z0], [mx + 0.25, 0.9, z], [mx, 0, z], `rgb(${k(night ? 70 : 185)},${k(night ? 70 : 183)},${k(night ? 68 : 176)})`);
       this.quad([mx + 0.25, 0.9, z0], [mx - 0.2, 0.9, z0], [mx - 0.2, 0.9, z], [mx + 0.25, 0.9, z], `rgb(${k(night ? 90 : 210)},${k(night ? 90 : 208)},${k(night ? 88 : 200)})`);
       const gx = halfRoad + 1.3;
-      this.quad([gx, 0.55, z0], [gx, 0.85, z0], [gx, 0.85, z], [gx, 0.55, z], `rgb(${k(night ? 80 : 170)},${k(night ? 82 : 175)},${k(night ? 86 : 180)})`);
+      if (S.right === 'parapet' || S.right === 'soundwall') {
+        // 高架護牆（混凝土）
+        this.quad([gx, 0, z0], [gx, 1.1, z0], [gx, 1.1, z], [gx, 0, z], `rgb(${k(night ? 64 : 176)},${k(night ? 64 : 174)},${k(night ? 62 : 168)})`);
+        if (S.right === 'soundwall' || S.soundwall) {
+          // 隔音牆（半透明壓克力板 + H 型鋼柱）
+          this.quad([gx, 1.1, z0], [gx, 3.8, z0], [gx, 3.8, z], [gx, 1.1, z], night ? `rgba(60,80,100,${0.35 * (1 - fog)})` : `rgba(150,185,200,${0.5 * (1 - fog) + 0.2})`);
+        }
+      } else {
+        // 鋼板護欄
+        this.quad([gx, 0.55, z0], [gx, 0.85, z0], [gx, 0.85, z], [gx, 0.55, z], `rgb(${k(night ? 80 : 170)},${k(night ? 82 : 175)},${k(night ? 86 : 180)})`);
+      }
     }
-    // 護欄立柱
-    const gx = halfRoad + 1.35;
-    for (let z = Z_FAR - (Z_FAR % 4); z > Z_NEAR; z -= 4) this.quad([gx, 0, z], [gx, 0.8, z], [gx, 0.8, z + 0.25], [gx, 0, z + 0.25], night ? '#3a3d42' : '#6b7077');
-    // 路燈
     const { ctx } = this;
+    // 中央防眩板（綠色）
+    if (S.median === 'glare') {
+      for (let z = 6; z < 140; z += 1.2) {
+        const fog = Math.min(1, z / Z_FAR);
+        this.quad([mx - 0.1, 0.9, z], [mx + 0.2, 0.9, z + 0.25], [mx + 0.2, 1.75, z + 0.25], [mx - 0.1, 1.75, z], night ? `rgba(20,60,40,${0.8 - fog * 0.5})` : `rgba(46,125,80,${0.95 - fog * 0.5})`);
+      }
+    }
+    // 中央綠帶灌木
+    if (S.median === 'shrub') {
+      const rnd = prng(S.seed + 7);
+      for (let z = 150; z > 6; z -= 3 + rnd() * 4) {
+        const x = mx - 1.2 - rnd() * 2.8;
+        const [sx, sy] = this.P(x, 0.6, z);
+        const r = Math.max(1, ((0.8 + rnd() * 0.6) * this.f) / z);
+        ctx.fillStyle = night ? '#132216' : `rgb(${50 + rnd() * 20},${100 + rnd() * 30},${50 + rnd() * 15})`;
+        ctx.beginPath(); ctx.ellipse(sx, sy, r * 1.2, r, 0, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+    // 柱：護欄立柱或隔音牆鋼柱
+    const gx = halfRoad + 1.35;
+    if (S.right === 'guard' || S.right === 'slope') {
+      for (let z = Z_FAR - (Z_FAR % 4); z > Z_NEAR; z -= 4) this.quad([gx, 0, z], [gx, 0.8, z], [gx, 0.8, z + 0.25], [gx, 0, z + 0.25], night ? '#3a3d42' : '#6b7077');
+    } else if (S.right === 'soundwall' || S.soundwall) {
+      for (let z = Z_FAR - (Z_FAR % 4); z > Z_NEAR; z -= 4) this.quad([gx, 1.1, z], [gx, 3.9, z], [gx, 3.9, z + 0.3], [gx, 1.1, z + 0.3], night ? '#2f3338' : '#5b6168');
+    }
+    // 路燈：中央高燈或右側路燈
     for (let z = Z_FAR - (Z_FAR % 45); z > Z_NEAR + 2; z -= 45) {
-      const x = halfRoad + 1.8;
-      const [bx, by] = this.P(x, 0, z), [tx, ty] = this.P(x, 10, z), [ax, ay] = this.P(x - 2.2, 10, z);
-      ctx.strokeStyle = night ? '#4b5563' : '#8a9099'; ctx.lineWidth = Math.max(1, (0.25 * this.f) / z);
-      ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(tx, ty); ctx.lineTo(ax, ay); ctx.stroke();
-      if (night) {
-        const r = Math.max(3, (2.5 * this.f) / z);
-        const gl = ctx.createRadialGradient(ax, ay, 0, ax, ay, r);
-        gl.addColorStop(0, 'rgba(255,236,190,0.95)'); gl.addColorStop(1, 'rgba(255,220,150,0)');
-        ctx.fillStyle = gl; ctx.fillRect(ax - r, ay - r, r * 2, r * 2);
+      if (S.lights === 'none') break;
+      const arms = S.lights === 'median' ? [[mx, 1], [mx, -1]] : [[halfRoad + 1.8, -1]];
+      for (const [x, dir] of arms) {
+        const [bx, by] = this.P(x, 0, z), [tx, ty] = this.P(x, 11, z), [ax, ay] = this.P(x + dir * 2.4, 11, z);
+        ctx.strokeStyle = night ? '#4b5563' : '#8a9099'; ctx.lineWidth = Math.max(1, (0.25 * this.f) / z);
+        ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(tx, ty); ctx.lineTo(ax, ay); ctx.stroke();
+        if (night) {
+          const r = Math.max(3, (2.5 * this.f) / z);
+          const gl = ctx.createRadialGradient(ax, ay, 0, ax, ay, r);
+          gl.addColorStop(0, 'rgba(255,236,190,0.95)'); gl.addColorStop(1, 'rgba(255,220,150,0)');
+          ctx.fillStyle = gl; ctx.fillRect(ax - r, ay - r, r * 2, r * 2);
+        }
+      }
+    }
+    // 門架指示標誌（綠底白字）
+    if (S.gantry) {
+      const z = 75;
+      const l = mx + 0.3, r = halfRoad + 1.3, top = 7.6, bot = 5.6;
+      ctx.strokeStyle = night ? '#4b5563' : '#9aa0a8'; ctx.lineWidth = Math.max(1, (0.3 * this.f) / z);
+      for (const x of [l, r]) { const [a, b] = this.P(x, 0, z), [c2, d] = this.P(x, top + 0.3, z); ctx.beginPath(); ctx.moveTo(a, b); ctx.lineTo(c2, d); ctx.stroke(); }
+      const [a, b] = this.P(l, top + 0.3, z), [c2, d] = this.P(r, top + 0.3, z);
+      ctx.beginPath(); ctx.moveTo(a, b); ctx.lineTo(c2, d); ctx.stroke();
+      const signs = [[l + 0.6, (l + r) / 2 - 0.3], [(l + r) / 2 + 0.3, r - 0.6]];
+      for (const [x0, x1] of signs) {
+        this.quad([x0, bot, z], [x1, bot, z], [x1, top, z], [x0, top, z], night ? '#0b4d2c' : '#0f7a40');
+        const [p0, q0] = this.P(x0, top, z), [p1, q1] = this.P(x1, bot, z);
+        ctx.strokeStyle = 'rgba(255,255,255,0.9)'; ctx.lineWidth = 1; ctx.strokeRect(p0 + 1.5, q0 + 1.5, p1 - p0 - 3, q1 - q0 - 3);
+        ctx.fillStyle = night ? 'rgba(230,240,235,0.75)' : 'rgba(255,255,255,0.95)';
+        const w = p1 - p0, h = q1 - q0;
+        ctx.fillRect(p0 + w * 0.15, q0 + h * 0.25, w * 0.7, Math.max(1, h * 0.14));
+        ctx.fillRect(p0 + w * 0.3, q0 + h * 0.58, w * 0.4, Math.max(1, h * 0.1));
       }
     }
   }
@@ -493,6 +775,57 @@ export class TunnelRenderer {
 }
 
 function p2(n) { return String(n).padStart(2, '0'); }
+function isNight() { const h = new Date().getHours(); return h < 6 || h >= 18; }
+function prng(seed) { let x = (seed * 9301 + 49297) % 233280 || 1; return () => { x = (x * 16807) % 2147483647; return (x - 1) / 2147483646; }; }
+
+// ── 各隧道內部風格（依實際隧道的大致樣貌仿真：照明色溫、壁面、風機等）──
+const TUNNEL_BASE = {
+  light: [255, 246, 214], lightType: 'lamp', tile: [205, 203, 192], tileTop: 3.2, upper: [120, 117, 108], arch: [70, 68, 63],
+  curb: [120, 118, 110], fog: [26, 23, 17], exit: ['#fff7da', '#7a6a45', '#0b0a08'], stripe: null, fans: true, exitEvery: 90, kmPlates: false,
+};
+const TUNNEL_STYLES = {
+  // 雪山隧道：長隧道、冷白 LED 連續燈帶、淺色壁板加藍色色帶、沒有噴流風機（豎井通風）、距離標示牌
+  'n5-hsuehshan': { light: [226, 238, 255], lightType: 'strip', tile: [208, 214, 220], tileTop: 3.1, upper: [112, 118, 126], arch: [64, 68, 74], fog: [16, 20, 28], exit: ['#eef6ff', '#55657a', '#070a10'], stripe: '#3b82f6', fans: false, exitEvery: 70, kmPlates: true },
+  // 國 5 北段短隧道：白光燈具、米白磁磚、噴流風機
+  'n5-pengshan': { light: [250, 246, 232], tile: [210, 206, 194] },
+  'n5-shiding': { light: [250, 246, 232], tile: [210, 206, 194] },
+  'n5-wutu': { light: [250, 246, 232], tile: [210, 206, 194] },
+  // 國 3 北部三車道隧道：暖色照明、黃灰色磁磚、噴流風機
+  'n3-fude': { light: [255, 206, 140], lightType: 'sodium', tile: [204, 194, 172], upper: [112, 104, 92], arch: [62, 58, 52], fog: [30, 22, 12], exit: ['#fff1cf', '#7a5e35', '#0c0906'] },
+  'n3-muzha': { light: [255, 206, 140], lightType: 'sodium', tile: [204, 194, 172], upper: [112, 104, 92], arch: [62, 58, 52], fog: [30, 22, 12], exit: ['#fff1cf', '#7a5e35', '#0c0906'] },
+  'n3-xindian': { light: [255, 230, 190], tile: [206, 200, 186] },
+  'n3-zhonghe': { light: [255, 230, 190], tile: [206, 200, 186] },
+};
+function tunnelStyle(id) { return { ...TUNNEL_BASE, ...(TUNNEL_STYLES[id] || {}) }; }
+
+// ── 各路線沿線景觀 ──
+// far：遠景（city 城市天際線／plain 平原／hills 丘陵／mountain 山區／yilan 蘭陽平原／coast 海岸）
+// median：中央分隔（glare 防眩板／shrub 寬綠帶灌木／jersey 純護欄）
+// right：右側（guard 護欄／soundwall 隔音牆／parapet 高架護牆／slope 邊坡）
+// lights：median 中央高燈／right 右側路燈／none；gantry：門架標誌
+function roadStyle(scene) {
+  const road = scene?.road || '', km = scene?.km ?? 0, dir = scene?.dir || 'S';
+  const num = (road.match(/\d+/) || [0])[0];
+  const seed = (Number(num) * 131 + (dir === 'S' ? 3 : 7)) % 9973 || 1; // 不隨里程變（開車時遠景不會突然換）
+  const base = { far: 'plain', ground: 'grass', median: 'glare', right: 'guard', lights: 'right', gantry: true, seed };
+  if (road.startsWith('國道1號')) {
+    const city = km < 60 || (km > 160 && km < 200) || km > 330;
+    return city ? { ...base, far: 'city', ground: 'city', right: 'soundwall', lights: 'median' } : { ...base, lights: 'median' };
+  }
+  if (road.startsWith('國道3號')) {
+    const city = km < 40;
+    return { ...base, far: city ? 'hills' : 'hills', ground: 'grass', median: 'shrub', right: city ? 'soundwall' : 'slope' };
+  }
+  if (road.startsWith('國道5號')) {
+    return km < 28 ? { ...base, far: 'mountain', ground: 'forest', median: 'jersey', right: 'slope', lights: 'none', gantry: false }
+      : { ...base, far: 'yilan', ground: 'paddy', median: 'glare' };
+  }
+  if (road.startsWith('國道6號')) return { ...base, far: 'mountain', ground: 'forest', median: 'jersey', right: 'slope', lights: 'none' };
+  if (road.startsWith('國道')) return { ...base, far: 'hills', median: 'glare' };
+  if (road.startsWith('台61')) return { ...base, far: 'coast', ground: 'coast', median: 'jersey', right: 'guard', seaSide: dir === 'S' ? 1 : -1, windmills: true, gantry: false };
+  if (/^台(6[2-8]|7[2-8]|8[2-8])/.test(road)) return { ...base, far: 'city', ground: 'city', median: 'jersey', right: 'parapet', soundwall: true, lights: 'median' };
+  return base;
+}
 function roundRect(ctx, x, y, w, h, r) {
   ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
   ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();

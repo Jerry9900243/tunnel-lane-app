@@ -31,6 +31,7 @@ export function getSection(tr, spec, defaultDir = 'S') {
     return {
       title: `${t.roadShort} ${t.name}`,
       openRoad: false,
+      scene: { tunnelId: spec.id },
       sub: `${tunnelDirLabel(t, dir)}・${t.km[0]}K–${t.km[1]}K（約 ${(t.km[1] - t.km[0]).toFixed(1)} 公里）・各車道平均車速`,
       noLaneChange: !!t.noLaneChange,
       segments: d?.segments || [],
@@ -53,6 +54,7 @@ export function getSection(tr, spec, defaultDir = 'S') {
   return {
     title: `${r.short} ${roadDirLabel(r, spec.dir)} ${fmtKm(start.km)}`,
     openRoad: !t,
+    scene: t ? { tunnelId: t.id } : { road: spec.road, km: Number.isFinite(start.km) ? Math.round(start.km) : 0, dir: spec.dir },
     sub: segments.length > 1 ? `前方 ${Math.abs(end.km - start.km).toFixed(1)} 公里（至 ${end.km.toFixed(1)}K）各車道平均車速` : '此偵測點各車道車速',
     noLaneChange: !!t?.noLaneChange,
     segments,

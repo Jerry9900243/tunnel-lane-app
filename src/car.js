@@ -28,7 +28,10 @@ const state = {
   map: null, roadLayer: null, tunnelLayer: null, carMarker: null, canvasRenderer: null,
   renderer: null, rendererKey: '',
   voice: localStorage.getItem('car-voice') !== '0',
-  northUp: localStorage.getItem('car-north') === '1', zoomBias: 0, bearing: 0,
+  // 地圖視角：3d = 傾斜的車頭朝上（像 Google 導航）、2d = 平面車頭朝上、north = 北方朝上
+  view: localStorage.getItem('car-view') || (localStorage.getItem('car-north') === '1' ? 'north' : localStorage.getItem('car-3d-slow') === '1' ? '2d' : '3d'),
+  get northUp() { return this.view === 'north'; },
+  zoomBias: 0, bearing: 0, pitch: 0, offK: { '3d': 0.28, '2d': 0.22, north: 0.22 },
 };
 const notifier = new Notifier();
 const gpsFilter = new GpsFilter();
@@ -282,10 +285,13 @@ function initUi() {
   $('#alert').addEventListener('click', () => { $('#alert').hidden = true; });
   $('#dirBtn').textContent = dirName(state.dir);
   $('#northBtn').addEventListener('click', () => {
-    state.northUp = !state.northUp;
-    localStorage.setItem('car-north', state.northUp ? '1' : '0');
+    state.view = { '3d': '2d', '2d': 'north', north: '3d' }[state.view] || '3d';
+    state.perfReset = true; // 手動切換：效能統計重新算（不會一切回 3D 就馬上又被自動切走）
+    localStorage.setItem('car-view', state.view);
+    if (state.view === '3d') localStorage.removeItem('car-3d-slow');
     renderNorth();
-    if (state.follow) followView(); else if (state.northUp) state.map.setBearing(0);
+    if (state.follow) followView(true);
+    else { if (state.northUp) state.map.setBearing(0); state.pitch = state.view === '3d' ? 50 : 0; state.map.setPitch(state.pitch); }
   });
   $('#sharpBtn').addEventListener('click', () => {
     state.sharp = !state.sharp;
@@ -338,7 +344,7 @@ function renderSharp() { const b = $('#sharpBtn'); if (b) b.textContent = state.
 
 function renderNorth() {
   const b = $('#northBtn');
-  if (b) b.textContent = state.northUp ? '🧭 北方朝上' : '🧭 車頭朝上';
+  if (b) b.textContent = { '3d': '🧭 3D 車頭朝上', '2d': '🧭 2D 車頭朝上', north: '🧭 北方朝上' }[state.view];
 }
 
 // 導航視角：依車速自動縮放、車頭朝上、車子放在地圖下方看得到前方
@@ -390,11 +396,27 @@ function followView(force = true, frameDt = 0) {
   const up = state.northUp ? 0 : state.bearing;
   const want = (360 - up) % 360;
   if (Math.abs(((map.getBearing() - want + 540) % 360) - 180) > 0.15) map.setBearing(want);
+  // 3D：地圖往後傾斜 50 度；切換時約 0.5 秒平滑傾斜
+  const wantPitch = state.view === '3d' ? 50 : 0;
+  if (Math.abs(state.pitch - wantPitch) > 0.2) {
+    const a = force && !frameDt ? 1 : 1 - Math.exp(-(frameDt || 0.033) / 0.18);
+    state.pitch += (wantPitch - state.pitch) * a;
+    if (Math.abs(state.pitch - wantPitch) <= 0.2) state.pitch = wantPitch;
+    map.setPitch(state.pitch);
+  } else if (map.getPitch() !== wantPitch) { state.pitch = wantPitch; map.setPitch(wantPitch); }
   const z = targetZoom();
-  // 車子放在地圖高度約 72% 處（前方多看一點）
+  // 車子放在地圖高度約 72%（3D 約 78%）處，前方多看一點。
+  // 傾斜時透視會讓位置偏掉，所以每個畫面量一下車子實際在畫面上的位置，慢慢修正前移量
   const h = map.getSize().y;
+  const wantY = h * (state.pitch > 1 ? 0.78 : 0.72);
+  const ks = state.offK, mode = state.pitch > 1 ? '3d' : state.view;
+  if (!force && frameDt) {
+    const cy = map.latLngToContainerPoint([pos.lat, pos.lon]).y;
+    const err = (cy - wantY) / h;
+    if (Math.abs(err) > 0.003) ks[mode] = Math.max(0.05, Math.min(0.9, ks[mode] - err * 0.25));
+  }
   const mpp = (156543.03392 * Math.cos((pos.lat * Math.PI) / 180)) / 2 ** z;
-  const d = h * 0.22 * mpp;
+  const d = h * ks[mode] * mpp;
   const r = (up * Math.PI) / 180;
   const center = L.latLng(pos.lat + (d * Math.cos(r)) / M_PER_DEG, pos.lon + (d * Math.sin(r)) / (M_PER_DEG * Math.cos((pos.lat * Math.PI) / 180)));
   if (Math.abs(map.getZoom() - z) > 0.01 || force) { map.setView(center, z, { animate: false }); return; }
@@ -409,15 +431,28 @@ function followView(force = true, frameDt = 0) {
 
 // 30fps 動畫：車子位置、箭頭、地圖跟隨
 function startNavLoop() {
-  let last = 0, slot = -1, fps = 30, prevT = 0;
+  let last = 0, slot = -1, fps = 30, prevT = 0, slow3d = 0;
   const gaps = [];
   const loop = (t) => {
     requestAnimationFrame(loop);
     if (!state.loc || !state.map || !state.carMarker || state.hiddenByNative || document.hidden) { last = 0; prevT = 0; return; }
+    if (state.perfReset) { state.perfReset = false; gaps.length = 0; slow3d = 0; prevT = 0; }
     // 自動降載：手機太慢（平均每張超過 45ms）就改每秒 15 張，順暢度優先於張數
     if (prevT) { gaps.push(t - prevT); if (gaps.length > 90) gaps.shift(); }
     prevT = t;
-    if (gaps.length === 90) { const avg = gaps.reduce((a, b) => a + b, 0) / 90; fps = avg > 45 ? 15 : avg < 25 ? 30 : fps; }
+    if (gaps.length === 90) {
+      const avg = gaps.reduce((a, b) => a + b, 0) / 90;
+      fps = avg > 45 ? 15 : avg < 25 ? 30 : fps;
+      // 3D 太吃效能（平均每張 > 55ms，持續兩輪）→ 自動切回 2D 並記住；按按鈕仍可手動改回 3D
+      if (state.view === '3d' && state.pitch > 40 && avg > 55) {
+        if (++slow3d >= 2) {
+          slow3d = 0; gaps.length = 0;
+          state.view = '2d'; localStorage.setItem('car-view', '2d'); localStorage.setItem('car-3d-slow', '1');
+          renderNorth();
+          showAlert({ title: '已自動切換為 2D 地圖', body: '這支手機跑 3D 地圖比較吃力，為了順暢先改用 2D。想再試 3D，按地圖下方「🧭」按鈕切換。' });
+        }
+      } else slow3d = 0;
+    }
     const idx = Math.floor((t * fps) / 1000);
     if (idx === slot) return;
     slot = idx;
@@ -646,13 +681,13 @@ function renderMain() {
   if (state.rendererPending) { /* 等雙圓動畫跑完 */ }
   else if (key !== state.rendererKey || !state.renderer) {
     state.renderer?.stop();
-    state.renderer = new TunnelRenderer($('#lanesCv'), { lanes: speeds, levels: level, noLaneChange: sec.noLaneChange, recommendLane: rec?.laneId ?? null, openRoad: sec.openRoad, maxFps: 30 });
+    state.renderer = new TunnelRenderer($('#lanesCv'), { lanes: speeds, levels: level, noLaneChange: sec.noLaneChange, recommendLane: rec?.laneId ?? null, openRoad: sec.openRoad, scene: sec.scene, maxFps: 30 });
     syncAnim();
     state.renderer.start();
     state.rendererKey = key;
     // 下一個畫面再拿掉 off → 淡入
     requestAnimationFrame(() => requestAnimationFrame(() => { if (state.renderer) wrap.classList.remove('off'); }));
-  } else { state.renderer.setLanes(speeds, rec?.laneId ?? null); wrap.classList.remove('off'); }
+  } else { state.renderer.setScene(sec.scene); state.renderer.setLanes(speeds, rec?.laneId ?? null); wrap.classList.remove('off'); }
   updateBadge(!!state.loc);
 
   const recEl = $('#rec');
