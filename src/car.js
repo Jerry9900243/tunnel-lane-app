@@ -8,7 +8,7 @@ import L from 'leaflet';
 import 'leaflet-rotate';
 import { TunnelRenderer } from './tunnel-renderer.js';
 import { config, getTraffic } from './data/index.js';
-import { matchRoad, aheadAdvice, Notifier, looksDriving, distKm, RoadLock, GpsFilter } from './driving.js';
+import { matchRoad, aheadAdvice, Notifier, looksDriving, distKm, RoadLock, GpsFilter, LevelTracker } from './driving.js';
 import { SpeedLimits } from './speedlimit.js';
 import { isHazard } from './data/incidents.js';
 import { camsNear, liveSnapshot, liveSrc } from './cctv.js';
@@ -45,6 +45,7 @@ const notifier = new Notifier();
 const gpsFilter = new GpsFilter();
 const roadLock = new RoadLock();
 const limits = new SpeedLimits();
+const levels = new LevelTracker();
 
 // ── 原生 HTTP：GET 走同源代理（串流、無 CORS），POST（TDX 登入）走 JS bridge ──
 function installNativeFetch() {
@@ -139,6 +140,8 @@ window.__car = {
   _traffic: () => state.traffic,
 };
 window.__nativeLoc = (lat, lon, speed, heading, acc) => onLocation({ lat, lon, speed, heading, acc });
+// Android 氣壓計：相對高度（公尺），用來判斷是否爬上高架
+window.__nativeBaro = (alt) => levels.noteAlt(alt);
 window.__nativeDiag = (d) => { state.diag = d; if (MODE === 'car' && !state.loc) renderPanel(); };
 
 function diagHtml() {
@@ -239,7 +242,11 @@ function onLocation(loc) {
 function evaluate() {
   const loc = state.loc, tr = state.traffic;
   if (!loc || !tr) return;
-  const raw = matchRoad(tr.roads, loc, state.hist);
+  // 高架／平面重疊路段（國 1 與五楊高架等）：判斷在哪一層
+  const res = levels.resolve(tr.roads, loc, state.hist, matchRoad(tr.roads, loc, state.hist));
+  const raw = res.m;
+  state.levelInfo = res.info;
+  if (res.info && raw && roadLock.road && roadLock.road !== raw.road.name && [res.info.pair.ground, res.info.pair.elevated].includes(roadLock.road)) roadLock.force(raw.road.name);
   state.hist = raw ? { road: raw.road.name, km: raw.point.km } : null;
   const m = roadLock.update(raw, loc);
   if (!m) { state.match = null; state.adv = null; state.driving = false; return; }
@@ -324,6 +331,13 @@ function initUi() {
   $('#dirBtn').addEventListener('click', () => { state.dir = state.dir === 'S' ? 'N' : 'S'; $('#dirBtn').textContent = dirName(state.dir); renderMap(); renderPanel(); });
   $('#alert').addEventListener('click', () => { $('#alert').hidden = true; });
   $('#camViewClose').addEventListener('click', () => state.closeCamView?.());
+  $('#layerBtn').addEventListener('click', () => {
+    const info = state.levelInfo;
+    if (!info) return;
+    levels.setManual(info.pair.key, info.layer === 'ground' ? info.pair.elevated : info.pair.ground);
+    evaluate(); renderPanel();
+    if (state.voice) speak(info.layer === 'ground' ? '已切換到高架' : '已切換到平面');
+  });
   $('#dirBtn').textContent = dirName(state.dir);
   $('#northBtn').addEventListener('click', () => {
     state.view = { '3d': '2d', '2d': 'north', north: '3d' }[state.view] || '3d';
@@ -677,6 +691,7 @@ function syncAnim() { state.renderer?.pause(state.hiddenByNative || state.idlePa
 
 function renderPanel() {
   if (MODE !== 'car' || !$('#panel')) return;
+  renderLayerBtn();
   if (NOMAP) {
     renderStrip();
     // 提醒框放在右側標題列下面
@@ -687,6 +702,23 @@ function renderPanel() {
   syncAnim();
   if (state.tab === 'main') { $('#viewMain').hidden = false; $('#viewList').hidden = true; renderMain(); }
   else { $('#viewMain').hidden = true; $('#viewList').hidden = false; state.tab === 'road' ? renderRoadList() : renderTunnelList(); renderHeader(); }
+}
+
+// 「國1五股楊梅高架道路」這類很長的名字縮短顯示
+function shortRoad(name) {
+  if (!name) return name;
+  return name.replace(/^國\d+(.+高架)$/, '$1'); // 國1五楊高架 → 五楊高架（標誌欄位比較窄）
+}
+
+// 高架／平面重疊路段：顯示手動切換按鈕
+function renderLayerBtn() {
+  const b = $('#layerBtn');
+  const info = state.levelInfo;
+  const show = !!(info?.ambiguous && state.match && !state.manual);
+  b.hidden = !show;
+  if (!show) return;
+  const toElev = info.layer === 'ground';
+  setText(b, toElev ? `⇅ 切到${shortRoad(state.traffic?.roads?.[info.pair.elevated]?.short) || '高架'}` : '⇅ 切到平面');
 }
 
 function renderHeader(sec) {
@@ -701,7 +733,7 @@ function renderHeader(sec) {
   }
   const road = spec.kind === 'tunnel' ? tunnelById(spec.id)?.road : spec.road;
   const r = state.traffic?.roads?.[road];
-  rb.textContent = r?.short || (spec.kind === 'tunnel' ? tunnelById(spec.id)?.roadShort : '—');
+  rb.textContent = shortRoad(r?.short) || (spec.kind === 'tunnel' ? tunnelById(spec.id)?.roadShort : '—');
   rb.className = `road-badge ${r?.kind === 'highway' ? 'hw' : ''}`;
   if (!sec) sec = state.traffic ? getSection(state.traffic, spec, state.dir) : null;
   const title = sec?.title?.replace(/^\S+\s/, '') || '';

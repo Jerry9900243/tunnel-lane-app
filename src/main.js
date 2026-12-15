@@ -8,11 +8,12 @@ import { config, getTraffic } from './data/index.js';
 import { summarize, dirGroup } from './data/freeway.js';
 import { getTdxSettings, saveTdxSettings, testTdx } from './data/tdx.js';
 import { LocalNotifications } from '@capacitor/local-notifications';
-import { matchRoad, aheadAdvice, Notifier, looksDriving, RoadLock, GpsFilter } from './driving.js';
+import { matchRoad, aheadAdvice, Notifier, looksDriving, RoadLock, GpsFilter, LevelTracker } from './driving.js';
 import { getIncidents } from './data/incidents.js';
 import { keepAwake, releaseAwake } from './carweb.js';
 const gpsFilter = new GpsFilter();
 const roadLock = new RoadLock();
+const levels = new LevelTracker();
 
 const BackgroundGeolocation = registerPlugin('BackgroundGeolocation');
 const LaneAuto = registerPlugin('LaneAuto');
@@ -344,7 +345,10 @@ function onLocation(loc) {
 function evaluateDriving() {
   const loc = state.pos;
   if (!loc || !state.traffic) return;
-  const raw = matchRoad(state.traffic.roads, loc, state.matchHist);
+  // 高架／平面重疊路段（國 1 與五楊高架等）：判斷在哪一層
+  const res = levels.resolve(state.traffic.roads, loc, state.matchHist, matchRoad(state.traffic.roads, loc, state.matchHist));
+  const raw = res.m;
+  if (res.info && raw && roadLock.road && roadLock.road !== raw.road.name && [res.info.pair.ground, res.info.pair.elevated].includes(roadLock.road)) roadLock.force(raw.road.name);
   state.matchHist = raw ? { road: raw.road.name, km: raw.point.km } : null;
   const m = roadLock.update(raw, loc);
   if (!m) { state.match = null; renderDriveBanner(); return; }

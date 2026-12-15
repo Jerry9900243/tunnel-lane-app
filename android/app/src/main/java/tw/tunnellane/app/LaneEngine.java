@@ -136,6 +136,7 @@ public class LaneEngine {
         audio = (AudioManager) app.getSystemService(Context.AUDIO_SERVICE);
         initTts();
         startLocation();
+        startBaro();
         main.postDelayed(diagTick, 2000);
     }
 
@@ -177,8 +178,40 @@ public class LaneEngine {
         e.recycle();
     }
 
+    // ── 氣壓計（判斷是否爬上高架）：換算成相對高度，每 2 秒傳給網頁 ──
+    private android.hardware.SensorManager sm;
+    private android.hardware.SensorEventListener baroListener;
+    private volatile float baroAlt = Float.NaN;
+    private final Runnable baroTick = new Runnable() {
+        @Override public void run() {
+            if (destroyed) return;
+            if (!Float.isNaN(baroAlt)) eval("window.__nativeBaro&&window.__nativeBaro(" + baroAlt + ")");
+            main.postDelayed(this, 2000);
+        }
+    };
+
+    private void startBaro() {
+        try {
+            sm = (android.hardware.SensorManager) app.getSystemService(Context.SENSOR_SERVICE);
+            android.hardware.Sensor p = sm == null ? null : sm.getDefaultSensor(android.hardware.Sensor.TYPE_PRESSURE);
+            if (p == null) return; // 沒有氣壓計的手機就不用
+            baroListener = new android.hardware.SensorEventListener() {
+                @Override public void onSensorChanged(android.hardware.SensorEvent e) {
+                    float alt = android.hardware.SensorManager.getAltitude(android.hardware.SensorManager.PRESSURE_STANDARD_ATMOSPHERE, e.values[0]);
+                    baroAlt = Float.isNaN(baroAlt) ? alt : baroAlt * 0.8f + alt * 0.2f; // 平滑
+                }
+                @Override public void onAccuracyChanged(android.hardware.Sensor s, int a) { }
+            };
+            sm.registerListener(baroListener, p, android.hardware.SensorManager.SENSOR_DELAY_NORMAL);
+            main.postDelayed(baroTick, 2000);
+        } catch (Exception e) {
+            Log.w(TAG, "氣壓計啟動失敗", e);
+        }
+    }
+
     public void destroy() {
         destroyed = true;
+        if (sm != null && baroListener != null) { try { sm.unregisterListener(baroListener); } catch (Exception ignored) { } }
         if (lm != null && listener != null) {
             try { lm.removeUpdates(listener); } catch (Exception ignored) { }
         }

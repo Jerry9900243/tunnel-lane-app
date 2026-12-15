@@ -48,7 +48,13 @@ const rawDir = (d) => String(d || '').trim().toUpperCase().charAt(0) || null;
 /** 方向分兩組：S 組 = 南下/東向（里程遞增），N 組 = 北上/西向（里程遞減） */
 export const dirGroup = (d) => (d === 'N' || d === 'W' ? 'N' : 'S');
 export const DIR_LABEL = { N: '北上', S: '南下', E: '東向', W: '西向' };
-export const roadShort = (name) => String(name || '').replace('國道', '國').replace('號', '').replace(/^台(\d+\S*?)線$/, '台$1');
+export const roadShort = (name) => {
+  const n = String(name || '');
+  // 高架道路縮短：國道1號五股楊梅高架道路 → 國1五楊高架、國道1號汐止五股高架道路 → 國1汐五高架
+  const m = n.match(/^國道(\d+)號(.+?)高架道路$/);
+  if (m) return `國${m[1]}${m[2].replace('五股楊梅', '五楊').replace('汐止五股', '汐五')}高架`;
+  return n.replace('國道', '國').replace('號', '').replace(/^台(\d+\S*?)線$/, '台$1');
+};
 
 /**
  * 判斷是否為主線偵測器（排除匝道）：

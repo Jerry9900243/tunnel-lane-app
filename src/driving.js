@@ -39,12 +39,13 @@ const angDiff = (a, b) => Math.abs(((a - b + 540) % 360) - 180);
  */
 const ON_ROAD_KM = 0.09;       // 基本容許距離 90m
 const STAY_EXTRA_KM = 0.06;    // 已在這條路上：多容許 60m（避免進出跳動）
-export function matchRoad(roads, loc, hist) {
+export function matchRoad(roads, loc, hist, onlyRoad = null) {
   let best = null;
   const kx = 111.32 * Math.cos(rad(loc.lat)), ky = 110.57;
   const accKm = Math.min(Number.isFinite(loc.acc) ? loc.acc : 20, 50) / 1000;
   const moving = loc.heading != null && loc.speed != null && loc.speed > 3;
   for (const r of Object.values(roads || {})) {
+    if (onlyRoad && r.name !== onlyRoad) continue;
     const maxGap = r.kind === 'highway' ? 6 : 4;
     const stay = hist?.road === r.name ? STAY_EXTRA_KM : 0;
     for (const g of ['S', 'N']) {
@@ -112,6 +113,101 @@ export function matchRoad(roads, loc, hist) {
 }
 
 /**
+ * 高架／平面重疊路段（例如國 1 與五楊高架、汐五高架）：判斷目前在哪一層
+ *  1. 兩條路分開的地方（匝道、拉開的路段）GPS 分得出來 → 記住在哪一層
+ *  2. 重疊的地方沿用記住的那一層
+ *  3. 還不知道時：比對車速（自己的時速跟哪一層偵測器接近，持續 20 秒）、氣壓計高度（Android）
+ *  4. 手動切換：鎖定到離開重疊路段為止
+ */
+export class LevelTracker {
+  constructor() { this.state = new Map(); this.spd = null; this.alts = []; this.pairCache = null; this.odo = 0; this.lastT = 0; }
+
+  pairs(roads) {
+    if (this.pairCache?.roads === roads) return this.pairCache.list;
+    const names = Object.keys(roads || {});
+    const list = [];
+    for (const e of names) {
+      if (!/高架/.test(e)) continue;
+      const g = names.filter((n) => n !== e && !/高架/.test(n) && e.startsWith(n)).sort((a, b) => b.length - a.length)[0];
+      if (g) list.push({ key: `${g}|${e}`, ground: g, elevated: e, label: e.replace(g, '').replace(/道路$/, '') || '高架' });
+    }
+    this.pairCache = { roads, list };
+    return list;
+  }
+
+  /** Android 氣壓計換算的相對高度（公尺） */
+  noteAlt(alt) {
+    const t = Date.now();
+    this.alts.push({ t, alt, odo: this.odo });
+    while (this.alts.length && t - this.alts[0].t > 180e3) this.alts.shift();
+  }
+
+  // 最近 90 秒是否「陡升」：爬上高架匝道約 15～40 公尺、坡度 5～8%；
+  // 一般道路上坡（例如林口台地，約 2～3%）雖然也會升高，但坡度小 → 不算
+  climb() {
+    const t = Date.now(), recent = this.alts.filter((a) => t - a.t <= 90e3);
+    if (recent.length < 5) return null;
+    const last = recent[recent.length - 1];
+    let low = recent[0];
+    for (const a of recent) if (a.alt < low.alt) low = a;
+    const rise = last.alt - low.alt, dist = last.odo - low.odo;
+    if (dist < 80) return null;
+    return { rise, grade: rise / dist };
+  }
+
+  setManual(pairKey, roadName) { this.state.set(pairKey, { road: roadName, src: 'manual', at: Date.now() }); }
+
+  /** 回傳 { m, info }；info = { pair, ambiguous, layer, src } 或 null */
+  resolve(roads, loc, hist, m) {
+    if (!m) return { m, info: null };
+    const pair = this.pairs(roads).find((p) => p.ground === m.road.name || p.elevated === m.road.name);
+    if (!pair) return { m, info: null };
+    const other = m.road.name === pair.ground ? pair.elevated : pair.ground;
+    const mo = matchRoad(roads, loc, hist, other);
+    const st = this.state.get(pair.key);
+    const ambiguous = !!mo && mo.dir === m.dir && mo.dist < 0.12 && m.dist < 0.12;
+    if (!ambiguous) {
+      // 兩層分得開：照 GPS；手動選擇也在這裡解除（已離開重疊段）
+      this.state.set(pair.key, { road: m.road.name, src: 'geo', at: Date.now() });
+      this.spd = null;
+      return { m, info: { pair, ambiguous: false, layer: m.road.name === pair.elevated ? 'elevated' : 'ground', src: 'geo' } };
+    }
+    const cand = { [m.road.name]: m, [other]: mo };
+    // 里程累計（給氣壓計算坡度用）
+    const tNow = Date.now();
+    if (this.lastT && loc.speed != null) this.odo += loc.speed * Math.min(5, (tNow - this.lastT) / 1000);
+    this.lastT = tNow;
+    let choice = st?.road, src = st?.src;
+    // 只靠「最近」判斷的（最弱的依據）：之後有氣壓或車速證據就改
+    if (src === 'nearest') {
+      const c = this.climb();
+      if (c && c.rise > 12 && c.grade > 0.04) { choice = pair.elevated; src = 'baro'; }
+    }
+    // 車速比對：自己時速和某一層的偵測器車速差很多、和另一層接近，持續 20 秒就改判
+    const v = loc.speed != null ? loc.speed * 3.6 : null;
+    const ae = cand[pair.elevated]?.point?.avg, ag = cand[pair.ground]?.point?.avg;
+    let ev = null;
+    if (v != null && v > 5 && ae != null && ag != null) {
+      const de = Math.abs(v - ae), dg = Math.abs(v - ag);
+      if (de + 20 < dg) ev = pair.elevated; else if (dg + 20 < de) ev = pair.ground;
+    }
+    if (ev) { this.spd = this.spd?.road === ev ? { road: ev, n: this.spd.n + 1 } : { road: ev, n: 1 }; } else this.spd = null;
+    const need = src === 'nearest' ? 5 : 20; // 依據較弱時，車速證據 5 秒就採用
+    if (src !== 'manual' && this.spd && this.spd.n >= need && this.spd.road !== choice) { choice = this.spd.road; src = 'speed'; }
+    // 還沒有任何判斷：氣壓計（最近 90 秒爬升 12 公尺以上 → 高架）
+    if (!choice) {
+      const c = this.climb();
+      if (c && c.rise > 12 && c.grade > 0.04) { choice = pair.elevated; src = 'baro'; }
+      else if (this.spd?.n >= 5) { choice = this.spd.road; src = 'speed'; }
+      else { choice = m.road.name; src = 'nearest'; }
+    }
+    this.state.set(pair.key, { road: choice, src, at: Date.now() });
+    const chosen = cand[choice] || m;
+    return { m: chosen, info: { pair, ambiguous: true, layer: choice === pair.elevated ? 'elevated' : 'ground', src } };
+  }
+}
+
+/**
  * 路線鎖定：避免「在路旁 / 高架下方」被誤判在快速道路上
  *  - 連續 3 筆定位都在同一條路上才算上路（約 3 秒）
  *  - 高架 vs 平面道路：GPS 分不出高度。若已判定在快速道路上，但自己車速一直 < 20，
@@ -120,6 +216,8 @@ export function matchRoad(roads, loc, hist) {
  */
 export class RoadLock {
   constructor() { this.cand = null; this.count = 0; this.road = null; this.slowSince = 0; this.below = null; }
+  // 高架／平面切換（手動或判斷改變）時直接換，不用等 3 筆
+  force(name) { this.road = name; this.cand = name; this.count = 3; this.slowSince = 0; this.below = null; }
   update(m, loc, now = Date.now()) {
     if (!m) { this.cand = null; this.count = 0; this.road = null; this.slowSince = 0; return null; }
     const name = m.road.name;

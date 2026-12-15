@@ -240,3 +240,6 @@ body.nomap .alert { top:calc(var(--it) + var(--shh, 110px) + 6px) !important; }
 body.nomap { --pw: calc((100vw - var(--il) - var(--ir)) / 2); }
 body.nomap.rot { --pw: calc((100vh - var(--il) - var(--ir)) / 2); }
 .idle-ov { background: radial-gradient(circle at 50% 40%, #1f2a44, #05070c 70%); }
+
+/* 高架／平面手動切換 */
+.layer-btn { flex-shrink:0; height:38px; padding:0 10px; border-radius:10px; background:#312e81; border:2px solid #818cf8; font-weight:800; font-size:14px; white-space:nowrap; }
