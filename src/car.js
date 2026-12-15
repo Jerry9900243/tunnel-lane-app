@@ -12,7 +12,7 @@ import { matchRoad, aheadAdvice, Notifier, looksDriving, distKm, RoadLock, GpsFi
 import { SpeedLimits } from './speedlimit.js';
 import { isHazard } from './data/incidents.js';
 import { camsNear, liveSnapshot, liveSrc } from './cctv.js';
-import { initWebCarMode } from './carweb.js';
+import { initWebCarMode, initIdlePause } from './carweb.js';
 import { SPEED_ZONES, zoneEnds, zoneApplies } from './data/speedzones.js';
 import { level, laneName, esc, tunnelById, roadDirLabel, getSection } from './shared.js';
 
@@ -173,11 +173,26 @@ async function init() {
       if (!navigator.geolocation || params.has('nogps') || state.gpsWatch != null) return;
       state.gpsWatch = navigator.geolocation.watchPosition((p) => onLocation({ lat: p.coords.latitude, lon: p.coords.longitude, speed: p.coords.speed, heading: p.coords.heading, acc: p.coords.accuracy }), () => {}, { enableHighAccuracy: true, maximumAge: 0 });
     };
-    if (MODE === 'car' && !params.has('nostart') && !params.has('nogps')) initWebCarMode({ onStart: startGps, speak, getMap: () => state.map, embedded: EMBED });
-    else startGps();
+    if (MODE === 'car' && !params.has('nostart') && !params.has('nogps')) {
+      initWebCarMode({ onStart: startGps, speak, getMap: () => state.map, embedded: EMBED });
+      // 停車 10 分鐘：暫停定位、路況更新、動畫與螢幕常亮；點一下恢復
+      state.idle = initIdlePause({
+        embedded: EMBED,
+        pause: () => {
+          if (state.gpsWatch != null) { navigator.geolocation.clearWatch(state.gpsWatch); state.gpsWatch = null; }
+          clearInterval(state.refreshT); state.refreshT = null;
+          state.idlePaused = true; syncAnim();
+        },
+        resume: () => {
+          state.idlePaused = false; syncAnim();
+          startGps(); refresh();
+          state.refreshT = setInterval(refresh, REFRESH_MS);
+        },
+      });
+    } else startGps();
   }
   await refresh();
-  setInterval(refresh, REFRESH_MS);
+  if (!state.idlePaused && !state.refreshT) state.refreshT = setInterval(refresh, REFRESH_MS);
   if (MODE === 'bg' && N && state.voice) N.speak('車道語音播報已啟動');
 }
 
@@ -203,6 +218,7 @@ function onLocation(loc) {
   if (loc.speed != null && loc.speed < 0) loc.speed = null;
   loc.t = Date.now();
   // 精準度差 / 亂跳 / 停車飄移 → 濾掉
+  state.idle?.note(loc);
   if (!gpsFilter.push(loc)) { renderGpsWeak(); return; }
   renderGpsWeak();
   // 沒有 GPS 速度時，用前後兩點距離 ÷ 時間估算
@@ -657,7 +673,7 @@ function currentSpec() {
 }
 
 // 車道動畫只在看得到時才跑（YouTube 蓋住、切到路段／隧道清單時暫停）
-function syncAnim() { state.renderer?.pause(state.hiddenByNative || state.tab !== 'main'); }
+function syncAnim() { state.renderer?.pause(state.hiddenByNative || state.idlePaused || state.tab !== 'main'); }
 
 function renderPanel() {
   if (MODE !== 'car' || !$('#panel')) return;

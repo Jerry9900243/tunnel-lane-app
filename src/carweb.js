@@ -45,6 +45,36 @@ function applyRotation(map) {
 /**
  * @param {{ onStart: () => void, speak: (t: string) => void, getMap: () => any }} o
  */
+// ── 停車 10 分鐘自動暫停（只在 iPhone／網頁車載模式）──
+export function initIdlePause(o) {
+  const IDLE_MS = 10 * 60e3;
+  let lastMove = Date.now(), anchor = null, paused = false;
+  const ov = document.getElementById('idleOv');
+  const dist = (a, b) => { const r = Math.PI / 180; return Math.hypot((b.lon - a.lon) * r * Math.cos(a.lat * r), (b.lat - a.lat) * r) * 6371000; };
+  const api = {
+    note(loc) {
+      const moved = (loc.speed != null && loc.speed > 2) || (anchor && dist(anchor, loc) > 150);
+      if (!anchor || moved) { anchor = { lat: loc.lat, lon: loc.lon }; if (moved) lastMove = Date.now(); }
+    },
+    get paused() { return paused; },
+  };
+  setInterval(() => {
+    if (paused || document.hidden || Date.now() - lastMove < IDLE_MS) return;
+    paused = true;
+    ov.hidden = false;
+    o.pause();
+    if (o.embedded) window.parent.__releaseAwake?.(); else releaseAwake();
+  }, 30e3);
+  ov.addEventListener('click', async () => {
+    ov.hidden = true;
+    paused = false;
+    lastMove = Date.now(); anchor = null;
+    if (o.embedded) window.parent.__keepAwake?.(); else await keepAwake();
+    o.resume();
+  });
+  return api;
+}
+
 export function initWebCarMode(o) {
   document.body.classList.add('web');
   const ov = document.getElementById('webStart');

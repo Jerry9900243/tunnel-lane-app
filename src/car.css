@@ -235,3 +235,8 @@ body.nomap #map, body.nomap .map-btns, body.nomap .gps-weak { display:none !impo
 
 /* 車載模式：提醒框放在時速錶下方（不要蓋住時速錶；也不蓋住路況條下方最近的事件） */
 body.nomap .alert { top:calc(var(--it) + var(--shh, 110px) + 6px) !important; }
+
+/* iPhone 車載模式：左右兩塊平分 */
+body.nomap { --pw: calc((100vw - var(--il) - var(--ir)) / 2); }
+body.nomap.rot { --pw: calc((100vh - var(--il) - var(--ir)) / 2); }
+.idle-ov { background: radial-gradient(circle at 50% 40%, #1f2a44, #05070c 70%); }

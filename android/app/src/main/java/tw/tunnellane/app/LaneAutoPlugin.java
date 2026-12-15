@@ -121,4 +121,12 @@ public class LaneAutoPlugin extends Plugin {
         }
         call.resolve();
     }
+
+    /** 停車太久自動關閉：把 App 從背景（最近使用清單）整個關掉，不再占用資源 */
+    @PluginMethod
+    public void exit(PluginCall call) {
+        call.resolve();
+        android.app.Activity a = getActivity();
+        if (a != null) a.runOnUiThread(a::finishAndRemoveTask);
+    }
 }

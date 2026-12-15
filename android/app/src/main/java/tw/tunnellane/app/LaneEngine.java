@@ -485,9 +485,22 @@ public class LaneEngine {
         }
     }
 
+    // 停車偵測：最後一次「移動」的時間（離上次位置超過 150 公尺，或時速超過 7 km/h）
+    private final long createdAt = SystemClock.elapsedRealtime();
+    private volatile long lastMoveAt = createdAt;
+    private Location moveAnchor;
+
+    /** 已經多久沒移動（毫秒）；一直沒收到定位也算沒移動 */
+    public long idleMs() { return SystemClock.elapsedRealtime() - lastMoveAt; }
+
     private void push(Location l) {
         if (destroyed || l == null) return;
         fixes++;
+        if (moveAnchor == null) moveAnchor = l;
+        if ((l.hasSpeed() && l.getSpeed() > 2.0f) || l.distanceTo(moveAnchor) > 150f) {
+            moveAnchor = l;
+            lastMoveAt = SystemClock.elapsedRealtime();
+        }
         boolean gps = LocationManager.GPS_PROVIDER.equals(l.getProvider());
         long now = SystemClock.elapsedRealtime();
         if (gps) lastGpsAt = now;

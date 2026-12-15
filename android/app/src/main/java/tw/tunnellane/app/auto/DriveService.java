@@ -57,6 +57,24 @@ public class DriveService extends Service {
     private CarConnection connection;
     private Observer<Integer> observer;
     private boolean connected, everConnected, testMode, foreground;
+    // 停車省電：10 分鐘沒移動 → 關掉引擎（WebView、高精度 GPS、語音）；Android Auto 還連著時只留每分鐘一次的輕量定位，移動就恢復
+    private static final long IDLE_MS = 10 * 60_000;
+    private boolean idle;
+    private android.location.LocationManager liteLm;
+    private android.location.LocationListener liteListener;
+    private android.location.Location liteAnchor;
+    private final Runnable idleTick = new Runnable() {
+        @Override public void run() {
+            if (engine != null && !carScreenActive && engine.idleMs() > IDLE_MS) {
+                Log.i(TAG, "停車超過 10 分鐘，進入省電");
+                if (testMode || !connected) { stopSelf(); return; }
+                idle = true;
+                update();
+                startLite();
+            }
+            main.postDelayed(this, 30_000);
+        }
+    };
     private int alertId = 5000;
 
     public static void setCarScreenActive(Context ctx, boolean active) {
@@ -75,6 +93,7 @@ public class DriveService extends Service {
         super.onCreate();
         running = true;
         channels();
+        main.postDelayed(idleTick, 30_000);
     }
 
     @Override
@@ -104,15 +123,17 @@ public class DriveService extends Service {
         if (connection != null) return;
         connection = new CarConnection(this);
         observer = type -> {
+            boolean was = connected;
             connected = type != null && type != CarConnection.CONNECTION_TYPE_NOT_CONNECTED;
             if (connected) everConnected = true;
+            if (connected && !was) { idle = false; stopLite(); } // 重新連上車子：重新開始
             update();
         };
         connection.getType().observeForever(observer);
     }
 
     private void update() {
-        boolean want = !carScreenActive && (testMode || (connected && AutoPrefs.autoStart(this)));
+        boolean want = !carScreenActive && !idle && (testMode || (connected && AutoPrefs.autoStart(this)));
         if (want && engine == null) {
             engine = new LaneEngine(this, "bg");
             engine.setAlerts(this::postAlert);
@@ -127,8 +148,42 @@ public class DriveService extends Service {
         refreshNotification();
     }
 
+    @android.annotation.SuppressLint("MissingPermission")
+    private void startLite() {
+        if (liteListener != null) return;
+        try {
+            liteLm = (android.location.LocationManager) getSystemService(LOCATION_SERVICE);
+            liteAnchor = null;
+            liteListener = new android.location.LocationListener() {
+                @Override public void onLocationChanged(android.location.Location loc) {
+                    if (liteAnchor == null) { liteAnchor = loc; return; }
+                    if (loc.distanceTo(liteAnchor) > 300f || (loc.hasSpeed() && loc.getSpeed() > 4f)) {
+                        Log.i(TAG, "偵測到移動，恢復行車播報");
+                        stopLite();
+                        idle = false;
+                        update();
+                    }
+                }
+                @Override public void onStatusChanged(String p, int st, android.os.Bundle b) { }
+                @Override public void onProviderEnabled(String p) { }
+                @Override public void onProviderDisabled(String p) { }
+            };
+            String p = liteLm.getAllProviders().contains(android.location.LocationManager.NETWORK_PROVIDER)
+                    ? android.location.LocationManager.NETWORK_PROVIDER : android.location.LocationManager.GPS_PROVIDER;
+            liteLm.requestLocationUpdates(p, 60_000, 100f, liteListener, Looper.getMainLooper());
+        } catch (Exception e) {
+            Log.w(TAG, "輕量定位啟動失敗", e);
+        }
+    }
+
+    private void stopLite() {
+        if (liteLm != null && liteListener != null) { try { liteLm.removeUpdates(liteListener); } catch (Exception ignored) { } }
+        liteListener = null;
+    }
+
     private String statusText() {
         if (carScreenActive) return "車機畫面使用中";
+        if (idle) return "停車中・已暫停省電（開車移動會自動恢復）";
         if (engine != null) return testMode ? "測試中：行車車道語音播報（10 分鐘）" : "Android Auto 已連線：前方壅塞時語音播報建議車道";
         return "等待 Android Auto 連線…";
     }
@@ -208,6 +263,8 @@ public class DriveService extends Service {
         if (foreground) fgStatus = "已停止";
         main.removeCallbacksAndMessages(null);
         if (connection != null && observer != null) connection.getType().removeObserver(observer);
+        main.removeCallbacks(idleTick);
+        stopLite();
         if (engine != null) { engine.destroy(); engine = null; }
         super.onDestroy();
     }

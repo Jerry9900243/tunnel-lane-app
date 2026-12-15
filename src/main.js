@@ -263,8 +263,36 @@ async function stopTracking() {
   state.watcherId = null; state.webWatch = false;
 }
 
+// ── 停車自動關閉：App 在背景、10 分鐘沒移動 → 停止背景定位；Android 直接把 App 從背景關掉 ──
+const IDLE_MS = 10 * 60e3;
+const idle = { lastMoveAt: Date.now(), anchor: null, hiddenAt: document.hidden ? Date.now() : 0, stopped: false };
+function noteMovement(loc) {
+  const moved = (loc.speed != null && loc.speed > 2) || (idle.anchor && distM(idle.anchor, loc) > 150);
+  if (!idle.anchor || moved) { idle.anchor = { lat: loc.lat, lon: loc.lon }; if (moved) idle.lastMoveAt = Date.now(); }
+}
+function distM(a, b) {
+  const r = Math.PI / 180, x = (b.lon - a.lon) * r * Math.cos(((a.lat + b.lat) / 2) * r), y = (b.lat - a.lat) * r;
+  return Math.hypot(x, y) * 6371000;
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { idle.hiddenAt = Date.now(); return; }
+  idle.hiddenAt = 0;
+  // iPhone 等不能自動關 App 的平台：回到前景時恢復定位
+  if (idle.stopped) { idle.stopped = false; idle.lastMoveAt = Date.now(); if (getDrive().autoLocate) startTracking(); }
+});
+setInterval(async () => {
+  if (!document.hidden || idle.stopped || !idle.hiddenAt) return;
+  // 從「切到背景」或「最後一次移動」較晚的那個時間開始算
+  if (Date.now() - Math.max(idle.lastMoveAt, idle.hiddenAt) < IDLE_MS) return;
+  idle.stopped = true;
+  console.info('停車超過 10 分鐘且在背景：停止背景定位');
+  await stopTracking();
+  if (isAndroidApp()) { try { await LaneAuto.exit(); } catch { /* ignore */ } }
+}, 30e3);
+
 function onLocation(loc) {
   if (!Number.isFinite(loc.lat) || !Number.isFinite(loc.lon)) return;
+  noteMovement(loc);
   if (loc.heading != null && loc.heading < 0) loc.heading = null;
   if (loc.speed != null && loc.speed < 0) loc.speed = null;
   loc.t = Date.now();
@@ -495,6 +523,8 @@ function openCarMode() {
   webSpeak('車載模式啟動');
   keepAwake();
   window.__speak = webSpeak;
+  window.__keepAwake = keepAwake;
+  window.__releaseAwake = releaseAwake;
   const f = document.createElement('iframe');
   f.id = 'carFrame';
   f.src = './car.html?mode=car&embed=1';
