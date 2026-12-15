@@ -33,7 +33,7 @@ const state = {
   traffic: null, lastRefresh: 0, refreshing: false,
   loc: null, match: null, adv: null, hist: null, driving: false,
   manual: null, tab: 'main', dir: 'S', follow: true,
-  map: null, roadLayer: null, tunnelLayer: null, carMarker: null, canvasRenderer: null,
+  map: null, gl: null, roadLayer: null, tunnelLayer: null, carMarker: null, canvasRenderer: null,
   renderer: null, rendererKey: '',
   voice: localStorage.getItem('car-voice') !== '0',
   // 地圖視角：3d = 傾斜的車頭朝上（像 Google 導航）、2d = 平面車頭朝上、north = 北方朝上
@@ -81,10 +81,13 @@ function installNativeFetch() {
 }
 
 function zoomBy(dz) {
-  if (!state.map) return;
+  if (!state.map && !state.gl) return;
   if (state.follow) { state.zoomBias = Math.max(-5, Math.min(2.5, state.zoomBias + dz)); followView(); renderMap(); }
+  else if (state.gl) state.gl.zoomBy(dz);
   else state.map.setZoom(state.map.getZoom() + dz);
 }
+// 縮放等級統一用 Leaflet（256px 圖磚）的數字；向量地圖（512px）差 1 級
+const mapZoom = () => (state.gl ? state.gl.getZoom() + 1 : state.map?.getZoom() ?? 10);
 
 // 內容沒變就不改 DOM（避免每秒重排版造成卡頓）
 const _html = new WeakMap();
@@ -98,14 +101,14 @@ window.__car = {
   area() {},
   // 拖曳事件很密：累積起來，每一個畫面只移動一次地圖
   scroll(dx, dy) {
-    if (!state.map) return;
+    if (!state.map && !state.gl) return;
     if (state.follow) setFollow(false);
     state.panX = (state.panX || 0) + dx; state.panY = (state.panY || 0) + dy;
     if (state.panRaf) return;
     state.panRaf = requestAnimationFrame(() => {
       state.panRaf = 0;
       const x = state.panX, y = state.panY; state.panX = state.panY = 0;
-      if (x || y) state.map.panBy([x, y], { animate: false });
+      if (x || y) { if (state.gl) state.gl.panBy(x, y); else state.map.panBy([x, y], { animate: false }); }
     });
   },
   // 車機點擊（原生端直接呼叫，比網頁 click 可靠）：點在「前方」就算一下
@@ -116,7 +119,7 @@ window.__car = {
   // YouTube 蓋在上面時，原生端通知暫停車道動畫（把效能讓給影片）
   hidden(on) { state.hiddenByNative = !!on; syncAnim(); },
   scale(x, y, f) {
-    if (!state.map || !f) return;
+    if ((!state.map && !state.gl) || !f) return;
     // 在左側面板上的手勢（包含雙擊）不縮放地圖；雙擊「前方」= 點 2 下
     const el = x >= 0 && y >= 0 ? document.elementFromPoint(x, y) : null;
     if (el?.closest('#panel')) {
@@ -125,6 +128,7 @@ window.__car = {
     }
     if (state.follow) { zoomBy(Math.log2(f)); return; }
     const r = $('#map').getBoundingClientRect();
+    if (state.gl) { state.gl.zoomAround(x - r.left, y - r.top, f); return; }
     const pt = L.point(x - r.left, y - r.top);
     state.map.setZoomAround(state.map.containerPointToLatLng(pt), state.map.getZoom() + Math.log2(f), { animate: false });
   },
@@ -177,7 +181,7 @@ async function init() {
       state.gpsWatch = navigator.geolocation.watchPosition((p) => onLocation({ lat: p.coords.latitude, lon: p.coords.longitude, speed: p.coords.speed, heading: p.coords.heading, acc: p.coords.accuracy }), () => {}, { enableHighAccuracy: true, maximumAge: 0 });
     };
     if (MODE === 'car' && !params.has('nostart') && !params.has('nogps')) {
-      initWebCarMode({ onStart: startGps, speak, getMap: () => state.map, embedded: EMBED });
+      initWebCarMode({ onStart: startGps, speak, getMap: () => state.gl || state.map, embedded: EMBED });
       // 停車 10 分鐘：暫停定位、路況更新、動畫與螢幕常亮；點一下恢復
       state.idle = initIdlePause({
         embedded: EMBED,
@@ -288,7 +292,7 @@ function initStrip() {
   $('#strip').hidden = false;
 }
 
-function initUi() {
+function initLeafletMap() {
   const canvasRenderer = L.canvas({ padding: 0.3, tolerance: 14 });
   const map = L.map('map', {
     zoomControl: false, attributionControl: true, renderer: canvasRenderer, zoomSnap: 0, zoomDelta: 1, inertia: false,
@@ -297,7 +301,6 @@ function initUi() {
   // 地圖兩種模式：
   //  大字：512px 圖磚 + zoomOffset -1 → 路名放大一倍（但放大會略糊）
   //  清晰：原生 256px 圖磚 1:1 顯示 → 最銳利（字比較小）
-  state.sharp = localStorage.getItem('car-sharp') === '1';
   let tileErrors = 0, useOsm = false, base = null;
   const setTiles = () => {
     if (base) map.removeLayer(base);
@@ -315,13 +318,52 @@ function initUi() {
   };
   state.setTiles = setTiles;
   setTiles();
-  map.setView([25.0, 121.6], 10);
+  const c = state.lastCenter;
+  map.setView(c ? [c.lat, c.lon] : [25.0, 121.6], c ? 16 : 10);
   state.map = map; state.canvasRenderer = canvasRenderer; window.__map = map;
   state.roadLayer = L.layerGroup().addTo(map);
   state.tunnelLayer = L.layerGroup().addTo(map);
   map.on('dragstart', () => setFollow(false));
   map.on('zoomend', () => renderMap());
 
+}
+
+function initGlMap(gl) {
+  state.gl = gl; window.__gl = gl;
+  renderSharp();
+  gl.on('dragstart', () => setFollow(false));
+  gl.on('zoomend', () => renderMap());
+  gl.ready.then(() => { state.mapKey = ''; renderMap(); if (state.loc) { updateCarMarker(); if (state.follow) followView(true); } });
+}
+
+// 向量地圖載不出來（圖資被擋、WebGL 掛掉）→ 自動改回點陣地圖
+function glFailed(err) {
+  if (!state.gl) return;
+  console.warn('向量地圖失敗，改用點陣地圖', err);
+  state.lastCenter = state.disp || state.loc;
+  try { state.gl.remove(); } catch {}
+  state.gl = null; window.__gl = null;
+  $('#map').innerHTML = '';
+  initLeafletMap();
+  state.mapKey = '';
+  renderMap();
+  if (state.loc) { updateCarMarker(); if (state.follow) followView(true); }
+}
+
+function initUi() {
+  state.sharp = localStorage.getItem('car-sharp') === '1';
+  // 向量地圖（字清楚、轉向時字保持正的）；手機不支援 WebGL 或加 ?raster 時用原本的點陣地圖
+  // （背景語音模式不載入地圖程式，省記憶體）
+  if (!NOMAP && !params.has('raster')) {
+    import('./carmap.js')
+      .then(({ createGlMap }) => createGlMap('map', { big: !state.sharp, onFail: glFailed }))
+      .catch((e) => { console.warn(e); return null; })
+      .then((gl) => {
+        if (gl) { initGlMap(gl); return; }
+        initLeafletMap(); renderSharp();
+        state.mapKey = ''; renderMap(); if (state.loc) updateCarMarker();
+      });
+  } else initLeafletMap();
   document.querySelectorAll('.tabs [data-tab]').forEach((b) => b.addEventListener('click', () => setTab(b.dataset.tab)));
   // 「前方」連點 5 下 → YouTube
   document.querySelector('.tabs [data-tab=main]').addEventListener('click', () => { if (!N) tapMain(1); });
@@ -346,18 +388,20 @@ function initUi() {
     if (state.view === '3d') localStorage.removeItem('car-3d-slow');
     renderNorth();
     if (state.follow) followView(true);
+    else if (state.gl) { if (state.northUp) state.gl.flat(); }
     else { if (state.northUp) state.map.setBearing(0); state.pitch = state.view === '3d' ? 50 : 0; state.map.setPitch(state.pitch); }
   });
   $('#sharpBtn').addEventListener('click', () => {
     state.sharp = !state.sharp;
     localStorage.setItem('car-sharp', state.sharp ? '1' : '0');
-    renderSharp(); state.setTiles();
+    renderSharp();
+    if (state.gl) state.gl.setBig(!state.sharp); else state.setTiles?.();
   });
   renderSharp();
   if (NOMAP) initStrip();
   setInterval(renderGpsWeak, 2000);
   window.addEventListener('resize', () => placeBadge());
-  window.addEventListener('carrotate', () => { placeBadge(); state.renderer?.resize(); state.mapKey = ''; renderMap(); if (state.follow) followView(true); });
+  window.addEventListener('carrotate', () => { placeBadge(); state.renderer?.resize(); state.gl?.resize(); state.mapKey = ''; renderMap(); if (state.follow) followView(true); });
   renderNorth();
   renderVoice();
   renderPanel();
@@ -398,7 +442,7 @@ function renderGpsWeak() {
   if (el) el.hidden = !gpsFilter.weak;
 }
 
-function renderSharp() { const b = $('#sharpBtn'); if (b) b.textContent = state.sharp ? '🔍 清晰' : '🔍 大字'; }
+function renderSharp() { const b = $('#sharpBtn'); if (b) b.textContent = state.gl ? (state.sharp ? 'Aa 標準字' : 'Aa 大字') : state.sharp ? '🔍 清晰' : '🔍 大字'; }
 
 function renderNorth() {
   const b = $('#northBtn');
@@ -440,7 +484,7 @@ function targetZoom() {
 // 每個畫面呼叫一次；force = 立刻對準（按「目前位置」、改縮放時）
 function followView(force = true, frameDt = 0) {
   const loc = state.loc, map = state.map;
-  if (!loc || !map) return;
+  if (!loc || (!map && !state.gl)) return;
   const now = performance.now();
   const pos = state.disp || displayPos(now);
   if (!pos) return;
@@ -452,6 +496,7 @@ function followView(force = true, frameDt = 0) {
     state.bearing = (state.bearing + diff * a + 360) % 360;
   }
   const up = state.northUp ? 0 : state.bearing;
+  if (state.gl) { followGl(pos, up, force, frameDt); return; }
   const want = (360 - up) % 360;
   if (Math.abs(((map.getBearing() - want + 540) % 360) - 180) > 0.15) map.setBearing(want);
   // 3D：地圖往後傾斜 50 度；切換時約 0.5 秒平滑傾斜
@@ -487,13 +532,26 @@ function followView(force = true, frameDt = 0) {
   if (now - (state.lastMoveEnd || 0) > 500) { state.lastMoveEnd = now; map.fire('moveend'); }
 }
 
+// 向量地圖：一次設定中心、縮放、方向、傾斜；車子固定在畫面 72%（3D 78%）高度
+function followGl(pos, up, force, frameDt) {
+  const wantPitch = state.view === '3d' ? 50 : 0;
+  if (Math.abs(state.pitch - wantPitch) > 0.2) {
+    const a = force && !frameDt ? 1 : 1 - Math.exp(-(frameDt || 0.033) / 0.18);
+    state.pitch += (wantPitch - state.pitch) * a;
+    if (Math.abs(state.pitch - wantPitch) <= 0.2) state.pitch = wantPitch;
+  } else state.pitch = wantPitch;
+  state.gl.camera({ lat: pos.lat, lon: pos.lon, zoom: targetZoom() - 1, bearing: up, pitch: state.pitch, f: state.pitch > 1 ? 0.78 : 0.72 });
+}
+
 // 30fps 動畫：車子位置、箭頭、地圖跟隨
 function startNavLoop() {
+  if (state.navLoop) return;
+  state.navLoop = true;
   let last = 0, slot = -1, fps = 30, prevT = 0, slow3d = 0;
   const gaps = [];
   const loop = (t) => {
     requestAnimationFrame(loop);
-    if (!state.loc || !state.map || !state.carMarker || state.hiddenByNative || document.hidden) { last = 0; prevT = 0; return; }
+    if (!state.loc || !(state.gl?.hasCar() || (state.map && state.carMarker)) || state.hiddenByNative || document.hidden) { last = 0; prevT = 0; return; }
     if (state.perfReset) { state.perfReset = false; gaps.length = 0; slow3d = 0; prevT = 0; }
     // 自動降載：手機太慢（平均每張超過 45ms）就改每秒 15 張，順暢度優先於張數
     if (prevT) { gaps.push(t - prevT); if (gaps.length > 90) gaps.shift(); }
@@ -518,7 +576,8 @@ function startNavLoop() {
     last = t;
     const pos = displayPos(t);
     state.disp = pos;
-    state.carMarker.setLatLng([pos.lat, pos.lon]);
+    if (state.gl) state.gl.setCar(pos.lat, pos.lon, state.loc?.heading ?? state.bearing, CAR_HTML);
+    else state.carMarker.setLatLng([pos.lat, pos.lon]);
     if (state.follow) followView(false, dt);
     setArrow();
   };
@@ -526,6 +585,7 @@ function startNavLoop() {
 }
 
 function setArrow() {
+  if (state.gl) return; // 向量地圖：箭頭用真實方位角貼在地面（setCar 處理）
   const svg = state.carMarker?.getElement()?.querySelector('svg');
   if (!svg) return;
   // 箭頭方向 = 行進方向 + 地圖旋轉角
@@ -563,17 +623,23 @@ function showAlert({ title, body }) {
 
 // ── 地圖 ───────────────────────────────────────────
 function renderMap() {
-  const tr = state.traffic, map = state.map;
-  if (!tr || !map || NOMAP) return;
-  const z = map.getZoom();
+  const tr = state.traffic;
+  if (!tr || (!state.map && !state.gl) || NOMAP) return;
+  const z = mapZoom();
   const w = z >= 15 ? 7 : z >= 13 ? 9 : z >= 11 ? 6 : 4;
   const op = z >= 15 ? 0.6 : 0.95;
   // 只有資料、方向或線寬級距改變時才重畫（縮放、跟車時不必每次重建）
-  const key = `${state.trafficSeq}|${state.dir}|${w}|${op}|${z >= 11}|${z >= 12}`;
+  const key = `${state.trafficSeq}|${state.dir}|${w}|${op}|${z >= 11}|${z >= 12}|${state.gl ? 'gl' : 'lf'}`;
   if (key === state.mapKey) return;
   state.mapKey = key;
-  const g = state.roadLayer;
-  g.clearLayers();
+  const o = buildOverlays(tr, z, w, op);
+  if (state.gl) state.gl.setOverlays(o);
+  else drawLeaflet(o);
+}
+
+// 地圖上要畫的東西（兩種地圖共用）：路況線、偵測點、監視器、事件圖示、隧道名稱
+function buildOverlays(tr, z, w, op) {
+  const o = { lines: [], dots: [], labels: [], pins: [] };
   const nearestVd = (run, ll) => {
     let best = run[0], bd = Infinity;
     for (const p of run) { const d = (p.lat - ll.lat) ** 2 + (p.lon - ll.lng) ** 2; if (d < bd) { bd = d; best = p; } }
@@ -587,8 +653,8 @@ function renderMap() {
     const flush = () => {
       if (run && run.length > 1) {
         const pr = run;
-        L.polyline(pr.map((p) => [p.lat, p.lon]), { renderer: state.canvasRenderer, color: runColor, weight: hw ? w * 0.8 : w, opacity: op, lineCap: 'round', lineJoin: 'round' })
-          .addTo(g).on('click', (e) => pick({ kind: 'road', road: r.name, dir: state.dir, vdId: nearestVd(pr, e.latlng) }));
+        o.lines.push({ coords: pr.map((p) => [p.lat, p.lon]), color: runColor, weight: hw ? w * 0.8 : w, opacity: op,
+          onClick: (ll) => pick({ kind: 'road', road: r.name, dir: state.dir, vdId: nearestVd(pr, ll) }) });
       }
       run = null;
     };
@@ -603,39 +669,54 @@ function renderMap() {
     if (z < 11) continue;
     for (const p of pts) {
       if (!Number.isFinite(p.lat) || r.kind !== 'highway') continue;
-      L.circleMarker([p.lat, p.lon], { renderer: state.canvasRenderer, radius: 7, color: '#0b1220', weight: 2, fillColor: level(p.avg)?.color || '#64748b', fillOpacity: 1 })
-        .addTo(g).on('click', () => pick({ kind: 'road', road: r.name, dir: state.dir, vdId: p.vdId }));
+      o.dots.push({ lat: p.lat, lon: p.lon, radius: 7, color: level(p.avg)?.color || '#64748b', onClick: () => pick({ kind: 'road', road: r.name, dir: state.dir, vdId: p.vdId }) });
     }
   }
-  const tg = state.tunnelLayer;
-  tg.clearLayers();
   // 事故／施工／散落物位置（依里程換算到道路線上）
   for (const e of tr.incidents || []) {
     if (!isHazard(e) || e.group !== state.dir) continue;
     const ll = kmToLatLng(tr, e.road, e.group, e.fromKm);
     if (!ll) continue;
     const icon = /施工/.test(e.name + e.type) ? '🚧' : /事故|故障/.test(e.name + e.type) ? '🚨' : '⚠';
-    L.marker(ll, { interactive: false, zIndexOffset: 500, icon: L.divIcon({ className: '', html: `<span class="inc-pin">${icon}</span>`, iconSize: [0, 0] }) }).addTo(tg);
+    o.pins.push({ lat: ll[0], lon: ll[1], html: `<span class="inc-pin">${icon}</span>` });
   }
   // 監視器位置（藍點，點一下看畫面）
   if (z >= 12) {
     for (const cam of tr.cctvs || []) {
       if (cam.simulated || !Number.isFinite(cam.lat) || !(cam.streamUrl || cam.imageUrl)) continue;
-      L.circleMarker([cam.lat, cam.lon], { renderer: state.canvasRenderer, radius: 6, color: '#0b1220', weight: 2, fillColor: '#38bdf8', fillOpacity: 1 })
-        .addTo(tg).on('click', () => openCamView(cam));
+      o.dots.push({ lat: cam.lat, lon: cam.lon, radius: 6, color: '#38bdf8', onClick: () => openCamView(cam) });
     }
   }
-  if (z < 11) return;
+  if (z < 11) return o;
   for (const t of config.tunnels) {
     const d = tr.tunnels?.[t.id]?.[state.dir];
     const color = level(d?.avg)?.color || '#64748b';
-    L.polyline(t.coords, { renderer: state.canvasRenderer, color: '#000', weight: 14, opacity: 0.5 }).addTo(tg);
-    L.polyline(t.coords, { renderer: state.canvasRenderer, color, weight: 9, dashArray: '2 12' }).addTo(tg).on('click', () => pick({ kind: 'tunnel', id: t.id, dir: state.dir }));
+    o.lines.push({ coords: t.coords, color, weight: 9, dash: true, onClick: () => pick({ kind: 'tunnel', id: t.id, dir: state.dir }) });
     if (z >= 12) {
       const mid = t.coords[Math.floor((t.coords.length - 1) / 2)];
-      L.marker(mid, { interactive: false, icon: L.divIcon({ className: '', html: `<span class="t-lbl">${esc(t.name)} ${d?.avg ?? '–'}</span>`, iconSize: [0, 0] }) }).addTo(tg);
+      o.labels.push({ lat: mid[0], lon: mid[1], text: `${t.name} ${d?.avg ?? '–'}`, html: `<span class="t-lbl">${esc(t.name)} ${d?.avg ?? '–'}</span>` });
     }
   }
+  return o;
+}
+
+function drawLeaflet(o) {
+  const R = state.canvasRenderer;
+  const g = state.roadLayer, tg = state.tunnelLayer;
+  g.clearLayers(); tg.clearLayers();
+  for (const l of o.lines) {
+    if (l.dash) {
+      L.polyline(l.coords, { renderer: R, color: '#000', weight: 14, opacity: 0.5 }).addTo(tg);
+      L.polyline(l.coords, { renderer: R, color: l.color, weight: l.weight, dashArray: '2 12' }).addTo(tg).on('click', (e) => l.onClick?.(e.latlng));
+    } else {
+      L.polyline(l.coords, { renderer: R, color: l.color, weight: l.weight, opacity: l.opacity, lineCap: 'round', lineJoin: 'round' }).addTo(g).on('click', (e) => l.onClick?.(e.latlng));
+    }
+  }
+  for (const d of o.dots) {
+    L.circleMarker([d.lat, d.lon], { renderer: R, radius: d.radius, color: '#0b1220', weight: 2, fillColor: d.color, fillOpacity: 1 }).addTo(g).on('click', () => d.onClick?.());
+  }
+  for (const p of o.pins) L.marker([p.lat, p.lon], { interactive: false, zIndexOffset: 500, icon: L.divIcon({ className: '', html: p.html, iconSize: [0, 0] }) }).addTo(tg);
+  for (const t of o.labels) L.marker([t.lat, t.lon], { interactive: false, icon: L.divIcon({ className: '', html: t.html, iconSize: [0, 0] }) }).addTo(tg);
 }
 
 // 道路里程 → 地圖座標（在偵測點之間線性內插）
@@ -663,11 +744,24 @@ function pick(spec) {
   setTab('main');
 }
 
+const CAR_HTML = '<div class="car-pos"><svg viewBox="0 0 34 34"><circle cx="17" cy="17" r="15" fill="#1d4ed8" stroke="#fff" stroke-width="3"/><path d="M17 6 L25 25 L17 21 L9 25 Z" fill="#fff"/></svg></div>';
 function updateCarMarker() {
   const loc = state.loc, map = state.map;
-  if (!loc || !map || NOMAP) return;
+  if (!loc || NOMAP) return;
+  if (state.gl) {
+    if (!state.gl.hasCar()) {
+      state.gl.setCar(loc.lat, loc.lon, loc.heading ?? state.bearing, CAR_HTML);
+      state.follow = true;
+      state.disp = { lat: loc.lat, lon: loc.lon };
+      followView(true);
+      startNavLoop();
+    }
+    $('#followBtn').hidden = state.follow;
+    return;
+  }
+  if (!map) return;
   if (!state.carMarker) {
-    const html = '<div class="car-pos"><svg viewBox="0 0 34 34"><circle cx="17" cy="17" r="15" fill="#1d4ed8" stroke="#fff" stroke-width="3"/><path d="M17 6 L25 25 L17 21 L9 25 Z" fill="#fff"/></svg></div>';
+    const html = CAR_HTML;
     state.carMarker = L.marker([loc.lat, loc.lon], { interactive: false, zIndexOffset: 1000, icon: L.divIcon({ className: '', html, iconSize: [34, 34], iconAnchor: [17, 17] }) }).addTo(map);
     state.follow = true;
     state.disp = { lat: loc.lat, lon: loc.lon };
