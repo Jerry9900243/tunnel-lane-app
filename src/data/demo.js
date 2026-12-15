@@ -63,6 +63,8 @@ export function getDemoRaw({ includeHighway = true } = {}) {
             const speed = Math.max(3, Math.round(b + wave(t, ri * 13 + di * 5 + laneId * 2 + km)));
             return { laneId, speed, occupancy: Math.round(Math.max(2, 60 - speed * 0.6)), volume: 10 + ((Math.round(km) + laneId) % 4) };
           }),
+          // 示範：國1 南下 15～25K 路肩開放
+          shoulder: road.name === '國道1號' && g === 'S' && km >= 15 && km <= 25 ? { speed: 62, volume: 8 } : null,
         });
       }
       for (let km = road.path[0][2] + 1.5; km < len; km += road.name === '國道5號' ? 3 : 12) {

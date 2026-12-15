@@ -8,7 +8,8 @@ import L from 'leaflet';
 import 'leaflet-rotate';
 import { TunnelRenderer } from './tunnel-renderer.js';
 import { config, getTraffic } from './data/index.js';
-import { matchRoad, aheadAdvice, Notifier, looksDriving, distKm, RoadLock, GpsFilter, LevelTracker } from './driving.js';
+import { matchRoad, aheadAdvice, Notifier, looksDriving, distKm, RoadLock, GpsFilter, LevelTracker, estimateKm } from './driving.js';
+import { sectionLimit } from './data/freeway.js';
 import { SpeedLimits } from './speedlimit.js';
 import { isHazard } from './data/incidents.js';
 import { camsNear, liveSnapshot, liveSrc } from './cctv.js';
@@ -239,8 +240,37 @@ function onLocation(loc) {
   if (shown && distKm(shown, loc) < 0.2) loc.err = [shown.lat - loc.lat, shown.lon - loc.lon];
   state.loc = loc;
   evaluate();
-  state.limit = limits.lookup(loc, !!state.match);
+  // 限速：國道優先用高公局官方路段速限；平面道路／省道用開放街圖
+  const osm = limits.lookup(loc, !!state.match);
+  const off = officialLimit(loc);
+  state.limit = off?.limit ?? osm;
+  state.limitSrc = off ? `官方・${off.name}` : osm != null ? '開放街圖' : null;
+  logLane();
   if (MODE === 'car') { updateCarMarker(); renderPanel(); }
+}
+
+function officialLimit(loc) {
+  const m = state.match, tr = state.traffic;
+  if (!m || !m.dirKnown || !tr?.sections?.length || m.road.kind !== 'freeway') return null;
+  const km = estimateKm(m.road.dirs[m.dir], loc) ?? m.point.km;
+  return sectionLimit(tr.sections, m.road.name, m.dir, km);
+}
+
+// 車道／限速紀錄：每經過一個偵測點記一筆（手機 App ⚙ 設定可以複製給開發者核對車道數）
+function logLane() {
+  const m = state.match;
+  if (!m || m.point.vdId === state.lastLogVd) return;
+  state.lastLogVd = m.point.vdId;
+  try {
+    const log = JSON.parse(localStorage.getItem('lane-log') || '[]');
+    const p = m.point;
+    log.push({
+      t: new Date().toLocaleString('zh-TW', { hour12: false }), road: m.road.name, dir: m.dir, km: p.km, vd: p.vdId,
+      lanes: p.laneTotal, ids: p.lanes.map((l) => l.laneId).join(','), sh: p.shoulder ? Math.round(p.shoulder.speed) : null,
+      info: p.info || '', lim: state.limit ?? null, src: state.limitSrc || '', layer: state.levelInfo ? `${state.levelInfo.layer}${state.levelInfo.ambiguous ? '(重疊)' : ''}` : '',
+    });
+    localStorage.setItem('lane-log', JSON.stringify(log.slice(-500)));
+  } catch { /* ignore */ }
 }
 
 function evaluate() {
@@ -883,8 +913,11 @@ function renderMain() {
   const n = sec.sum.laneCount || Math.max(2, ...lanes.map((l) => l.laneId + 1));
   const speeds = Array.from({ length: n }, (_, i) => lanes.find((l) => l.laneId === i)?.avgSpeed ?? null);
   const rec = sec.sum.recommend;
+  // 路肩開放中（有車在路肩上跑）：畫成最外側一條「路肩」車道
+  const sh = sec.openRoad ? sec.sum.shoulder ?? null : null;
+  const lanesAll = sh != null ? [...speeds, sh] : speeds;
   // 沿路前進時偵測點會一直換，不要因此重建動畫（會閃一下、也耗效能）
-  const key = `${spec.kind}|${spec.kind === 'tunnel' ? spec.id : spec.road}|${spec.dir}|${n}|${sec.openRoad}|${sec.noLaneChange}`;
+  const key = `${spec.kind}|${spec.kind === 'tunnel' ? spec.id : spec.road}|${spec.dir}|${n}|${sh != null}|${sec.openRoad}|${sec.noLaneChange}`;
   // 從平面道路剛上來：先讓雙圓縮到右上角，再建立車道動畫
   // （其餘文字內容照常填好，只有車道動畫延後建立）
   if ((key !== state.rendererKey || !state.renderer) && wrap.classList.contains('off') && !state.rendererPending && !state.rendererGo) {
@@ -895,13 +928,13 @@ function renderMain() {
   if (state.rendererPending) { /* 等雙圓動畫跑完 */ }
   else if (key !== state.rendererKey || !state.renderer) {
     state.renderer?.stop();
-    state.renderer = new TunnelRenderer($('#lanesCv'), { lanes: speeds, levels: level, noLaneChange: sec.noLaneChange, recommendLane: rec?.laneId ?? null, openRoad: sec.openRoad, scene: sec.scene, maxFps: 30 });
+    state.renderer = new TunnelRenderer($('#lanesCv'), { lanes: lanesAll, shoulder: sh != null, levels: level, noLaneChange: sec.noLaneChange, recommendLane: rec?.laneId ?? null, openRoad: sec.openRoad, scene: sec.scene, maxFps: 30 });
     syncAnim();
     state.renderer.start();
     state.rendererKey = key;
     // 下一個畫面再拿掉 off → 淡入
     requestAnimationFrame(() => requestAnimationFrame(() => { if (state.renderer) wrap.classList.remove('off'); }));
-  } else { state.renderer.setScene(sec.scene); state.renderer.setLanes(speeds, rec?.laneId ?? null); wrap.classList.remove('off'); }
+  } else { state.renderer.setScene(sec.scene); state.renderer.setLanes(lanesAll, rec?.laneId ?? null); wrap.classList.remove('off'); }
   updateBadge(!!state.loc);
 
   const recEl = $('#rec');
@@ -909,10 +942,15 @@ function renderMain() {
   else if (rec.laneId == null) { setCls(recEl, 'rec same'); setText(recEl, `➖ ${rec.text}`); }
   else { setCls(recEl, `rec ${sec.noLaneChange ? 'warn' : ''}`); setText(recEl, `✅ 建議 ${laneName(rec.laneId, n)}（+${rec.diff}）`); }
 
-  setHtml($('#laneRow'), speeds.map((s, i) => {
+  // 建議車道：整塊亮黃色＋「⬆ 建議」，其他車道變暗 → 暗處一眼就看得到
+  const recId = rec?.laneId ?? null;
+  const row = $('#laneRow');
+  row.classList.toggle('has-rec', recId != null);
+  setHtml(row, speeds.map((s, i) => {
     const lv = level(s);
-    return `<div class="lane ${rec?.laneId === i ? 'rec-l' : ''}" style="--c:${lv?.color || '#64748b'}"><div class="n">${laneName(i, n)}</div><div class="s">${s ?? '–'}<small> ${lv?.label || ''}</small></div></div>`;
-  }).join(''));
+    const isRec = recId === i;
+    return `<div class="lane ${isRec ? 'rec-l' : ''}" style="--c:${lv?.color || '#64748b'}"><div class="n">${isRec ? `⬆ ${laneName(i, n)}` : laneName(i, n)}</div><div class="s">${s ?? '–'}<small> ${isRec ? '建議' : lv?.label || ''}</small></div></div>`;
+  }).join('') + (sh != null ? `<div class="lane shoulder"><div class="n">路肩開放</div><div class="s">${sh}<small> 路肩</small></div></div>` : ''));
 
   // 前方隧道提醒
   const ta = $('#tunnelAhead');

@@ -12,6 +12,7 @@ const URLS = {
   vd: `${BASE}/VD.xml`,
   vdLive: `${BASE}/VDLive.xml`,
   cctv: `${BASE}/CCTV.xml`,
+  section: `${BASE}/Section.xml`,
 };
 
 const parser = new XMLParser({
@@ -75,14 +76,17 @@ export function extractPoints(vds, lives, { rampFilter = true } = {}) {
   for (const vd of arr(vds)) {
     const id = String(vd.VDID);
     if (rampFilter && !idSaysMainline(id)) continue;
-    const linkDir = new Map();
-    for (const l of arr(vd.DetectionLinks?.DetectionLink ?? vd.DetectionLinks)) linkDir.set(String(l.LinkID), rawDir(l.RoadDirection));
+    const linkDir = new Map(), linkLanes = new Map();
+    for (const l of arr(vd.DetectionLinks?.DetectionLink ?? vd.DetectionLinks)) {
+      linkDir.set(String(l.LinkID), rawDir(l.RoadDirection));
+      linkLanes.set(String(l.LinkID), `${l.LaneNum ?? '?'}/${l.ActualLaneNum ?? '?'}`);
+    }
     vdMeta.set(id, {
       road: String(vd.RoadName || '').trim(),
       km: parseMile(vd.LocationMile),
       lat: num(vd.PositionLat),
       lon: num(vd.PositionLon),
-      linkDir,
+      linkDir, linkLanes,
       dir: rawDir(vd.RoadDirection),
     });
   }
@@ -96,19 +100,30 @@ export function extractPoints(vds, lives, { rampFilter = true } = {}) {
       const dir = meta.linkDir.get(String(lf.LinkID)) || meta.dir;
       const rawLanes = arr(lf.Lanes?.Lane ?? lf.Lanes);
       if (!dir || !rawLanes.length) continue;
-      if (rampFilter && rawLanes.length < 2) continue; // 國道：單車道 = 匝道
+      // 車道種類 LaneType：8 = 路肩、10 = 匝道（不算一般車道）；其餘（一般、快慢車道、輔助車道…）都算
+      const typeOf = (lane) => num(lane.LaneType);
+      const main = rawLanes.filter((l) => typeOf(l) !== 8 && typeOf(l) !== 10);
+      if (rampFilter && main.length < 2) continue; // 國道：單車道 = 匝道
       const lanes = [];
+      let shoulder = null;
       for (const lane of rawLanes) {
         const id = num(lane.LaneID);
+        const type = typeOf(lane);
+        if (type === 10) continue;
         const speed = num(lane.Speed);
         const occ = num(lane.Occupancy);
         const vol = arr(lane.Vehicles?.Vehicle ?? lane.Vehicles).reduce((s, v) => s + Math.max(0, num(v.Volume) || 0), 0);
         if (!Number.isFinite(id) || !Number.isFinite(speed) || speed < 0 || speed > 160) continue;
         if (speed === 0 && !(occ > 0)) continue; // 沒車而非停滯
+        // 路肩：這一分鐘有車在跑（≥2 輛）才算「開放中」，另外存，不混進一般車道
+        if (type === 8) { if (vol >= 2 && speed > 0) shoulder = { speed, volume: vol }; continue; }
         lanes.push({ laneId: id, speed, occupancy: Number.isFinite(occ) ? occ : null, volume: vol });
       }
       if (!lanes.length) continue;
-      points.push({ vdId: String(live.VDID), road: meta.road, dir, km: meta.km, lat: meta.lat, lon: meta.lon, laneTotal: rawLanes.length, lanes });
+      // 偵測器的車道編號若含路肩，一般車道數以「非路肩、非匝道」的車道數為準
+      const laneTotal = main.length || rawLanes.length;
+      const info = `${rawLanes.map((l) => `${l.LaneID}:${l.LaneType ?? '?'}`).join(',')}｜鏈路車道 ${meta.linkLanes.get(String(lf.LinkID)) || '?'}`;
+      points.push({ vdId: String(live.VDID), road: meta.road, dir, km: meta.km, lat: meta.lat, lon: meta.lon, laneTotal, lanes, shoulder, info });
     }
   }
   return { points, latest };
@@ -133,6 +148,7 @@ export function extractCctvs(list) {
 
 /** 高公局：全台國道偵測點與監視器 */
 export async function getFreewayRaw() {
+  const secP = getSections(); // 跟 VD 同時下載（失敗回傳空陣列）
   const [vdDoc, liveDoc, cctvDoc] = await Promise.all([
     fetchXml(URLS.vd, 6 * 3600e3),
     fetchXml(URLS.vdLive, 50e3),
@@ -142,7 +158,45 @@ export async function getFreewayRaw() {
     vdDoc?.VDList?.VDs?.VD ?? vdDoc?.VDs?.VD,
     liveDoc?.VDLiveList?.VDLives?.VDLive ?? liveDoc?.VDLives?.VDLive,
   );
-  return { points, cctvs: extractCctvs(cctvDoc?.CCTVList?.CCTVs?.CCTV ?? cctvDoc?.CCTVs?.CCTV), latest };
+  const sections = await secP;
+  return { points, cctvs: extractCctvs(cctvDoc?.CCTVList?.CCTVs?.CCTV ?? cctvDoc?.CCTVs?.CCTV), latest, sections };
+}
+
+/**
+ * 高公局「路段」資料：每個交流道之間的官方速限（SpeedLimit）
+ * 讀不到不影響路況（只是限速改用開放街圖資料）
+ */
+export async function getSections() {
+  try {
+    const doc = await fetchXml(URLS.section, 24 * 3600e3);
+    return extractSections(doc?.SectionList?.Sections?.Section ?? doc?.Sections?.Section);
+  } catch (e) {
+    console.warn('路段速限讀取失敗', e);
+    return [];
+  }
+}
+export function extractSections(list) {
+  const out = [];
+  for (const s of arr(list)) {
+    const road = String(s.RoadName || '').trim();
+    const a = parseMile(s.SectionMile?.StartKM), b = parseMile(s.SectionMile?.EndKM);
+    const limit = num(s.SpeedLimit);
+    const dir = rawDir(s.RoadDirection);
+    if (!road || !dir || !Number.isFinite(a) || !Number.isFinite(b) || !(limit >= 30 && limit <= 130)) continue;
+    out.push({ road, dir: dirGroup(dir), from: Math.min(a, b), to: Math.max(a, b), limit, name: String(s.SectionName || '') });
+  }
+  return out;
+}
+
+/** 官方路段速限：道路名稱、方向相同、里程落在路段內 */
+export function sectionLimit(sections, road, dir, km) {
+  if (!sections?.length || !Number.isFinite(km)) return null;
+  let best = null;
+  for (const s of sections) {
+    if (s.road !== road || s.dir !== dir || km < s.from - 0.05 || km > s.to + 0.05) continue;
+    if (!best || s.to - s.from < best.to - best.from) best = s; // 重疊時取較短（較精細）的路段
+  }
+  return best;
 }
 
 /** 同一道路/方向，同一里程（±50m）的多支偵測器合併成一點 */
@@ -161,6 +215,8 @@ function mergePoints(list) {
       }
       prev.lanes.sort((a, b) => a.laneId - b.laneId);
       prev.laneTotal = Math.max(prev.laneTotal, p.laneTotal);
+      if (p.shoulder && !prev.shoulder) prev.shoulder = p.shoulder;
+      if (p.info) prev.info = prev.info ? `${prev.info} ＋ ${p.info}` : p.info;
       continue;
     }
     out.push({ ...p, lanes: p.lanes.map((l) => ({ ...l })).sort((a, b) => a.laneId - b.laneId) });
@@ -170,7 +226,7 @@ function mergePoints(list) {
 }
 
 /** 由偵測點建立：道路（依方向排好行車順序）、隧道彙整、監視器 */
-export function buildResult(points, cctvs, updatedAt) {
+export function buildResult(points, cctvs, updatedAt, sections = []) {
   const roads = {};
   for (const p of points) {
     const g = dirGroup(p.dir);
@@ -197,7 +253,7 @@ export function buildResult(points, cctvs, updatedAt) {
       .sort((a, b) => a.km - b.km);
     tunnels[t.id] = entry;
   }
-  return { updatedAt: updatedAt || new Date().toISOString(), tunnels, roads, cctvs };
+  return { updatedAt: updatedAt || new Date().toISOString(), tunnels, roads, cctvs, sections };
 }
 
 /** 多個偵測點 → 各車道流量加權平均 */
@@ -222,7 +278,9 @@ export function summarizeLanes(segments) {
 export function summarize(segments, laneHint = 2, noLaneChange = false) {
   const { lanes, avg } = summarizeLanes(segments);
   const hint = Math.max(laneHint, ...segments.map((s) => s.laneTotal || 0));
-  return { lanes, avg, laneCount: Math.max(hint, ...lanes.map((l) => l.laneId + 1)), recommend: recommend(lanes, hint), noLaneChange };
+  // 路肩：最近兩個偵測點有車在路肩上跑 → 目前開放（顯示為「路肩」車道；不列入建議）
+  const sh = segments.slice(0, 2).map((s) => s.shoulder).find(Boolean) || null;
+  return { lanes, avg, laneCount: Math.max(hint, ...lanes.map((l) => l.laneId + 1)), recommend: recommend(lanes, hint), noLaneChange, shoulder: sh ? Math.round(sh.speed) : null };
 }
 
 function recommend(lanes, hint) {

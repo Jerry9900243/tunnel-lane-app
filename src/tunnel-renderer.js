@@ -266,8 +266,17 @@ export class TunnelRenderer {
 
     }
 
+    // 開放中的路肩（最外側）：路面顏色較淺、地上漆「路肩」字樣，跟一般車道之間是白色實線
+    const shIdx = this.opts.shoulder ? n - 1 : -1;
+    if (shIdx >= 0) {
+      const lx = this.laneX(shIdx), hw = LANE_W / 2;
+      this.quad([lx - hw, 0.008, Z_NEAR], [lx + hw, 0.008, Z_NEAR], [lx + hw, 0.008, Z_FAR], [lx - hw, 0.008, Z_FAR], 'rgba(150,140,120,0.16)');
+      for (const z of [11, 34]) this.roadText('路肩', lx, z, 'rgba(250,250,245,0.85)');
+    }
+
     // 車道建議 / 等級染色
     for (let i = 0; i < n; i++) {
+      if (i === shIdx) continue;
       const lv = this.opts.levels(this.raw[i]);
       const lx = this.laneX(i);
       if (!this.opts.camera && lv) {
@@ -283,6 +292,8 @@ export class TunnelRenderer {
       const edge = i === 0 || i === n;
       if (edge) {
         this.line(x + (i === 0 ? -0.1 : 0.1), lineCol, 0.15, false);
+      } else if (i === shIdx) {
+        this.line(x, lineCol, 0.2, false); // 路肩線：白色實線
       } else if (this.opts.noLaneChange) {
         this.line(x - 0.12, lineCol, 0.12, false);
         this.line(x + 0.12, lineCol, 0.12, false);
@@ -681,6 +692,22 @@ export class TunnelRenderer {
     ctx.restore();
   }
 
+  // 地面上的字（例如「路肩」）：依透視壓扁
+  roadText(text, x, z, color) {
+    const { ctx } = this;
+    const [sx, sy] = this.P(x, 0, z);
+    const [ex] = this.P(x + LANE_W * 0.42, 0, z);
+    const size = Math.max(6, (ex - sx) * 0.95);
+    const [, sy2] = this.P(x, 0, z + 2.2);
+    const squash = Math.max(0.12, Math.min(1, (sy - sy2) / size));
+    ctx.save();
+    ctx.translate(sx, sy); ctx.scale(1, squash);
+    ctx.fillStyle = color; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+    ctx.font = `900 ${size}px system-ui, sans-serif`;
+    ctx.fillText(text, 0, 0);
+    ctx.restore();
+  }
+
   line(x, col, w, dashed) {
     if (!dashed) return this.quad([x - w / 2, 0.01, Z_NEAR], [x + w / 2, 0.01, Z_NEAR], [x + w / 2, 0.01, Z_FAR], [x - w / 2, 0.01, Z_FAR], col);
     for (let z = Z_NEAR - (Z_NEAR % 10); z < Z_FAR; z += 10) {
@@ -799,8 +826,9 @@ export class TunnelRenderer {
       ctx.fillStyle = '#fff'; ctx.font = `800 ${big}px system-ui, sans-serif`; ctx.fillText(label, startX, lineY);
       ctx.fillStyle = '#cbd5e1'; ctx.font = `500 ${small - 1}px system-ui, sans-serif`; ctx.fillText('km/h', startX + numW + 3, lineY);
       ctx.textAlign = 'center';
-      ctx.font = `700 ${small}px system-ui, sans-serif`; ctx.fillStyle = lv?.color || '#ccc';
-      ctx.fillText(lv?.label || '無資料', cx, y + bh - 7);
+      const isSh = this.opts.shoulder && i === n - 1;
+      ctx.font = `700 ${small}px system-ui, sans-serif`; ctx.fillStyle = isSh ? '#fbbf24' : lv?.color || '#ccc';
+      ctx.fillText(isSh ? '路肩開放' : lv?.label || '無資料', cx, y + bh - 7);
       if (rec) {
         ctx.fillStyle = '#22c55e'; roundRect(ctx, cx - 20, y - 17, 40, 17, 8); ctx.fill();
         ctx.fillStyle = '#04210f'; ctx.font = '800 11px system-ui, sans-serif'; ctx.fillText('建議', cx, y - 4.5);

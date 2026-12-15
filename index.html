@@ -119,6 +119,13 @@
       </div>
       <div class="st-result" id="incStatus"></div>
       <div class="inc-list" id="incList"></div>
+      <h3 class="sec">🛣 車道數／限速行車紀錄（協助核對）</h3>
+      <p class="sub">開車時每經過一個偵測器記一筆：道路、里程、偵測器回報的車道數與車道種類、路肩、限速與來源。開完一段路後按「複製紀錄」貼給開發者，就能逐段核對車道數是否跟現場一樣。</p>
+      <div class="st-actions">
+        <button class="secondary" id="laneLogCopy">複製紀錄</button>
+        <button class="secondary" id="laneLogClear">清除</button>
+      </div>
+      <div class="st-result" id="laneLogStatus"></div>
       <h3 class="sec">🛤 省道・快速公路（TDX）</h3>
       <label class="st-row"><input type="checkbox" id="stEnabled" /> 顯示省道・快速公路車道車速</label>
       <label class="st-label" for="stId">Client Id</label>

@@ -545,6 +545,23 @@ function initIncidents() {
   });
 }
 
+// 車道數／限速行車紀錄（車機畫面或背景語音記錄，存在同一個 App 的 localStorage）
+function initLaneLog() {
+  const read = () => { try { return JSON.parse(localStorage.getItem('lane-log') || '[]'); } catch { return []; } };
+  const status = () => { const n = read().length; $('#laneLogStatus').textContent = n ? `目前有 ${n} 筆紀錄（${read()[0].t} 起）` : '目前沒有紀錄（開車經過國道偵測器時會自動記錄）'; };
+  status();
+  $('#settingsBtn').addEventListener('click', status);
+  $('#laneLogCopy').addEventListener('click', async () => {
+    const log = read();
+    const short = (r) => r.replace('國道', '國').replace('號', '');
+    const text = `車道數／限速行車紀錄（${log.length} 筆）\n` + log.map((e) => `${e.t}｜${short(e.road)} ${e.dir === 'S' ? '南下/東向' : '北上/西向'} ${Number(e.km).toFixed(1)}K｜車道 ${e.lanes}（編號 ${e.ids}）${e.sh != null ? `｜路肩開放 ${e.sh}` : ''}｜限速 ${e.lim ?? '無'}${e.src ? `（${e.src}）` : ''}${e.layer ? `｜層 ${e.layer}` : ''}｜${e.vd}｜${e.info}`).join('\n');
+    try { await navigator.clipboard.writeText(text); $('#laneLogCopy').textContent = '✅ 已複製'; }
+    catch { $('#laneLogCopy').textContent = '❌ 無法複製'; }
+    setTimeout(() => { $('#laneLogCopy').textContent = '複製紀錄'; }, 2000);
+  });
+  $('#laneLogClear').addEventListener('click', () => { localStorage.removeItem('lane-log'); status(); });
+}
+
 // ── 車載模式（iPhone／網頁版）──
 // 在按下按鈕的「當下」解鎖語音、開螢幕常亮（iPhone 規定要在點擊時），再把車機畫面蓋在手機畫面上，
 // 車機畫面要說話時交給這個頁面唸 → 一進車載模式就自動有語音，不用再點一次
@@ -584,6 +601,7 @@ function initSettings() {
   }
   initAuto();
   initIncidents();
+  initLaneLog();
   $('#settingsBtn').addEventListener('click', openSettings);
   $('#stShow').addEventListener('change', (e) => { $('#stSecret').type = e.target.checked ? 'text' : 'password'; });
   const read = () => ({ enabled: $('#stEnabled').checked, clientId: $('#stId').value.trim(), clientSecret: $('#stSecret').value.trim() });
