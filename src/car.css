@@ -207,3 +207,32 @@ body.web.rot { --il: env(safe-area-inset-top, 0px); --ir: env(safe-area-inset-bo
 .ws-btn { display:inline-block; margin-top:18px; padding:14px 34px; border-radius:999px; background:#2563eb; font-weight:900; font-size:20px;
   box-shadow:0 0 0 0 #3b82f6aa; animation: wsPulse 1.6s ease-in-out infinite; }
 @keyframes wsPulse { 0%,100% { box-shadow:0 0 0 0 #3b82f688; } 50% { box-shadow:0 0 0 14px #3b82f600; } }
+
+/* ── iPhone 車載模式（方案 B）：右側 前方 10 公里路況條 ── */
+body.nomap #map, body.nomap .map-btns, body.nomap .gps-weak { display:none !important; }
+.strip { position:fixed; z-index:500; left:calc(var(--il) + var(--pw)); right:var(--ir); top:var(--it); bottom:var(--ib);
+  display:flex; flex-direction:column; background:#0b1220; border-left:1px solid var(--line); }
+.strip-head { display:flex; align-items:center; gap:12px; padding:8px 12px; border-bottom:1px solid var(--line); }
+.strip-head .spd { position:relative !important; transform:none !important; transition:none !important; z-index:auto; }
+.sh-text { display:flex; flex-direction:column; min-width:0; margin-left:auto; text-align:right; }
+.sh-text b { font-size:clamp(15px, 4vh, 20px); font-weight:900; }
+.sh-text span { font-size:clamp(12px, 3vh, 14px); color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.strip-body { position:relative; flex:1; min-height:0; margin:10px 12px 10px 8px; }
+.sb-empty { position:absolute; inset:0; display:grid; place-items:center; text-align:center; color:var(--muted); font-size:15px; line-height:1.6; padding:0 16px; }
+.sb-axis { position:absolute; left:0; width:34px; top:0; bottom:0; }
+.sb-axis i { position:absolute; left:0; right:6px; transform:translateY(50%); font-style:normal; text-align:right; font-size:11px; color:#64748b; }
+.sb-bar { position:absolute; left:40px; width:18px; top:0; bottom:0; border-radius:9px; background:#1e293b; overflow:hidden; }
+.sb-seg { position:absolute; left:0; right:0; }
+.sb-span { position:absolute; left:63px; width:6px; border-radius:3px; }
+.sb-span.tunnel { background:#94a3b8; }
+.sb-span.zone { background:#a855f7; left:71px; }
+.sb-dot { position:absolute; left:43px; width:12px; height:12px; margin-bottom:-6px; border-radius:50%; border:2px solid #0b1220; }
+.sb-ev { position:absolute; left:84px; right:0; transform:translateY(50%); display:flex; align-items:center; gap:6px; white-space:nowrap; overflow:hidden;
+  font-size:clamp(13px, 3.4vh, 16px); font-weight:700; transition: bottom .6s ease; }
+.sb-ev .d { flex-shrink:0; min-width:64px; padding:1px 6px; border-radius:6px; background:#1e293b; color:#e2e8f0; font-variant-numeric:tabular-nums; text-align:center; }
+.sb-ev .t { overflow:hidden; text-overflow:ellipsis; }
+.sb-ev.incident .d { background:#7f1d1d; } .sb-ev.slow .d { background:#78350f; } .sb-ev.zone .d { background:#581c87; } .sb-ev.tunnel .d { background:#334155; }
+.sb-me { position:absolute; left:36px; bottom:-14px; width:26px; text-align:center; font-size:16px; color:#38bdf8; filter: drop-shadow(0 0 4px #38bdf8); }
+
+/* 車載模式：提醒框放在時速錶下方（不要蓋住時速錶；也不蓋住路況條下方最近的事件） */
+body.nomap .alert { top:calc(var(--it) + var(--shh, 110px) + 6px) !important; }

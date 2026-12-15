@@ -13,6 +13,7 @@ import { SpeedLimits } from './speedlimit.js';
 import { isHazard } from './data/incidents.js';
 import { camsNear, liveSnapshot, liveSrc } from './cctv.js';
 import { initWebCarMode } from './carweb.js';
+import { SPEED_ZONES, zoneEnds, zoneApplies } from './data/speedzones.js';
 import { level, laneName, esc, tunnelById, roadDirLabel, getSection } from './shared.js';
 
 const N = window.LaneNative || null;
@@ -21,6 +22,8 @@ const MODE = params.get('mode') || 'car';
 const FORCE_DEMO = params.has('demo');
 // 從手機畫面「車載模式」開啟（嵌在手機頁面上）：語音交給手機頁面唸（它已經在點擊當下解鎖）
 const EMBED = params.has('embed') && window.parent !== window;
+// iPhone 車載模式：車上螢幕已經有 CarPlay 導航 → 右邊不放地圖，改放「前方 10 公里路況條」
+const NOMAP = (!N && MODE === 'car' && !params.has('map') && !params.has('nogps')) || params.has('strip');
 const REFRESH_MS = 60_000;
 const $ = (s) => document.querySelector(s);
 
@@ -256,6 +259,24 @@ const dirName = (d) => {
   return r ? roadDirLabel(r, d) : d === 'S' ? '南下・東向' : '北上・西向';
 };
 
+// iPhone 車載模式：右側路況條，把時速＋限速雙圓搬到右上角（固定大小，不做上下國道的移動動畫）
+function initStrip() {
+  document.body.classList.add('nomap');
+  $('#strip').hidden = false;
+  const b = $('#spdBadge');
+  $('#stripHead').prepend(b);
+  b.classList.add('fixed');
+  const sizeBadge = () => {
+    const h = $('#strip').clientHeight || window.innerHeight;
+    const d = Math.round(Math.max(56, Math.min(96, h * 0.19)));
+    b.style.setProperty('--d', `${d}px`); state.badgeD = d;
+    requestAnimationFrame(() => document.body.style.setProperty('--shh', `${$('#stripHead').offsetHeight}px`));
+  };
+  sizeBadge();
+  window.addEventListener('resize', sizeBadge);
+  window.addEventListener('carrotate', sizeBadge);
+}
+
 function initUi() {
   const canvasRenderer = L.canvas({ padding: 0.3, tolerance: 14 });
   const map = L.map('map', {
@@ -315,6 +336,7 @@ function initUi() {
     renderSharp(); state.setTiles();
   });
   renderSharp();
+  if (NOMAP) initStrip();
   setInterval(renderGpsWeak, 2000);
   window.addEventListener('resize', () => placeBadge());
   window.addEventListener('carrotate', () => { placeBadge(); state.renderer?.resize(); state.mapKey = ''; renderMap(); if (state.follow) followView(true); });
@@ -524,7 +546,7 @@ function showAlert({ title, body }) {
 // ── 地圖 ───────────────────────────────────────────
 function renderMap() {
   const tr = state.traffic, map = state.map;
-  if (!tr || !map) return;
+  if (!tr || !map || NOMAP) return;
   const z = map.getZoom();
   const w = z >= 15 ? 7 : z >= 13 ? 9 : z >= 11 ? 6 : 4;
   const op = z >= 15 ? 0.6 : 0.95;
@@ -625,7 +647,7 @@ function pick(spec) {
 
 function updateCarMarker() {
   const loc = state.loc, map = state.map;
-  if (!loc || !map) return;
+  if (!loc || !map || NOMAP) return;
   if (!state.carMarker) {
     const html = '<div class="car-pos"><svg viewBox="0 0 34 34"><circle cx="17" cy="17" r="15" fill="#1d4ed8" stroke="#fff" stroke-width="3"/><path d="M17 6 L25 25 L17 21 L9 25 Z" fill="#fff"/></svg></div>';
     state.carMarker = L.marker([loc.lat, loc.lon], { interactive: false, zIndexOffset: 1000, icon: L.divIcon({ className: '', html, iconSize: [34, 34], iconAnchor: [17, 17] }) }).addTo(map);
@@ -651,6 +673,13 @@ function syncAnim() { state.renderer?.pause(state.hiddenByNative || state.tab !=
 
 function renderPanel() {
   if (MODE !== 'car' || !$('#panel')) return;
+  if (NOMAP) {
+    renderStrip();
+    if (state.loc) updateBadge(false);
+    // 時速錶出現後重新量右上區塊高度（提醒框要放在它下面）
+    const shh = `${$('#stripHead').offsetHeight}px`;
+    if (state.shh !== shh) { state.shh = shh; document.body.style.setProperty('--shh', shh); }
+  }
   $('#backAuto').hidden = !state.manual;
   syncAnim();
   if (state.tab === 'main') { $('#viewMain').hidden = false; $('#viewList').hidden = true; renderMain(); }
@@ -858,7 +887,7 @@ function updateBadge(small) {
 // 位置只用 transform；大小以整個左側區塊計算（固定不變），不會因為下面元件出現／消失而跳動
 function placeBadge() {
   const b = $('#spdBadge'), vm = $('#viewMain'), wrap = $('.cv-wrap');
-  if (!b || b.hidden || !vm || vm.hidden) return;
+  if (!b || b.hidden || !vm || vm.hidden || NOMAP) return;
   const W = vm.clientWidth, H = vm.clientHeight;
   if (!W || !H) return;
   const D = Math.max(60, Math.round(Math.min(H * 0.55, (W - 28) / 2.12, 190)));
@@ -932,6 +961,80 @@ function openCamView(cam) {
   state.camViewT = setInterval(tick, 1000);
   tick();
   state.closeCamView = () => { clearInterval(state.camViewT); img.onerror = null; img.removeAttribute('src'); v.hidden = true; };
+}
+
+// ── 前方 10 公里路況條（iPhone 車載模式右側）──
+const STRIP_KM = 10;
+function renderStrip() {
+  const body = $('#stripBody');
+  const m = state.match, adv = state.adv, tr = state.traffic;
+  if (!m || !adv || !tr || !Number.isFinite(adv.curKm)) {
+    setText($('#stripTitle'), '前方 10 公里');
+    setText($('#stripSub'), state.loc ? '尚未行駛在國道／快速公路上' : '定位中…');
+    setHtml(body, `<div class="sb-empty">開上國道或快速公路後，這裡會顯示前方 10 公里的<br>車流快慢、🚇 隧道、📷 區間測速、🚨 事故與 ⚠ 降速點</div>`);
+    return;
+  }
+  const road = m.road, dir = m.dir, cur = adv.curKm;
+  const ahead = (km) => (dir === 'S' ? km - cur : cur - km);
+  const pct = (d) => `${((Math.max(0, Math.min(STRIP_KM, d)) / STRIP_KM) * 100).toFixed(2)}%`;
+  setText($('#stripTitle'), `${road.short} ${road.dirLabel?.[dir] || ''}・前方 ${STRIP_KM} 公里`);
+  setText($('#stripSub'), `目前 ${cur.toFixed(1)}K → ${(dir === 'S' ? cur + STRIP_KM : cur - STRIP_KM).toFixed(1)}K`);
+  let html = '<div class="sb-axis">' + [0, 2, 4, 6, 8, 10].map((k) => `<i style="bottom:${pct(k)}">${k ? `${k}` : '0'}</i>`).join('') + '</div>';
+  // 車速色帶
+  html += '<div class="sb-bar">';
+  const pts = road.dirs[dir].filter((p) => Number.isFinite(p.km));
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = ahead(pts[i].km), b = ahead(pts[i + 1].km);
+    if (b < 0 || a > STRIP_KM || Math.abs(b - a) > 6) continue;
+    const lo = Math.max(0, Math.min(a, b)), hi = Math.min(STRIP_KM, Math.max(a, b));
+    if (hi <= lo) continue;
+    html += `<div class="sb-seg" style="bottom:${pct(lo)};height:${(((hi - lo) / STRIP_KM) * 100).toFixed(2)}%;background:${level(pts[i].avg)?.color || '#475569'}"></div>`;
+  }
+  html += '</div>';
+  // 事件（隧道、區間測速、事故、降速點）
+  const evs = [];
+  for (const t of config.tunnels) {
+    if (t.road !== road.name) continue;
+    const en = ahead(dir === 'S' ? t.km[0] : t.km[1]), ex = ahead(dir === 'S' ? t.km[1] : t.km[0]);
+    if (ex <= 0 || en > STRIP_KM) continue;
+    const d = tr.tunnels?.[t.id]?.[dir];
+    const rec = d?.recommend?.laneId != null ? `・建議${laneName(d.recommend.laneId, d.laneCount).replace('車道', '')}` : '';
+    html += `<div class="sb-span tunnel" style="bottom:${pct(en)};height:${(((Math.min(STRIP_KM, ex) - Math.max(0, en)) / STRIP_KM) * 100).toFixed(2)}%"></div>`;
+    evs.push({ d: Math.max(0, en), cls: 'tunnel', text: `🚇 ${t.name}${t.noLaneChange ? '・禁止變換車道' : ''}${rec}`, inside: en <= 0 });
+  }
+  for (const z of SPEED_ZONES) {
+    if (!zoneApplies(z, road.name, dir)) continue;
+    const { entry, exit } = zoneEnds(z, dir);
+    const en = ahead(entry), ex = ahead(exit);
+    if (ex <= 0 || en > STRIP_KM) continue;
+    html += `<div class="sb-span zone" style="bottom:${pct(en)};height:${(((Math.min(STRIP_KM, ex) - Math.max(0, en)) / STRIP_KM) * 100).toFixed(2)}%"></div>`;
+    evs.push({ d: Math.max(0, en), cls: 'zone', text: `📷 區間測速・限速 ${z.limit}${en <= 0 ? `・剩 ${ex.toFixed(1)} 公里` : ''}`, inside: en <= 0 });
+  }
+  for (const e of tr.incidents || []) {
+    if (e.road !== road.name || e.group !== dir || !isHazard(e)) continue;
+    const d = Math.min(ahead(e.fromKm), ahead(e.toKm ?? e.fromKm));
+    if (d < -0.1 || d > STRIP_KM) continue;
+    const icon = /施工/.test(e.name + e.type) ? '🚧' : '🚨';
+    evs.push({ d: Math.max(0, d), cls: 'incident', text: `${icon} ${e.name || e.type}`, dot: '#ef4444' });
+  }
+  if (adv.slow && adv.slow.dist <= STRIP_KM) {
+    const sm = adv.slow.sum, ls = [...sm.lanes].sort((a, b) => a.avgSpeed - b.avgSpeed);
+    const nm = (id) => laneName(id, sm.laneCount).replace('車道', '');
+    evs.push({ d: adv.slow.dist, cls: 'slow', text: `⚠ ${nm(ls[0].laneId)}降到 ${ls[0].avgSpeed}・建議${nm(sm.recommend.laneId)}`, dot: '#f59e0b' });
+  }
+  // 標籤由近到遠排，太擠時往上推，避免重疊
+  evs.sort((a, b) => a.d - b.d);
+  let lastPos = -100;
+  for (const e of evs) {
+    const truePos = (e.d / STRIP_KM) * 100;
+    const pos = Math.max(truePos, lastPos + 11);
+    if (pos > 97) break;
+    lastPos = pos;
+    if (e.dot) html += `<div class="sb-dot" style="bottom:${truePos.toFixed(2)}%;background:${e.dot}"></div>`;
+    html += `<div class="sb-ev ${e.cls}" style="bottom:${pos.toFixed(2)}%"><span class="d">${e.inside ? '目前' : fmtAhead(e.d)}</span><span class="t">${esc(e.text)}</span></div>`;
+  }
+  html += '<div class="sb-me">▲</div>';
+  setHtml(body, html);
 }
 
 function nextTunnels(m, maxKm) {

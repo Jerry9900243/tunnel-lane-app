@@ -20,6 +20,11 @@
   </div>
   <div id="gpsWeak" class="gps-weak" hidden>📡 GPS 訊號弱・地圖暫停更新</div>
   <div id="alert" class="alert" hidden></div>
+  <!-- iPhone 車載模式右側：時速錶＋前方 10 公里路況條（CarPlay 已經在導航，不需要地圖） -->
+  <aside id="strip" class="strip" hidden>
+    <div class="strip-head" id="stripHead"><div class="sh-text"><b id="stripTitle">前方 10 公里</b><span id="stripSub"></span></div></div>
+    <div class="strip-body" id="stripBody"></div>
+  </aside>
   <!-- 前方降速／事件時彈出的監視器即時畫面（老電視開機／關機動畫，5 秒自動關閉） -->
   <div id="camPop" class="cam-pop" hidden>
     <div class="tv"><img id="camPopImg" alt="" /><div class="tv-cap" id="camPopCap"></div><div class="flash"></div></div>
