@@ -5,10 +5,15 @@
 
 const CELL = 0.02;                  // 一格約 2.2 km
 const MARGIN = 0.004;               // 每格多抓一圈，避免邊界找不到
+// 多個 Overpass 伺服器輪流試（其中一個掛掉／太忙時改用下一個）；上次成功的那台排第一
 const ENDPOINTS = [
   'https://overpass-api.de/api/interpreter',
+  'https://overpass.private.coffee/api/interpreter',
+  'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
+  'https://overpass.osm.jp/api/interpreter',
   'https://overpass.kumi.systems/api/interpreter',
 ];
+let preferred = null;
 const STORE_KEY = 'osm-limit-cells-v1';
 const STORE_MAX = 40;               // localStorage 最多存幾格
 const RETRY_MS = 60_000;
@@ -58,11 +63,18 @@ export class SpeedLimits {
     const s = ty * CELL - MARGIN, w = tx * CELL - MARGIN, n = (ty + 1) * CELL + MARGIN, e = (tx + 1) * CELL + MARGIN;
     const q = `[out:json][timeout:25];way["highway"]["maxspeed"](${s.toFixed(4)},${w.toFixed(4)},${n.toFixed(4)},${e.toFixed(4)});out tags geom;`;
     const p = (async () => {
-      for (const ep of ENDPOINTS) {
+      const order = preferred ? [preferred, ...ENDPOINTS.filter((e) => e !== preferred)] : ENDPOINTS;
+      for (const ep of order) {
         try {
-          const r = await fetch(`${ep}?data=${encodeURIComponent(q)}`);
-          if (!r.ok) continue;
-          const j = await r.json();
+          const r = await fetch(`${ep}?data=${encodeURIComponent(q)}`, { signal: AbortSignal.timeout(30000) });
+          if (!r.ok) { this.lastError = `${new URL(ep).host} HTTP ${r.status}`; continue; }
+          const text = await r.text();
+          // 伺服器出錯時常回 200 + HTML 錯誤頁（例如資料庫掛了），要確認真的是 JSON 資料
+          if (!text.trimStart().startsWith('{')) { this.lastError = `${new URL(ep).host} 回傳錯誤頁`; continue; }
+          const j = JSON.parse(text);
+          if (j.remark && /error|runtime/i.test(j.remark) && !(j.elements || []).length) { this.lastError = `${new URL(ep).host} ${j.remark.slice(0, 60)}`; continue; }
+          preferred = ep;
+          this.lastOk = Date.now(); this.lastError = null;
           const ways = [];
           for (const el of j.elements || []) {
             const t = el.tags || {};
@@ -77,7 +89,7 @@ export class SpeedLimits {
           this.cells.set(k, ways);
           this.save();
           return;
-        } catch { /* 換下一個伺服器 */ }
+        } catch (e) { this.lastError = `${new URL(ep).host} ${e?.name === 'TimeoutError' ? '逾時' : e?.message || e}`; }
       }
       this.failedAt.set(k, Date.now());
     })();

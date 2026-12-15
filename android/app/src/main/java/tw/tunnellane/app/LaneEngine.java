@@ -258,6 +258,8 @@ public class LaneEngine {
     }
 
     private static void applyHeaders(HttpURLConnection c, String json) {
+        // 清楚標示是這個 App 發出的請求（OpenStreetMap 等公開服務要求；Android 預設的 Dalvik 識別常被拒絕）
+        c.setRequestProperty("User-Agent", "TunnelLaneApp/1.0 (Android; github.com/Jerry9900243/tunnel-lane-app)");
         if (json == null || json.isEmpty()) return;
         try {
             JSONObject o = new JSONObject(json);
@@ -319,7 +321,7 @@ public class LaneEngine {
                     c.setConnectTimeout(4000);
                     c.setReadTimeout(5000);
                     c.setInstanceFollowRedirects(true);
-                    c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) LaneApp");
+                    c.setRequestProperty("User-Agent", "TunnelLaneApp/1.0 (Android; github.com/Jerry9900243/tunnel-lane-app)");
                     c.setUseCaches(false);
                     c.setRequestProperty("Cache-Control", "no-cache");
                     if (c.getResponseCode() < 400) {

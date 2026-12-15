@@ -680,6 +680,9 @@ function renderMain() {
       empty.hidden = true;
       wrap.classList.add('off', 'free');
       free.classList.add('show');
+      // 限速一直讀不到時，把原因顯示出來（方便回報）
+      const limErr = state.limit == null && limits.lastError && !limits.lastOk ? `<br><span style="color:#fbbf24">限速資料讀取失敗：${esc(limits.lastError)}</span>` : '';
+      setHtml(free, `目前不在國道／省道上・開上後自動顯示前方車道車速${limErr}`);
       // 版面（隧道提醒列、建議列）等雙圓動畫（0.8 秒）跑完、內容都透明了才收起 → 看不到任何跳動
       if (state.renderer || !recEl0.hidden || !ta0.hidden) {
         recEl0.classList.add('fade'); rowEl0.classList.add('fade'); ta0.classList.add('fade');
@@ -811,6 +814,14 @@ function updateBadge(small) {
   b.classList.toggle('nolim', lim == null);
   if (lim != null) { setText($('#limNum'), String(lim)); $('#spdLim').classList.toggle('w3', lim >= 100); }
   b.classList.toggle('over', lim != null && kmh != null && kmh > lim);
+  b.classList.toggle('g-near', lim != null && kmh != null && kmh <= lim && kmh > lim - 5);
+  b.classList.toggle('g-ok', lim != null && kmh != null && kmh <= lim - 5);
+  // 環形錶：0～160 km/h 對應 270°；光條長度＝車速、紅色刻痕＝限速位置
+  const pct = Math.max(0, Math.min(100, ((kmh ?? 0) / 160) * 100));
+  const fill = $('#gFill');
+  const dash = `${pct.toFixed(1)} 100`;
+  if (fill.style.strokeDasharray !== dash) fill.style.strokeDasharray = dash;
+  if (lim != null) $('#gLimit').style.transform = `rotate(${(-135 + (Math.min(160, lim) / 160) * 270).toFixed(1)}deg)`;
   if (first) {
     state.badgeSmall = small;
     b.classList.add('noanim');

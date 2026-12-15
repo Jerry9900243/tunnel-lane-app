@@ -50,7 +50,27 @@ async function init() {
   );
   document.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => closeModal(b.closest('.modal'))));
   document.querySelectorAll('.modal').forEach((m) => m.addEventListener('click', (e) => { if (e.target === m) closeModal(m); }));
-  $('#sheetHandle').addEventListener('click', () => { const sh = $('#sheet'); sh.classList.toggle('collapsed'); sh.scrollTop = 0; });
+  // 底部清單：收合時點任何地方都展開；把手點一下切換；往上滑展開、（捲到頂時）往下滑收合
+  const sheet = $('#sheet');
+  const setSheet = (collapsed) => {
+    sheet.classList.toggle('collapsed', collapsed);
+    sheet.scrollTop = 0;
+    $('#sheetHint').textContent = collapsed ? '▲ 展開清單' : '▼ 收合';
+  };
+  $('#sheetHandle').addEventListener('click', (e) => { e.stopPropagation(); setSheet(!sheet.classList.contains('collapsed')); });
+  sheet.addEventListener('click', (e) => {
+    if (!sheet.classList.contains('collapsed')) return;
+    e.preventDefault(); e.stopPropagation(); setSheet(false);   // 收合時點到裡面的按鈕也只是展開，不會誤觸
+  }, true);
+  let y0 = null;
+  sheet.addEventListener('touchstart', (e) => { y0 = e.touches[0].clientY; }, { passive: true });
+  sheet.addEventListener('touchend', (e) => {
+    if (y0 == null) return;
+    const dy = e.changedTouches[0].clientY - y0; y0 = null;
+    if (sheet.classList.contains('collapsed') && dy < -25) setSheet(false);
+    else if (!sheet.classList.contains('collapsed') && sheet.scrollTop <= 0 && dy > 45) setSheet(true);
+  }, { passive: true });
+  window.__setSheet = setSheet;
   $('#speakBtn').addEventListener('click', speak);
   $('#locateBtn').addEventListener('click', locateMe);
   initSettings();
@@ -388,7 +408,7 @@ function renderRoadChips() {
     const r = state.traffic.roads[el.dataset.road];
     const ll = [...r.dirs.S, ...r.dirs.N].filter((p) => Number.isFinite(p.lat)).map((p) => [p.lat, p.lon]);
     if (ll.length) state.map.fitBounds(L.latLngBounds(ll).pad(0.05), { paddingTopLeft: [0, 70], paddingBottomRight: [0, 60], maxZoom: 14 });
-    if (window.innerWidth < 900) $('#sheet').classList.add('collapsed');
+    if (window.innerWidth < 900) window.__setSheet(true);
   }));
 }
 
