@@ -12,6 +12,7 @@ import { matchRoad, aheadAdvice, Notifier, looksDriving, distKm, RoadLock, GpsFi
 import { SpeedLimits } from './speedlimit.js';
 import { isHazard } from './data/incidents.js';
 import { camsNear, liveSnapshot, liveSrc } from './cctv.js';
+import { initWebCarMode } from './carweb.js';
 import { level, laneName, esc, tunnelById, roadDirLabel, getSection } from './shared.js';
 
 const N = window.LaneNative || null;
@@ -159,9 +160,14 @@ async function init() {
   if (N) {
     const beat = () => localStorage.setItem('engine-alive', String(Date.now()));
     beat(); setInterval(beat, 10_000);
-  } else if (navigator.geolocation && !params.has('nogps')) {
-    // 瀏覽器預覽用
-    navigator.geolocation.watchPosition((p) => onLocation({ lat: p.coords.latitude, lon: p.coords.longitude, speed: p.coords.speed, heading: p.coords.heading, acc: p.coords.accuracy }), () => {}, { enableHighAccuracy: true });
+  } else {
+    // iPhone／瀏覽器：用手機 GPS
+    const startGps = () => {
+      if (!navigator.geolocation || params.has('nogps') || state.gpsWatch != null) return;
+      state.gpsWatch = navigator.geolocation.watchPosition((p) => onLocation({ lat: p.coords.latitude, lon: p.coords.longitude, speed: p.coords.speed, heading: p.coords.heading, acc: p.coords.accuracy }), () => {}, { enableHighAccuracy: true, maximumAge: 0 });
+    };
+    if (MODE === 'car' && !params.has('nostart') && !params.has('nogps')) initWebCarMode({ onStart: startGps, speak, getMap: () => state.map });
+    else startGps();
   }
   await refresh();
   setInterval(refresh, REFRESH_MS);
@@ -306,6 +312,7 @@ function initUi() {
   renderSharp();
   setInterval(renderGpsWeak, 2000);
   window.addEventListener('resize', () => placeBadge());
+  window.addEventListener('carrotate', () => { placeBadge(); state.renderer?.resize(); state.mapKey = ''; renderMap(); if (state.follow) followView(true); });
   renderNorth();
   renderVoice();
   renderPanel();
@@ -316,6 +323,7 @@ function initUi() {
 // 停超過 2.5 秒才歸零。第 2 下起在按鈕上顯示進度
 let tapCount = 0, tapLast = 0, tapLblTimer = 0;
 function tapMain(n) {
+  if (!N?.openYouTube) return; // iPhone／瀏覽器版沒有 YouTube
   const now = Date.now();
   if (now - tapLast > 2500) tapCount = 0;
   tapLast = now;

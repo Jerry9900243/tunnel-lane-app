@@ -190,3 +190,20 @@ body.night .leaflet-control-attribution a { color:#64748b; }
 .row-w { display:flex; gap:6px; }
 .row-w .row { flex:1; min-width:0; }
 .row-cam { flex-shrink:0; width:52px; border-radius:10px; background:#0c4a6e; border:2px solid #38bdf8; font-size:20px; }
+
+/* ── iPhone／瀏覽器車載模式 ── */
+#carRoot { position:fixed; inset:0; }
+/* 瀏海、底部橫條的安全邊距（橫放時瀏海在左或右） */
+body.web { --il: env(safe-area-inset-left, 0px); --ir: env(safe-area-inset-right, 0px); --it: env(safe-area-inset-top, 0px); --ib: env(safe-area-inset-bottom, 0px); }
+/* 手機直放（開了直向鎖定）：整個畫面順時針轉 90 度 → 手機往左橫放時剛好是正的 */
+body.rot #carRoot { inset:auto; top:0; left:100vw; width:100vh; height:100vw; transform-origin:0 0; transform:rotate(90deg); }
+body.web.rot { --il: env(safe-area-inset-top, 0px); --ir: env(safe-area-inset-bottom, 0px); --it: 0px; --ib: 0px; }
+.phone-btn { flex-shrink:0; height:38px; padding:0 10px; border-radius:10px; background:#1e293b; border:2px solid #475569; font-weight:800; font-size:14px; white-space:nowrap; }
+.web-start { position:fixed; inset:0; z-index:2000; display:grid; place-items:center; background:radial-gradient(circle at 50% 40%, #13213d, #05070c 70%); }
+.ws-card { text-align:center; padding:24px 28px; }
+.ws-icon { font-size:64px; filter: drop-shadow(0 6px 14px #000); }
+.ws-title { font-size:30px; font-weight:900; margin-top:6px; }
+.ws-sub { color:#94a3b8; margin-top:8px; line-height:1.6; font-size:15px; }
+.ws-btn { display:inline-block; margin-top:18px; padding:14px 34px; border-radius:999px; background:#2563eb; font-weight:900; font-size:20px;
+  box-shadow:0 0 0 0 #3b82f6aa; animation: wsPulse 1.6s ease-in-out infinite; }
+@keyframes wsPulse { 0%,100% { box-shadow:0 0 0 0 #3b82f688; } 50% { box-shadow:0 0 0 14px #3b82f600; } }

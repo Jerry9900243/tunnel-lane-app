@@ -2,10 +2,15 @@
 <html lang="zh-Hant">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="theme-color" content="#0b1220" />
+  <link rel="manifest" href="/manifest.webmanifest" />
   <title>車機・國道即時車道</title>
 </head>
 <body class="car night">
+<div id="carRoot">
   <div id="map"></div>
   <div class="map-btns">
     <button id="dirBtn" class="mbtn">南下</button>
@@ -32,6 +37,7 @@
         <div class="h-sub" id="hSub"></div>
       </div>
       <button id="backAuto" class="back" hidden>↩ 跟隨</button>
+      <button id="phoneBtn" class="phone-btn" hidden>📱 手機模式</button>
     </header>
     <section id="viewMain" class="view">
       <div class="cv-wrap"><canvas id="lanesCv"></canvas><div id="emptyMsg" class="empty" hidden></div></div>
@@ -61,6 +67,16 @@
       <button id="voiceBtn" class="voice">🔊</button>
     </nav>
   </aside>
+  <!-- iPhone 車載模式：開始畫面（點一下才能解鎖語音、開啟螢幕常亮） -->
+  <div id="webStart" class="web-start" hidden>
+    <div class="ws-card">
+      <div class="ws-icon">🚗</div>
+      <div class="ws-title">車載模式</div>
+      <div class="ws-sub">點一下開始・開啟語音提醒與螢幕常亮<br>請把手機橫放固定在支架上</div>
+      <div class="ws-btn">點一下開始</div>
+    </div>
+  </div>
+</div>
   <script type="module" src="/src/car.js"></script>
 </body>
 </html>

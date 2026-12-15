@@ -18,11 +18,17 @@ export function camsNear(tr, road, dir, km, radius = 1) {
     .sort((a, b) => Math.abs(a.km - km) - Math.abs(b.km - km));
 }
 
-/** 即時串流網址（車機走原生代理，不受 CORS / http 限制） */
+// 網頁版（iPhone 主畫面）：高公局的 http 監視器要經網站的 /cctv 中繼，不然 https 頁面會擋
+function webUrl(u) {
+  try { if (/(^|\.)freeway\.gov\.tw$/.test(new URL(u).hostname)) return `./cctv?url=${encodeURIComponent(u)}`; } catch { /* ignore */ }
+  return u;
+}
+
+/** 即時串流網址（車機走原生代理，網頁版走 /cctv 中繼） */
 export function liveSrc(cam) {
   const u = cam.streamUrl || cam.imageUrl;
   if (!u) return null;
-  return N ? `/__proxy?u=${encodeURIComponent(u)}&h=${encodeURIComponent('{}')}` : u;
+  return N ? `/__proxy?u=${encodeURIComponent(u)}&h=${encodeURIComponent('{}')}` : webUrl(u);
 }
 
 function rawSnap(url) {
@@ -80,13 +86,14 @@ function stats(src) {
  * 判斷：畫面不能是一整片同色（黑屏、灰屏）；兩張相隔 1.2 秒的畫面要有變化（維修中的固定告示圖會一模一樣）。
  */
 export async function liveSnapshot(cam) {
-  const url = cam.streamUrl || cam.imageUrl;
+  // 網頁版優先用單張快照圖（Safari 讀連續串流的第一格不穩定）
+  const url = N ? (cam.streamUrl || cam.imageUrl) : webUrl(cam.imageUrl || cam.streamUrl || '');
   if (!url) return null;
   const a = await rawSnap(url);
   if (!a) return null;
   const sa = await stats(a);
   if (!sa || sa.w < 120 || sa.std < 8) return null;
-  if (!sa.lum || !cam.streamUrl) return a; // 瀏覽器無法讀像素、或只有單張快照圖（本來就久久才更新）：不做比對
+  if (!sa.lum || !cam.streamUrl || (!N && cam.imageUrl)) return a; // 瀏覽器無法讀像素、或只有單張快照圖（本來就久久才更新）：不做比對
   await new Promise((r) => setTimeout(r, 1200));
   const b = await rawSnap(url);
   if (!b) return a;

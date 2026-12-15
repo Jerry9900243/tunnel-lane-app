@@ -482,6 +482,11 @@ function initIncidents() {
 }
 
 function initSettings() {
+  // 車載模式：iPhone／網頁版把手機當車機用（Android App 有 Android Auto，不顯示）
+  if (!isAndroidApp()) {
+    $('#carModeBtn').hidden = false;
+    $('#carModeBtn').addEventListener('click', () => { location.href = './car.html?mode=car'; });
+  }
   initAuto();
   initIncidents();
   $('#settingsBtn').addEventListener('click', openSettings);
