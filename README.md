@@ -18,7 +18,7 @@
 - Cloudflare → Workers & Pages → Create → Pages → 連接這個 GitHub repo
 - Build command：`npm run build`；Build output directory：`dist`
 - `functions/` 內的中繼程式會自動部署（代理高公局資料與 CCTV 串流，解決瀏覽器 CORS 問題）
-- **🚗 車載模式**：手機版右上角「車載模式」→ 點一下開始，手機變成跟 Android Auto 一樣的車機畫面（車道動畫、環形時速錶、3D 地圖、降速語音提醒、監視器彈出），螢幕保持常亮；手機直放（直向鎖定）會自動轉 90 度。點「📱 手機模式」回一般畫面。
+- **🚗 車載模式**：手機版右上角點「車載模式」，語音提醒與螢幕常亮自動開啟，手機變成跟 Android Auto 一樣的車機畫面（車道動畫、環形時速錶、3D 地圖、降速語音提醒、監視器彈出），螢幕保持常亮；手機直放（直向鎖定）會自動轉 90 度。點「📱 手機模式」回一般畫面。
   - iPhone 限制：畫面要開著、停在車載模式才會運作（網頁不能在背景定位）；沒有 YouTube。
 
 ### iPhone 原生 App 安裝方式（選用）

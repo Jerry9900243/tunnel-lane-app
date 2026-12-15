@@ -19,6 +19,8 @@ const N = window.LaneNative || null;
 const params = new URLSearchParams(location.search);
 const MODE = params.get('mode') || 'car';
 const FORCE_DEMO = params.has('demo');
+// 從手機畫面「車載模式」開啟（嵌在手機頁面上）：語音交給手機頁面唸（它已經在點擊當下解鎖）
+const EMBED = params.has('embed') && window.parent !== window;
 const REFRESH_MS = 60_000;
 const $ = (s) => document.querySelector(s);
 
@@ -157,16 +159,18 @@ function diagHtml() {
 // ── 初始化 ─────────────────────────────────────────
 async function init() {
   if (MODE === 'car') initUi();
-  if (N) {
+  if (N || EMBED) {
+    // 告訴手機頁面：車機畫面正在播報，手機那邊不要重複唸
     const beat = () => localStorage.setItem('engine-alive', String(Date.now()));
     beat(); setInterval(beat, 10_000);
-  } else {
+  }
+  if (!N) {
     // iPhone／瀏覽器：用手機 GPS
     const startGps = () => {
       if (!navigator.geolocation || params.has('nogps') || state.gpsWatch != null) return;
       state.gpsWatch = navigator.geolocation.watchPosition((p) => onLocation({ lat: p.coords.latitude, lon: p.coords.longitude, speed: p.coords.speed, heading: p.coords.heading, acc: p.coords.accuracy }), () => {}, { enableHighAccuracy: true, maximumAge: 0 });
     };
-    if (MODE === 'car' && !params.has('nostart') && !params.has('nogps')) initWebCarMode({ onStart: startGps, speak, getMap: () => state.map });
+    if (MODE === 'car' && !params.has('nostart') && !params.has('nogps')) initWebCarMode({ onStart: startGps, speak, getMap: () => state.map, embedded: EMBED });
     else startGps();
   }
   await refresh();
@@ -240,6 +244,7 @@ function evaluate() {
 
 function speak(text) {
   if (N) N.speak(text);
+  else if (EMBED && window.parent.__speak) window.parent.__speak(text);
   else if ('speechSynthesis' in window) {
     const u = new SpeechSynthesisUtterance(text); u.lang = 'zh-TW'; speechSynthesis.speak(u);
   }
@@ -827,8 +832,10 @@ function updateBadge(small) {
   // 環形錶：0～160 km/h 對應 270°；光條長度＝車速、紅色刻痕＝限速位置
   const pct = Math.max(0, Math.min(100, ((kmh ?? 0) / 160) * 100));
   const fill = $('#gFill');
-  const dash = `${pct.toFixed(1)} 100`;
+  // 間距用 101（避免在弧線尾端多出一個點）；0 km/h 時不畫光條（圓頭線條會留下一個點）
+  const dash = `${pct.toFixed(1)} 101`;
   if (fill.style.strokeDasharray !== dash) fill.style.strokeDasharray = dash;
+  fill.style.opacity = pct < 0.6 ? '0' : '1';
   if (lim != null) $('#gLimit').style.transform = `rotate(${(-135 + (Math.min(160, lim) / 160) * 270).toFixed(1)}deg)`;
   if (first) {
     state.badgeSmall = small;

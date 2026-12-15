@@ -10,6 +10,7 @@ import { getTdxSettings, saveTdxSettings, testTdx } from './data/tdx.js';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { matchRoad, aheadAdvice, Notifier, looksDriving, RoadLock, GpsFilter } from './driving.js';
 import { getIncidents } from './data/incidents.js';
+import { keepAwake, releaseAwake } from './carweb.js';
 const gpsFilter = new GpsFilter();
 const roadLock = new RoadLock();
 
@@ -481,11 +482,40 @@ function initIncidents() {
   });
 }
 
+// ── 車載模式（iPhone／網頁版）──
+// 在按下按鈕的「當下」解鎖語音、開螢幕常亮（iPhone 規定要在點擊時），再把車機畫面蓋在手機畫面上，
+// 車機畫面要說話時交給這個頁面唸 → 一進車載模式就自動有語音，不用再點一次
+function webSpeak(text) {
+  if (!('speechSynthesis' in window)) return;
+  const u = new SpeechSynthesisUtterance(text); u.lang = 'zh-TW';
+  speechSynthesis.speak(u);
+}
+function openCarMode() {
+  if (document.getElementById('carFrame')) return;
+  webSpeak('車載模式啟動');
+  keepAwake();
+  window.__speak = webSpeak;
+  const f = document.createElement('iframe');
+  f.id = 'carFrame';
+  f.src = './car.html?mode=car&embed=1';
+  f.setAttribute('allow', 'geolocation; screen-wake-lock; autoplay');
+  f.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;border:0;z-index:9999;background:#0b1220';
+  document.body.append(f);
+  document.documentElement.style.overflow = 'hidden';
+}
+window.__closeCarMode = () => {
+  document.getElementById('carFrame')?.remove();
+  document.documentElement.style.overflow = '';
+  releaseAwake();
+  speechSynthesis?.cancel?.();
+  localStorage.removeItem('engine-alive'); // 手機頁的提醒馬上恢復
+};
+
 function initSettings() {
   // 車載模式：iPhone／網頁版把手機當車機用（Android App 有 Android Auto，不顯示）
   if (!isAndroidApp()) {
     $('#carModeBtn').hidden = false;
-    $('#carModeBtn').addEventListener('click', () => { location.href = './car.html?mode=car'; });
+    $('#carModeBtn').addEventListener('click', openCarMode);
   }
   initAuto();
   initIncidents();
