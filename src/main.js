@@ -143,6 +143,8 @@ function initMap() {
   });
   state.map = map; window.__map = map;
   state.renderer = renderer;
+  // 診斷：網址加 ?debug 時，在畫面上顯示地圖狀態與錯誤（用來找 iPhone Safari 上的問題）
+  if (new URLSearchParams(location.search).has('debug')) initDebug(map, nlsc);
   state.roadLayer = L.layerGroup().addTo(map);
   state.tunnelLayer = L.layerGroup().addTo(map);
   state.camLayer = L.layerGroup().addTo(map);
@@ -150,6 +152,35 @@ function initMap() {
   map.on('moveend', () => state.traffic && renderCams());
   // 一開始顯示全台
   map.fitBounds([[21.9, 120.05], [25.3, 121.95]], { paddingTopLeft: [0, 70], paddingBottomRight: [0, window.innerWidth < 900 ? 200 : 0] });
+}
+
+function initDebug(map, base) {
+  const box = document.createElement('pre');
+  box.style.cssText = 'position:fixed;z-index:99999;left:6px;right:6px;top:120px;max-height:45vh;overflow:auto;margin:0;padding:8px;background:#000d;color:#a7f3d0;font:12px/1.45 ui-monospace,monospace;border-radius:8px;white-space:pre-wrap;pointer-events:none';
+  document.body.append(box);
+  const st = { tileOk: 0, tileErr: 0, lastTileErr: '', errors: [] };
+  const hook = (layer) => {
+    layer.on('tileload', () => st.tileOk++);
+    layer.on('tileerror', (e) => { st.tileErr++; st.lastTileErr = e?.tile?.src || ''; });
+  };
+  hook(base);
+  map.on('layeradd', (e) => { if (e.layer instanceof L.TileLayer && e.layer !== base) hook(e.layer); });
+  window.addEventListener('error', (e) => st.errors.push(`${e.message} @${(e.filename || '').split('/').pop()}:${e.lineno}`));
+  window.addEventListener('unhandledrejection', (e) => st.errors.push(`Promise: ${e.reason?.message || e.reason}`));
+  setInterval(() => {
+    const c = map.getCenter(), sz = map.getSize();
+    let lines = 0; state.roadLayer?.eachLayer(() => lines++);
+    const tr = state.traffic;
+    box.textContent = [
+      `UA: ${navigator.userAgent.slice(0, 90)}`,
+      `地圖尺寸 ${sz.x}×${sz.y}　縮放 ${map.getZoom().toFixed(1)}　中心 ${c.lat.toFixed(3)},${c.lng.toFixed(3)}`,
+      `圖磚 成功 ${st.tileOk}　失敗 ${st.tileErr}`,
+      st.lastTileErr ? `最後失敗圖磚 ${st.lastTileErr.slice(0, 90)}` : '',
+      `路況 ${tr ? `${tr.mode}・${Object.keys(tr.roads || {}).length} 條路・${(tr.cctvs || []).length} 監視器` : '未載入'}　畫出路段 ${lines}`,
+      `定位 ${state.pos ? `${state.pos.lat.toFixed(4)},${state.pos.lon.toFixed(4)}` : '無'}`,
+      st.errors.length ? `錯誤：\n${st.errors.slice(-6).join('\n')}` : '錯誤：無',
+    ].filter(Boolean).join('\n');
+  }, 1000);
 }
 
 function renderRoads() {
