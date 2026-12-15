@@ -62,17 +62,23 @@ export class SpeedLimits {
     const [ty, tx] = k.split('_').map(Number);
     const s = ty * CELL - MARGIN, w = tx * CELL - MARGIN, n = (ty + 1) * CELL + MARGIN, e = (tx + 1) * CELL + MARGIN;
     const q = `[out:json][timeout:25];way["highway"]["maxspeed"](${s.toFixed(4)},${w.toFixed(4)},${n.toFixed(4)},${e.toFixed(4)});out tags geom;`;
-    const p = (async () => {
+    // 一次只送一個請求（Overpass 每支手機只允許少量同時連線，同時送太多會被拒絕）
+    const run = async () => {
       const order = preferred ? [preferred, ...ENDPOINTS.filter((e) => e !== preferred)] : ENDPOINTS;
+      const errs = [];
       for (const ep of order) {
+        const host = new URL(ep).host.replace(/^overpass\./, '').replace(/^maps\./, '');
         try {
           const r = await fetch(`${ep}?data=${encodeURIComponent(q)}`, { signal: AbortSignal.timeout(30000) });
-          if (!r.ok) { this.lastError = `${new URL(ep).host} HTTP ${r.status}`; continue; }
           const text = await r.text();
-          // 伺服器出錯時常回 200 + HTML 錯誤頁（例如資料庫掛了），要確認真的是 JSON 資料
-          if (!text.trimStart().startsWith('{')) { this.lastError = `${new URL(ep).host} 回傳錯誤頁`; continue; }
+          // 伺服器出錯時常回 HTML 錯誤頁（例如太忙、資料庫掛了），要確認真的是 JSON 資料
+          if (!r.ok || !text.trimStart().startsWith('{')) {
+            const why = (text.match(/<strong[^>]*>Error<\/strong>:\s*([^<]{0,60})/i)?.[1] || text.match(/<title>([^<]{0,40})/i)?.[1] || '').trim();
+            errs.push(`${host} ${r.ok ? '錯誤頁' : `HTTP ${r.status}`}${why ? `（${why}）` : ''}`);
+            continue;
+          }
           const j = JSON.parse(text);
-          if (j.remark && /error|runtime/i.test(j.remark) && !(j.elements || []).length) { this.lastError = `${new URL(ep).host} ${j.remark.slice(0, 60)}`; continue; }
+          if (j.remark && /error|runtime/i.test(j.remark) && !(j.elements || []).length) { errs.push(`${host} ${j.remark.slice(0, 50)}`); continue; }
           preferred = ep;
           this.lastOk = Date.now(); this.lastError = null;
           const ways = [];
@@ -89,10 +95,12 @@ export class SpeedLimits {
           this.cells.set(k, ways);
           this.save();
           return;
-        } catch (e) { this.lastError = `${new URL(ep).host} ${e?.name === 'TimeoutError' ? '逾時' : e?.message || e}`; }
+        } catch (e) { errs.push(`${host} ${e?.name === 'TimeoutError' ? '逾時' : e?.name === 'TypeError' ? '連不上' : e?.message || e}`); }
       }
+      this.lastError = errs.join('；');
       this.failedAt.set(k, Date.now());
-    })();
+    };
+    const p = (this.queue = (this.queue || Promise.resolve()).then(run, run));
     this.loading.set(k, p);
     try { await p; } finally { this.loading.delete(k); }
   }
