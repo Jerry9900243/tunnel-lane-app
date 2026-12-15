@@ -213,8 +213,7 @@ body.nomap #map, body.nomap .map-btns, body.nomap .gps-weak { display:none !impo
 .strip { position:fixed; z-index:500; left:calc(var(--il) + var(--pw)); right:var(--ir); top:var(--it); bottom:var(--ib);
   display:flex; flex-direction:column; background:#0b1220; border-left:1px solid var(--line); }
 .strip-head { display:flex; align-items:center; gap:12px; padding:8px 12px; border-bottom:1px solid var(--line); }
-.strip-head .spd { position:relative !important; transform:none !important; transition:none !important; z-index:auto; }
-.sh-text { display:flex; flex-direction:column; min-width:0; margin-left:auto; text-align:right; }
+.sh-text { display:flex; flex-direction:column; min-width:0; }
 .sh-text b { font-size:clamp(15px, 4vh, 20px); font-weight:900; }
 .sh-text span { font-size:clamp(12px, 3vh, 14px); color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .strip-body { position:relative; flex:1; min-height:0; margin:10px 12px 10px 8px; }

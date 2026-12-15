@@ -259,22 +259,10 @@ const dirName = (d) => {
   return r ? roadDirLabel(r, d) : d === 'S' ? '南下・東向' : '北上・西向';
 };
 
-// iPhone 車載模式：右側路況條，把時速＋限速雙圓搬到右上角（固定大小，不做上下國道的移動動畫）
+// iPhone 車載模式：右側改放路況條（時速錶維持在左邊，跟 Android Auto 一樣：平面道路在中間、上國道縮到右上角）
 function initStrip() {
   document.body.classList.add('nomap');
   $('#strip').hidden = false;
-  const b = $('#spdBadge');
-  $('#stripHead').prepend(b);
-  b.classList.add('fixed');
-  const sizeBadge = () => {
-    const h = $('#strip').clientHeight || window.innerHeight;
-    const d = Math.round(Math.max(56, Math.min(96, h * 0.19)));
-    b.style.setProperty('--d', `${d}px`); state.badgeD = d;
-    requestAnimationFrame(() => document.body.style.setProperty('--shh', `${$('#stripHead').offsetHeight}px`));
-  };
-  sizeBadge();
-  window.addEventListener('resize', sizeBadge);
-  window.addEventListener('carrotate', sizeBadge);
 }
 
 function initUi() {
@@ -675,8 +663,7 @@ function renderPanel() {
   if (MODE !== 'car' || !$('#panel')) return;
   if (NOMAP) {
     renderStrip();
-    if (state.loc) updateBadge(false);
-    // 時速錶出現後重新量右上區塊高度（提醒框要放在它下面）
+    // 提醒框放在右側標題列下面
     const shh = `${$('#stripHead').offsetHeight}px`;
     if (state.shh !== shh) { state.shh = shh; document.body.style.setProperty('--shh', shh); }
   }
@@ -887,7 +874,7 @@ function updateBadge(small) {
 // 位置只用 transform；大小以整個左側區塊計算（固定不變），不會因為下面元件出現／消失而跳動
 function placeBadge() {
   const b = $('#spdBadge'), vm = $('#viewMain'), wrap = $('.cv-wrap');
-  if (!b || b.hidden || !vm || vm.hidden || NOMAP) return;
+  if (!b || b.hidden || !vm || vm.hidden) return;
   const W = vm.clientWidth, H = vm.clientHeight;
   if (!W || !H) return;
   const D = Math.max(60, Math.round(Math.min(H * 0.55, (W - 28) / 2.12, 190)));
