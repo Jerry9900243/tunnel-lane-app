@@ -222,6 +222,18 @@ window.__carFuel = (pct, km, low) => {
   state.fuel = { pct: pct >= 0 ? pct : null, km: km >= 0 ? km : null, low: !!low, t: Date.now() };
   renderFuel();
 };
+// 里程＋油量同一列：太擠時逐步精簡（先拿掉 0／1 標示 → 油量條變短 → 里程不顯示小數），保證不會碰在一起
+function fitCarData() {
+  const row = $('#carData'), ob = $('#odoBox'), fb = $('#fuelBox');
+  if (!row || ob.hidden || fb.hidden) { row?.classList.remove('c1', 'c2', 'c3'); return; }
+  const o = state.odo;
+  for (const lv of [0, 1, 2, 3]) {
+    row.classList.toggle('c1', lv >= 1); row.classList.toggle('c2', lv >= 2); row.classList.toggle('c3', lv >= 3);
+    if (o) setText($('#odoNum'), o.km.toLocaleString('en-US', { minimumFractionDigits: lv >= 3 ? 0 : 1, maximumFractionDigits: lv >= 3 ? 0 : 1 }));
+    if (row.scrollWidth <= row.clientWidth + 1 && ob.getBoundingClientRect().right + 14 <= fb.getBoundingClientRect().left) return;
+  }
+}
+window.addEventListener('resize', () => requestAnimationFrame(fitCarData));
 window.__carOdo = (km) => { state.odo = { km, t: Date.now() }; renderFuel(); };
 function renderFuel() {
   // 總里程（左下）
@@ -234,6 +246,7 @@ function renderFuel() {
       setText($('#odoNum'), o.km.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 }));
     }
   }
+  requestAnimationFrame(fitCarData);
   const box = $('#fuelBox');
   if (!box) return;
   const f = state.fuel;
@@ -1117,7 +1130,7 @@ function renderMain() {
       // 限速一直讀不到時，把原因顯示出來（方便回報）
       // 限速讀不到時不顯示錯誤（只在網址加 ?debug 時顯示，方便除錯）
       const limErr = params.has('debug') && state.limit == null && limits.lastError && !limits.lastOk ? `<br><span style="color:#fbbf24">限速資料讀取失敗：${esc(limits.lastError)}</span>` : '';
-      setHtml(free, `目前不在國道／省道上・開上後自動顯示前方車道車速${limErr}`);
+      setHtml(free, limErr ? limErr.replace(/^<br>/, '') : ''); // 平常不顯示說明文字（只在 ?debug 顯示限速錯誤）
       // 版面（隧道提醒列、建議列）等雙圓動畫（0.8 秒）跑完、內容都透明了才收起 → 看不到任何跳動
       if (state.renderer || !recEl0.hidden || !ta0.hidden) {
         recEl0.classList.add('fade'); rowEl0.classList.add('fade'); ta0.classList.add('fade');

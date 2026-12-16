@@ -306,3 +306,9 @@ body.nav-on .gps-weak { top:calc(var(--it) + 86px); }
 .car-data .fuel-box b { min-width:0; }
 /* 有車輛資訊時，底下那行灰色說明收起來（位置讓給里程與油量） */
 .free-msg.has-car { opacity:0 !important; }
+
+.car-data.c1 .fb-e, .car-data.c1 .fb-f { display:none; }
+.car-data.c2 .fb-bar { width:40px; background-size:40px 100%; }
+.car-data.c2 .fb-bar i { background-size:40px 100%; }
+.car-data.c2 .ob-lbl { display:none; }
+.car-data > .odo-box, .car-data > .fuel-box { flex-shrink:0; }
