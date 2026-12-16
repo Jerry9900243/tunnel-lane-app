@@ -184,7 +184,7 @@ window.__carSpeed = (v, status, note) => {
     if (!(prev === 1 && !ok && status === 3)) showAlert({ title: ok ? '🚗 車速來源：車輛' : '🚗 車速來源：GPS', body: msg });
     try { localStorage.setItem('car-speed-test', JSON.stringify({ ok, status, note: msg, at: new Date().toLocaleString('zh-TW', { hour12: false }) })); } catch { /* ignore */ }
   }
-  if (ok && MODE === 'car') updateBadge(state.badgeSmall);
+  if (ok && MODE === 'car') updateBadge(state.badgeSmall ?? !!state.match);
 };
 const carSpeedFresh = () => state.carSpd && performance.now() - state.carSpd.t < 2500;
 
@@ -1199,10 +1199,11 @@ function fadeShow(el) {
 
 function updateBadge(small) {
   const b = $('#spdBadge');
-  if (!state.loc) { b.hidden = true; return; }
+  // 有車輛車速時一律用車速（每秒更新 4 次，跟儀表一致；GPS 還沒定位、訊號弱、進隧道都照樣顯示）
+  const fromCar = carSpeedFresh();
+  if (!state.loc && !fromCar) { b.hidden = true; return; }
   const first = b.hidden;
   b.hidden = false;
-  const fromCar = carSpeedFresh();
   const ms = fromCar ? state.carSpd.v : state.loc.speed;
   const kmh = ms != null ? Math.round(ms * 3.6) : null;
   setText($('#spdNum'), kmh == null ? '–' : String(kmh));
