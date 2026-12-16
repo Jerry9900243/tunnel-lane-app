@@ -349,7 +349,10 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
             main.postDelayed(() -> { if (!carSpeedGot && carSpeedLastSent == 0) sendCarSpeed(-1f, -4, "車子沒有回應車速"); }, 10_000);
         } catch (SecurityException e) {
             carInfo = null;
-            sendCarSpeed(-1f, -2, "沒有讀取車速的權限");
+            boolean has = ContextCompat.checkSelfPermission(getCarContext(), CAR_SPEED_PERM) == android.content.pm.PackageManager.PERMISSION_GRANTED;
+            // 已經允許卻還是被拒絕 → 車機／Android Auto 不開放給這類 App
+            if (has) sendCarSpeed(-1f, -3, "已允許權限，但 Android Auto 拒絕提供車速（" + e.getMessage() + "）");
+            else sendCarSpeed(-1f, -2, "");
         } catch (Exception e) {
             carInfo = null;
             Log.w(TAG, "讀取車速失敗", e);
@@ -359,7 +362,7 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
 
     private void sendCarSpeed(float v, int status, String note) {
         if (engine == null) return;
-        String n = note.replace("\\", "").replace("'", "");
+        String n = note.replace("\\", "").replace("'", "").replace("\n", " ").replace("\r", " ");
         engine.eval("window.__carSpeed&&window.__carSpeed(" + v + "," + status + ",'" + n + "')");
     }
 

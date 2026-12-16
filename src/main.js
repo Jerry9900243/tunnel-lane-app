@@ -492,6 +492,7 @@ async function renderAutoStatus() {
     ['bluetooth', st.bluetooth, '附近裝置／藍牙（偵測接上車子）'],
     ['notify', st.notify, '通知權限'],
     ['battery', st.battery, '電池「不受限制」（避免被系統關掉）'],
+    ...(st.carSpeed === undefined ? [] : [['carSpeed', st.carSpeed, '車輛資訊（讀取車子的車速，隧道裡也準）']]),
   ];
   $('#aaList').innerHTML = items.map(([k, ok, label]) =>
     `<div class="aa-item ${ok ? 'ok' : ''}"><span>${ok ? '✅' : '⚠️'} ${label}</span>${ok ? '' : `<button data-perm="${k}">${k === 'bgLocation' || k === 'battery' ? '去設定' : '允許'}</button>`}</div>`).join('');

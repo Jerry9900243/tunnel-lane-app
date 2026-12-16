@@ -171,7 +171,7 @@ function diagHtml() {
 
 // ── 車輛車速（Android Auto 車機提供，有些車沒有）──
 // 有車速時：時速錶用車子的速度（跟儀表一致），定位的速度也換成車速（隧道裡 GPS 斷了也有）
-const CAR_SPD_MSG = { 2: '這台車沒有提供車速給 Android Auto', 3: '車速暫時無法取得', 0: '車速狀態未知', '-1': '車機的 Android Auto 版本太舊', '-2': '沒有讀取車速的權限', '-3': '讀取車速失敗', '-4': '車子沒有回應車速' };
+const CAR_SPD_MSG = { 2: '這台車沒有提供車速給 Android Auto', 3: '車速暫時無法取得', 0: '車速狀態未知', '-1': '車機的 Android Auto 版本太舊', '-2': '還沒允許「車輛資訊」權限（手機 App ⚙ 設定 → Android Auto → 按「允許」，再重新開車機畫面）', '-3': '讀取車速失敗', '-4': '車子沒有回應車速' };
 window.__carSpeed = (v, status, note) => {
   const ok = status === 1 && v >= 0;
   if (ok) state.carSpd = { v, t: performance.now() };
