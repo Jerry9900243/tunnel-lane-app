@@ -276,11 +276,16 @@ export function summarizeLanes(segments) {
 
 /** 車道平均 + 建議車道 */
 export function summarize(segments, laneHint = 2, noLaneChange = false) {
-  const { lanes, avg } = summarizeLanes(segments);
-  const hint = Math.max(laneHint, ...segments.map((s) => s.laneTotal || 0));
+  // 車道數：取「目前位置最近 3 個偵測點」車道數的中位數
+  // （以前取前方 5 公里內最多的那個 → 交流道附近加速車道、或一支偵測器同時量到兩層道路時，會多算成 5～6 線）
+  const near = segments.slice(0, 3).map((s) => s.laneTotal || 0).filter((n) => n > 0).sort((a, b) => a - b);
+  const hint = Math.max(laneHint, near.length ? near[Math.floor((near.length - 1) / 2)] : 0);
+  const all = summarizeLanes(segments);
+  const lanes = all.lanes.filter((l) => l.laneId < hint);
+  const avg = lanes.length ? Math.round(lanes.reduce((s, l) => s + l.avgSpeed, 0) / lanes.length) : all.avg;
   // 路肩：最近兩個偵測點有車在路肩上跑 → 目前開放（顯示為「路肩」車道；不列入建議）
   const sh = segments.slice(0, 2).map((s) => s.shoulder).find(Boolean) || null;
-  return { lanes, avg, laneCount: Math.max(hint, ...lanes.map((l) => l.laneId + 1)), recommend: recommend(lanes, hint), noLaneChange, shoulder: sh ? Math.round(sh.speed) : null };
+  return { lanes, avg, laneCount: hint, recommend: recommend(lanes, hint), noLaneChange, shoulder: sh ? Math.round(sh.speed) : null };
 }
 
 function recommend(lanes, hint) {

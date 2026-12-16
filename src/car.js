@@ -882,7 +882,8 @@ function renderMain() {
       wrap.classList.add('off', 'free');
       free.classList.add('show');
       // 限速一直讀不到時，把原因顯示出來（方便回報）
-      const limErr = state.limit == null && limits.lastError && !limits.lastOk ? `<br><span style="color:#fbbf24">限速資料讀取失敗：${esc(limits.lastError)}</span>` : '';
+      // 限速讀不到時不顯示錯誤（只在網址加 ?debug 時顯示，方便除錯）
+      const limErr = params.has('debug') && state.limit == null && limits.lastError && !limits.lastOk ? `<br><span style="color:#fbbf24">限速資料讀取失敗：${esc(limits.lastError)}</span>` : '';
       setHtml(free, `目前不在國道／省道上・開上後自動顯示前方車道車速${limErr}`);
       // 版面（隧道提醒列、建議列）等雙圓動畫（0.8 秒）跑完、內容都透明了才收起 → 看不到任何跳動
       if (state.renderer || !recEl0.hidden || !ta0.hidden) {
