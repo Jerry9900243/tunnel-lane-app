@@ -10,6 +10,7 @@ import { TunnelRenderer } from './tunnel-renderer.js';
 import { config, getTraffic } from './data/index.js';
 import { matchRoad, matchOnRoad, aheadAdvice, Notifier, looksDriving, distKm, RoadLock, GpsFilter, LevelTracker, estimateKm } from './driving.js';
 import { sectionLimit } from './data/freeway.js';
+import { shoulderAt, shoulderAsLane } from './data/shoulders.js';
 import { fetchRoute, Navigator, getPlaces, PLACE_NAMES, saveActive, loadActive, fmtDist, navRoadFor } from './nav.js';
 import { SpeedLimits } from './speedlimit.js';
 import { isHazard } from './data/incidents.js';
@@ -1184,11 +1185,18 @@ function renderMain() {
   const p0 = sec.segments?.[0];
   const speeds = Array.from({ length: n }, (_, i) => (i >= thr ? p0?.lanes.find((l) => l.laneId === i)?.speed ?? null : lanes.find((l) => l.laneId === i)?.avgSpeed ?? null)).map((v) => (v == null ? null : Math.round(v)));
   const rec = sec.sum.recommend;
-  // 路肩開放中（有車在路肩上跑）：畫成最外側一條「路肩」車道
-  const sh = sec.openRoad ? sec.sum.shoulder ?? null : null;
-  const lanesAll = sh != null ? [...speeds, sh] : speeds;
+  // 路肩：依高公局開放路肩時段表（開放＝畫成路肩車道、有車速；不在時段內＝整條淡紅色、不能走），
+  //      不在表內但偵測器量到路肩有車在跑也算開放
+  const shKm = !state.manual && state.adv ? state.adv.curKm : p0?.km;
+  const shRoad = spec.kind === 'road' ? spec.road : null, shDir = spec.dir || state.dir;
+  const sched = sec.openRoad && shRoad ? shoulderAt(shRoad, shDir, shKm) : null;
+  const asLane = sec.openRoad && shRoad ? shoulderAsLane(shRoad, shDir, shKm) : null;
+  const vdSh = sec.openRoad ? sec.sum.shoulder ?? null : null;
+  const shState = sched ? (sched.open ? 'open' : 'closed') : asLane ? (vdSh != null ? 'open' : 'closed') : vdSh != null ? 'open' : null;
+  const sh = shState === 'open' ? vdSh : null;
+  const lanesAll = shState ? [...speeds, sh] : speeds;
   // 沿路前進時偵測點會一直換，不要因此重建動畫（會閃一下、也耗效能）
-  const key = `${spec.kind}|${spec.kind === 'tunnel' ? spec.id : spec.road}|${spec.dir}|${n}|${sh != null}|${aux ? `${aux.from}${aux.kind}` : ''}|${sec.openRoad}|${sec.noLaneChange}`;
+  const key = `${spec.kind}|${spec.kind === 'tunnel' ? spec.id : spec.road}|${spec.dir}|${n}|${shState}|${aux ? `${aux.from}${aux.kind}` : ''}|${sec.openRoad}|${sec.noLaneChange}`;
   // 從平面道路剛上來：先讓雙圓縮到右上角，再建立車道動畫
   // （其餘文字內容照常填好，只有車道動畫延後建立）
   if ((key !== state.rendererKey || !state.renderer) && wrap.classList.contains('off') && !state.rendererPending && !state.rendererGo) {
@@ -1202,7 +1210,7 @@ function renderMain() {
   if (state.rendererPending) { /* 等雙圓動畫跑完 */ }
   else if (key !== state.rendererKey || !state.renderer) {
     state.renderer?.stop();
-    state.renderer = new TunnelRenderer($('#lanesCv'), { lanes: lanesAll, shoulder: sh != null, aux, levels: level, noLaneChange: sec.noLaneChange, recommendLane: rec?.laneId ?? null, openRoad: sec.openRoad, scene, maxFps: 30 });
+    state.renderer = new TunnelRenderer($('#lanesCv'), { lanes: lanesAll, shoulder: !!shState, shoulderClosed: shState === 'closed', aux, levels: level, noLaneChange: sec.noLaneChange, recommendLane: rec?.laneId ?? null, openRoad: sec.openRoad, scene, maxFps: 30 });
     syncAnim();
     state.renderer.start();
     state.rendererKey = key;
@@ -1222,7 +1230,7 @@ function renderMain() {
   row.classList.toggle('has-rec', recId != null);
   const AUX_NAME = { exit: '↘ 出口', merge: '↗ 加速', aux: '輔助' };
   // 格子超過 4 個時名稱縮短（「內側車道」→「內側」）
-  const tiles = thr + (aux ? 1 : 0) + (sh != null ? 1 : 0);
+  const tiles = thr + (aux ? 1 : 0) + (shState ? 1 : 0);
   const ln = (i) => (tiles > 4 ? laneName(i, thr).replace('車道', '') : laneName(i, thr));
   setHtml(row, speeds.map((s, i) => {
     const lv = level(s);
@@ -1235,7 +1243,8 @@ function renderMain() {
     }
     const isRec = recId === i;
     return `<div class="lane ${isRec ? 'rec-l' : ''}" style="--c:${lv?.color || '#64748b'}"><div class="n">${isRec ? `⬆ ${ln(i)}` : ln(i)}</div><div class="s">${s ?? '–'}<small> ${isRec ? '建議' : lv?.label || ''}</small></div></div>`;
-  }).join('') + (sh != null ? `<div class="lane shoulder"><div class="n">${tiles > 4 ? '路肩' : '路肩開放'}</div><div class="s">${sh}<small> 路肩</small></div></div>` : ''));
+  }).join('') + (shState === 'open' ? `<div class="lane shoulder"><div class="n">${tiles > 4 ? '路肩' : '路肩開放'}</div><div class="s">${sh ?? '–'}<small> 路肩</small></div></div>`
+    : shState === 'closed' ? '<div class="lane shoulder closed"></div>' : ''));
 
   // ── 副圖電子看板（左邊，取代原本的提醒列）：前方門架看板 ＞ 區間測速 ＞ 事故 ＞ 降速 ＞ 隧道禁止變換車道 ＞ 3 公里內的隧道
   //    有內容時取代綠色「建議」列（下排車道格子仍有黃色建議）；沒有就顯示建議列

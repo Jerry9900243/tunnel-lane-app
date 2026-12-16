@@ -338,3 +338,6 @@ body:not(.nomap) .cms-sign { display:none; }
 .nb-tx span { font-size:clamp(12px, 3.4vh, 16px); }
 .nb-side { font-size:clamp(10px, 2.7vh, 13px); gap:3px; }
 .nb-side button { height:26px; padding:0 8px; font-size:12px; }
+
+/* 路肩不在開放時段：整格淡紅色、不寫字 */
+.lane.shoulder.closed { background:rgba(239,68,68,.28); border-left:4px solid #f1f5f9; border-bottom-color:rgba(239,68,68,.6); min-height:48px; }

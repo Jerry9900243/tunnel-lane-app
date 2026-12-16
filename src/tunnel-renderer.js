@@ -163,8 +163,9 @@ export class TunnelRenderer {
     const all = [];
     this.cars.forEach((list, i) => list.forEach((c) => all.push([i, c])));
     all.sort((a, b) => b[1].z - a[1].z);
+    const shClosed = this.opts.shoulder && this.opts.shoulderClosed ? this.speeds.length - 1 : -1;
     for (const [i, car] of all) {
-      if (car.z < Z_NEAR + 1 || car.z > Z_FAR) continue;
+      if (car.z < Z_NEAR + 1 || car.z > Z_FAR || i === shClosed) continue;
       this.drawCar(this.laneX(i) + car.jitter, car);
     }
 
@@ -270,8 +271,13 @@ export class TunnelRenderer {
     const shIdx = this.opts.shoulder ? n - 1 : -1;
     if (shIdx >= 0) {
       const lx = this.laneX(shIdx), hw = LANE_W / 2;
-      this.quad([lx - hw, 0.008, Z_NEAR], [lx + hw, 0.008, Z_NEAR], [lx + hw, 0.008, Z_FAR], [lx - hw, 0.008, Z_FAR], 'rgba(150,140,120,0.16)');
-      for (const z of [11, 34]) this.roadText('路肩', lx, z, 'rgba(250,250,245,0.85)');
+      if (this.opts.shoulderClosed) {
+        // 不在開放時段：整條淡紅色鋪滿（禁止行駛，不寫字）
+        this.quad([lx - hw + 0.12, 0.009, Z_NEAR], [lx + hw, 0.009, Z_NEAR], [lx + hw, 0.009, Z_FAR], [lx - hw + 0.12, 0.009, Z_FAR], 'rgba(239,68,68,0.30)');
+      } else {
+        this.quad([lx - hw, 0.008, Z_NEAR], [lx + hw, 0.008, Z_NEAR], [lx + hw, 0.008, Z_FAR], [lx - hw, 0.008, Z_FAR], 'rgba(150,140,120,0.16)');
+        for (const z of [11, 34]) this.roadText('路肩', lx, z, 'rgba(250,250,245,0.85)');
+      }
     }
 
     // 出口／加速車道（外側多出來的）：綠色淡底、地面斜箭頭＋「出口」字、遠處分岔的槽化線、上方綠色出口標誌
@@ -306,7 +312,8 @@ export class TunnelRenderer {
       if (edge) {
         this.line(x + (i === 0 ? -0.1 : 0.1), lineCol, 0.15, false);
       } else if (i === shIdx) {
-        this.line(x, lineCol, 0.2, false); // 路肩線：白色實線
+        // 路肩左側線：跟真的一樣是連續白色實線（路面邊線約 15 公分，比車道虛線寬、不中斷）
+        this.line(x + 0.02, lineCol, 0.17, false);
       } else if (aux && i === aux.from) {
         this.line(x, lineCol, 0.45, true); // 出口車道分隔線：粗虛線
       } else if (this.opts.noLaneChange) {
@@ -937,6 +944,12 @@ export class TunnelRenderer {
       const lv = this.opts.levels(this.raw[i]);
       const cx = xs[i], x = cx - bw / 2;
       const rec = this.opts.recommendLane === i;
+      if (this.opts.shoulder && this.opts.shoulderClosed && i === n - 1) {
+        // 路肩沒開放：淡紅色框，不寫字
+        ctx.fillStyle = 'rgba(239,68,68,0.30)'; roundRect(ctx, x, y, bw, bh, 9); ctx.fill();
+        ctx.strokeStyle = 'rgba(239,68,68,0.7)'; ctx.lineWidth = 2; roundRect(ctx, x, y, bw, bh, 9); ctx.stroke();
+        continue;
+      }
       const label = this.raw[i] == null ? '—' : `${Math.round(this.raw[i])}`;
       ctx.fillStyle = 'rgba(10,12,16,0.8)';
       roundRect(ctx, x, y, bw, bh, 9); ctx.fill();

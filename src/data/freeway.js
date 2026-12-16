@@ -4,6 +4,7 @@
 import { XMLParser } from 'fast-xml-parser';
 import { Capacitor } from '@capacitor/core';
 import { TUNNELS } from './tunnels.js';
+import { shoulderAsLane } from './shoulders.js';
 
 const BASE = Capacitor.isNativePlatform()
   ? 'https://tisvcloud.freeway.gov.tw/history/motc20'
@@ -270,6 +271,17 @@ function mergePoints(list) {
   return out;
 }
 
+/** 實地確認「偵測器把路肩算成車道」的路段：第 main 號車道（由 0 起算）當成路肩，不算一般車道 */
+function laneToShoulder(p, road, g) {
+  const cfg = shoulderAsLane(road, g, p.km);
+  if (!cfg || !(p.laneTotal > cfg.main)) return;
+  const sl = p.lanes.find((l) => l.laneId === cfg.main);
+  if (sl && sl.speed > 0 && sl.volume >= 1 && !p.shoulder) p.shoulder = { speed: sl.speed, volume: sl.volume };
+  p.lanes = p.lanes.filter((l) => l.laneId < cfg.main);
+  p.laneTotal = cfg.main;
+  p.avg = summarizeLanes([p]).avg;
+}
+
 /**
  * 出口／加速車道：交流道附近偵測器的車道數比前後一般路段多（例如平常 4 線，出口前多 2 條往匝道的車道）
  * → 外側多出來的那幾條標成「出口車道」（前方 2 公里內有交流道）、「加速車道」（剛過交流道）或「輔助車道」，
@@ -306,6 +318,7 @@ export function buildResult(points, cctvs, updatedAt, sections = [], cms = []) {
     const fin = (x) => (Number.isFinite(x) ? x : 1e9);
     r.dirs.S = mergePoints(r.dirs.S.sort((a, b) => fin(a.km) - fin(b.km)));
     r.dirs.N = mergePoints(r.dirs.N.sort((a, b) => fin(b.km) - fin(a.km)));
+    for (const g of ['S', 'N']) for (const p of r.dirs[g]) laneToShoulder(p, r.name, g);
     if (r.kind === 'freeway') for (const g of ['S', 'N']) annotateAux(r.dirs[g], g, sections.filter((x) => x.road === r.name && x.dir === g));
   }
 
