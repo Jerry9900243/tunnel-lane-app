@@ -357,6 +357,7 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
                 }
             };
             carInfo.addSpeedListener(ContextCompat.getMainExecutor(getCarContext()), speedListener);
+            startFuel();
             main.postDelayed(() -> { if (!carSpeedGot && carSpeedLastSent == 0) sendCarSpeed(-1f, -4, "車子沒有回應車速"); }, 10_000);
         } catch (SecurityException e) {
             carInfo = null;
@@ -490,7 +491,30 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
         engine.eval("window.__carInfoTest&&window.__carInfoTest(" + r.toString() + ")");
     }
 
+    // ── 油量／續航（有提供的車才有）：變動或每 30 秒送一次 → window.__carFuel(百分比, 續航公里, 是否低油量)；-1 = 沒有
+    private OnCarDataAvailableListener<EnergyLevel> fuelListener;
+    private String fuelLast = "";
+    private long fuelSentAt;
+
+    private void startFuel() {
+        if (carInfo == null || fuelListener != null) return;
+        fuelListener = lv -> {
+            float pct = ok(lv.getFuelPercent()) ? lv.getFuelPercent().getValue() : -1f;
+            float km = ok(lv.getRangeRemainingMeters()) ? lv.getRangeRemainingMeters().getValue() / 1000f : -1f;
+            boolean low = ok(lv.getEnergyIsLow()) && Boolean.TRUE.equals(lv.getEnergyIsLow().getValue());
+            String key = Math.round(pct) + "|" + Math.round(km) + "|" + low;
+            long now = SystemClock.elapsedRealtime();
+            if (key.equals(fuelLast) && now - fuelSentAt < 30_000) return;
+            fuelLast = key; fuelSentAt = now;
+            if (engine != null) engine.eval("window.__carFuel&&window.__carFuel(" + pct + "," + km + "," + low + ")");
+        };
+        try { carInfo.addEnergyLevelListener(ContextCompat.getMainExecutor(getCarContext()), fuelListener); }
+        catch (Exception e) { fuelListener = null; Log.w(TAG, "油量讀不到", e); }
+    }
+
     private void stopCarSpeed() {
+        try { if (carInfo != null && fuelListener != null) carInfo.removeEnergyLevelListener(fuelListener); } catch (Exception ignored) { }
+        fuelListener = null; fuelLast = "";
         try { if (carInfo != null && speedListener != null) carInfo.removeSpeedListener(speedListener); } catch (Exception ignored) { }
         carInfo = null; speedListener = null; carSpeedLastSent = 0;
     }

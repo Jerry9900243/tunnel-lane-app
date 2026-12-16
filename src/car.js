@@ -217,6 +217,26 @@ window.__carInfoTest = (r) => {
     }
   } catch { /* ignore */ }
 };
+// 油量／續航（Android Auto 車機提供）：-1 = 車子沒給
+window.__carFuel = (pct, km, low) => {
+  state.fuel = { pct: pct >= 0 ? pct : null, km: km >= 0 ? km : null, low: !!low, t: Date.now() };
+  renderFuel();
+};
+function renderFuel() {
+  const box = $('#fuelBox');
+  if (!box) return;
+  const f = state.fuel;
+  const has = f && Date.now() - f.t < 10 * 60e3 && (f.pct != null || f.km != null);
+  box.hidden = !has;
+  if (!has) return;
+  box.classList.toggle('show', $('#freeMsg')?.classList.contains('show'));
+  box.classList.toggle('low', f.low || (f.pct != null && f.pct < 12));
+  setText($('#fuelRange'), f.km != null ? `${Math.round(f.km)} km` : `${Math.round(f.pct)}%`);
+  const w = `${Math.max(0, Math.min(100, f.pct ?? 0)).toFixed(0)}%`;
+  const fill = $('#fuelFill');
+  if (fill.style.width !== w) fill.style.width = w;
+  box.querySelector('.fb-bar').hidden = f.pct == null;
+}
 const carSpeedFresh = () => state.carSpd && performance.now() - state.carSpd.t < 2500;
 
 // ── 初始化 ─────────────────────────────────────────
@@ -1081,6 +1101,7 @@ function renderMain() {
       empty.hidden = true;
       wrap.classList.add('off', 'free');
       free.classList.add('show');
+      renderFuel();
       // 限速一直讀不到時，把原因顯示出來（方便回報）
       // 限速讀不到時不顯示錯誤（只在網址加 ?debug 時顯示，方便除錯）
       const limErr = params.has('debug') && state.limit == null && limits.lastError && !limits.lastOk ? `<br><span style="color:#fbbf24">限速資料讀取失敗：${esc(limits.lastError)}</span>` : '';
@@ -1109,6 +1130,7 @@ function renderMain() {
   empty.hidden = true;
   free.classList.remove('show');
   wrap.classList.remove('free');
+  renderFuel();
   fadeShow(recEl0); fadeShow(rowEl0);
   const { lanes } = sec.sum;
   const n = sec.sum.laneCount || Math.max(2, ...lanes.map((l) => l.laneId + 1));

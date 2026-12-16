@@ -65,3 +65,46 @@ Set `VITE_CONFIG_NATIVE_IGNORE_WARNING=true` to suppress this warning.
 8:06:21 AM [vite] (client) [console.warn] 國道即時資料失敗，改用示範資料 Error: 示範模式
     at getTraffic (http://localhost:5199/src/data/index.js:20:32)
     at refresh (http://localhost:5199/src/car.js?t=1797408264311:266:27)
+8:22:34 AM [vite] (client) page reload car.html
+8:22:34 AM [vite] (client) hmr update /src/car.css
+8:22:34 AM [vite] (client) page reload src/car.js
+8:22:38 AM [vite] (client) [console.warn] 國道即時資料失敗，改用示範資料 Error: 示範模式
+    at getTraffic (http://localhost:5199/src/data/index.js:20:32)
+    at refresh (http://localhost:5199/src/car.js?t=1797409354793:286:27)
+    at init (http://localhost:5199/src/car.js?t=1797409354793:277:9)
+    at http://localhost:5199/src/car.js?t=1797409354793:1530:1
+8:22:38 AM [vite] (client) [console.warn] 國道即時資料失敗，改用示範資料 Error: 示範模式
+    at getTraffic (http://localhost:5199/src/data/index.js:20:32)
+    at refresh (http://localhost:5199/src/car.js?t=1797409354793:286:27)
+    at init (http://localhost:5199/src/car.js?t=1797409354793:277:9)
+    at http://localhost:5199/src/car.js?t=1797409354793:1530:1
+8:22:43 AM [vite] (client) [console.warn] 國道即時資料失敗，改用示範資料 Error: 示範模式
+    at getTraffic (http://localhost:5199/src/data/index.js:20:32)
+    at eval (eval at evaluate (:311:30), <anonymous>:1:90)
+    at async <anonymous>:337:30
+8:22:52 AM [vite] (client) hmr update /src/car.css
+8:22:52 AM [vite] (client) [console.warn] 國道即時資料失敗，改用示範資料 Error: 示範模式
+    at getTraffic (http://localhost:5199/src/data/index.js:20:32)
+    at refresh (http://localhost:5199/src/car.js?t=1797409372271:286:27)
+    at init (http://localhost:5199/src/car.js?t=1797409372271:277:9)
+    at http://localhost:5199/src/car.js?t=1797409372271:1530:1
+8:22:57 AM [vite] (client) [console.warn] 國道即時資料失敗，改用示範資料 Error: 示範模式
+    at getTraffic (http://localhost:5199/src/data/index.js:20:32)
+    at eval (eval at evaluate (:311:30), <anonymous>:1:90)
+    at async <anonymous>:337:30
+8:23:08 AM [vite] (client) [console.warn] 國道即時資料失敗，改用示範資料 Error: 示範模式
+    at getTraffic (http://localhost:5199/src/data/index.js:20:32)
+    at doRefresh (http://localhost:5199/src/main.js?t=1797408264307:105:27)
+    at refresh (http://localhost:5199/src/main.js?t=1797408264307:100:15)
+    at init (http://localhost:5199/src/main.js?t=1797408264307:88:9)
+    at http://localhost:5199/src/main.js?t=1797408264307:931:1
+8:23:08 AM [vite] (client) [console.warn] 定位失敗 {}
+8:23:11 AM [vite] (client) [console.warn] 國道即時資料失敗，改用示範資料 Error: 示範模式
+    at getTraffic (http://localhost:5199/src/data/index.js:20:32)
+    at refresh (http://localhost:5199/src/car.js?t=1797409372271:286:27)
+    at init (http://localhost:5199/src/car.js?t=1797409372271:277:9)
+    at http://localhost:5199/src/car.js?t=1797409372271:1530:1
+8:23:14 AM [vite] (client) [console.warn] 國道即時資料失敗，改用示範資料 Error: 示範模式
+    at getTraffic (http://localhost:5199/src/data/index.js:20:32)
+    at eval (eval at evaluate (:311:30), <anonymous>:1:90)
+    at async <anonymous>:337:30
