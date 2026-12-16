@@ -332,7 +332,13 @@ function renderCms(loc) {
   if (state.cmsShown !== key) {
     state.cmsShown = key;
     // 字的顏色：壅塞／事故 → 紅；順暢 → 綠；其他 → 琥珀色（像真的看板）
-    setHtml($('#cmsText'), best.c.lines.map((t) => `<div class="${/壅塞|事故|封閉|車禍|故障|施工|慢|回堵/.test(t) ? 'red' : /順暢/.test(t) ? 'green' : ''}">${esc(t)}</div>`).join(''));
+    // 直立看板：每一行一直欄、每個字一格（太長的行截到 9 個字）；英數連在一起的當成一格（例如 120、2K）
+    const maxCh = Math.max(5, Math.min(9, Math.floor((innerHeight * 0.5) / 21)));
+    setHtml($('#cmsText'), best.c.lines.slice(0, 4).map((t) => {
+      const cells = t.replace(/\s+/g, '').replace(/[-－–—~～]/g, '｜').match(/[A-Za-z0-9.+\-]+|./gu) || [];
+      const shown = cells.length > maxCh ? [...cells.slice(0, maxCh - 1), '…'] : cells;
+      return `<div class="${/壅塞|事故|封閉|車禍|故障|施工|慢|回堵/.test(t) ? 'red' : /順暢/.test(t) ? 'green' : ''}">${shown.map((ch) => `<span>${esc(ch)}</span>`).join('')}</div>`;
+    }).join(''));
   }
   setText($('#cmsDist'), best.d < 0.15 ? '門架看板' : `前方 ${fmtAhead(best.d)} 門架看板`);
   el.classList.add('show');

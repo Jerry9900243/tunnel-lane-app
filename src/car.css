@@ -283,20 +283,24 @@ body.nav-on .gps-weak { top:calc(var(--it) + 86px); }
 .spd.corner .spd-lim b { font-size:calc(var(--s) * .44); }
 .spd.corner .spd-lim.w3 b { font-size:calc(var(--s) * .36); }
 
-/* ── 前方門架資訊看板（仿真 LED 看板）── */
-/* 靠地圖右緣、寬度不超過地圖 4 成 → 不會蓋到畫面中間的車子；高度在提醒框下方、車子上方 */
-.cms-sign { position:fixed; z-index:620; right:calc(var(--ir) + 10px); top:calc(var(--it) + (100vh - var(--it) - var(--ib)) * .36); width:calc((100vw - var(--il) - var(--pw) - var(--ir)) * .4 - 10px);
-  opacity:0; transform:translateX(12px) scale(.96); transition:opacity .7s ease, transform .7s ease; pointer-events:none; }
+/* ── 前方門架資訊看板（仿真 LED 看板，直立式）：貼地圖右緣、文字直排，不會蓋到中間的車子 ── */
+.cms-sign { position:fixed; z-index:620; right:calc(var(--ir) + 8px); top:calc(var(--it) + (100vh - var(--it) - var(--ib)) * .2);
+  display:flex; flex-direction:column; align-items:flex-end; gap:4px;
+  opacity:0; transform:translateX(14px); transition:opacity .7s ease, transform .7s ease; pointer-events:none; }
 .cms-sign.show { opacity:1; transform:none; }
 body.nomap .cms-sign { display:none; }
-.cms-dist { display:inline-block; margin-bottom:4px; padding:2px 8px; border-radius:6px; background:#0f172ae6; color:#cbd5e1; font-size:clamp(11px, 2.8vh, 13px); font-weight:700; }
-.cms-board { position:relative; padding:clamp(6px, 1.6vh, 10px) clamp(6px, 1.6vh, 10px); border-radius:6px; border:3px solid #6b7280;
-  /* 黑底＋細點陣（LED 看板的感覺） */
+.cms-dist { padding:2px 7px; border-radius:6px; background:#0f172ae6; color:#cbd5e1; font-size:clamp(10px, 2.6vh, 12px); font-weight:700; white-space:nowrap; }
+.cms-board { position:relative; display:flex; flex-direction:row-reverse; align-items:flex-start; gap:clamp(3px, 1vh, 6px);
+  padding:clamp(7px, 1.8vh, 10px) clamp(6px, 1.4vh, 9px); border-radius:6px; border:3px solid #6b7280;
   background:#050505 radial-gradient(circle, #1a1a1a 0.9px, transparent 1.1px) 0 0 / 4px 4px;
-  box-shadow:inset 0 0 0 2px #111, 0 6px 18px #000c; text-align:center; }
-.cms-board div { color:#ffb020; font-weight:900; letter-spacing:.04em; line-height:1.3; font-size:clamp(13px, 3.6vh, 19px);
-  text-shadow:0 0 4px #ff8a00, 0 0 10px #ff8a0088; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  box-shadow:inset 0 0 0 2px #111, 0 6px 18px #000c; }
+/* 直排：每一行是一直欄（由右往左），每個字一格由上往下（程式把字拆開） */
+.cms-board div { display:flex; flex-direction:column; align-items:center; color:#ffb020; font-weight:900; line-height:1.12;
+  font-size:clamp(14px, 3.6vh, 19px); text-shadow:0 0 4px #ff8a00, 0 0 10px #ff8a0088; }
+.cms-board div span { display:block; min-width:1em; text-align:center; }
 .cms-board div.red { color:#ff4d3d; text-shadow:0 0 4px #ff2a1a, 0 0 10px #ff2a1a88; }
 .cms-board div.green { color:#38f07a; text-shadow:0 0 4px #10d060, 0 0 10px #10d06088; }
-.cms-legs { display:flex; justify-content:space-around; height:10px; }
-.cms-legs i { width:6px; background:linear-gradient(#6b7280, #374151); }
+/* 直立看板的支柱（看板下方一根柱子） */
+.cms-post { display:flex; flex-direction:column; align-items:center; }
+.cms-legs { display:flex; justify-content:center; height:14px; }
+.cms-legs i { width:7px; background:linear-gradient(#6b7280, #374151); }
