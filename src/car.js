@@ -50,6 +50,7 @@ const notifier = new Notifier();
 const gpsFilter = new GpsFilter();
 const roadLock = new RoadLock();
 const limits = new SpeedLimits();
+const CITY_DEFAULT_LIMIT = 50; // 市區道路沒有限速資料時的基準
 const levels = new LevelTracker();
 
 // ── 原生 HTTP：GET 走同源代理（串流、無 CORS），POST（TDX 登入）走 JS bridge ──
@@ -308,8 +309,10 @@ function applyLocation(loc) {
   // 限速：國道優先用高公局官方路段速限；平面道路／省道用開放街圖
   const osm = limits.lookup(loc, !!state.match);
   const off = officialLimit(loc);
-  state.limit = off?.limit ?? osm;
-  state.limitSrc = off ? `官方・${off.name}` : osm != null ? '開放街圖' : null;
+  // 市區沒有限速資料（開放街圖還沒標）：先以 50 為基準；國道上、或旁邊是快速道路／省道時不套
+  const cityDefault = off == null && osm == null && !state.match && !limits.nearMajor(loc) ? CITY_DEFAULT_LIMIT : null;
+  state.limit = off?.limit ?? osm ?? cityDefault;
+  state.limitSrc = off ? `官方・${off.name}` : osm != null ? '開放街圖' : cityDefault != null ? '市區預設' : null;
   logLane();
   if (MODE === 'car') { updateCarMarker(); renderPanel(); navTick(loc); renderCms(loc); }
 }

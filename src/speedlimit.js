@@ -205,6 +205,26 @@ export class SpeedLimits {
     return this.cur;
   }
 
+  /** 附近（約 40 公尺內）有沒有快速道路／省道等級的路：有的話不套市區預設限速 */
+  nearMajor(loc) {
+    const lw = this.localWays(loc.lat, loc.lon);
+    const ways = lw === undefined ? this.cells.get(this.key(loc.lat, loc.lon)) : lw;
+    if (!ways) return false;
+    const kx = 111320 * Math.cos(rad(loc.lat)), ky = 110570;
+    for (const w of ways) {
+      if (!/^(motorway|trunk)/.test(w.hw || '')) continue;
+      if (w.bb && (loc.lat < w.bb[0] - 0.0005 || loc.lat > w.bb[1] + 0.0005 || loc.lon < w.bb[2] - 0.0006 || loc.lon > w.bb[3] + 0.0006)) continue;
+      const g = w.g;
+      for (let i = 0; i < g.length - 1; i++) {
+        const ax = (g[i][1] - loc.lon) * kx, ay = (g[i][0] - loc.lat) * ky;
+        const dx = (g[i + 1][1] - g[i][1]) * kx, dy = (g[i + 1][0] - g[i][0]) * ky, l2 = dx * dx + dy * dy;
+        const t = l2 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / l2)) : 0;
+        if (Math.hypot(ax + t * dx, ay + t * dy) < 40) return true;
+      }
+    }
+    return false;
+  }
+
   // 短暫找不到（路口、訊號飄）時沿用上一個限速 8 秒
   /** 內建限速檔的資料日期（顯示用） */
   get localInfo() { return localIndex ? { date: localIndex.date, ways: localIndex.ways } : null; }
