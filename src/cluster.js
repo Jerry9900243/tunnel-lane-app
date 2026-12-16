@@ -1,6 +1,6 @@
 // 平面道路的儀表板（仿 bZ4X 儀表比例 391×242，等比縮放到左側區塊）
 // - 時速弧 0～280；斷開處顯示檔位（P／D／N，滑動切換）；右側短弧＝煞車力道（由減速度估算，由下往上亮）
-// - 下方月牙光、中間限速＋駕駛輔助圖示、右側電瓶（先固定 82%）、左上外面溫度
+// - 下方月牙光、中間限速＋駕駛輔助圖示、右側手機電量、左上外面溫度
 // - 有車道資料（上國道）時：其他元件淡出，時速弧＋限速飛到車道畫面右上角，交給原本的雙圓
 const NS = 'http://www.w3.org/2000/svg';
 const W0 = 391, H0 = 242;
@@ -84,7 +84,7 @@ export class Cluster {
   ${svg('clu-ic clu-f lda', '0 0 28 17', IC_LDA)}
   ${svg('clu-ic clu-f ccs', '0 0 19 16', IC_CCS)}
   ${svg('clu-ic clu-f pedal', '0 0 18 16', IC_PEDAL)}
-  <div class="clu-batt clu-f">${svg('', '0 0 22 14', IC_BATT)}<span>82%</span></div>
+  <div class="clu-batt clu-f" hidden>${svg('', '0 0 22 14', IC_BATT)}<span class="clu-pct"></span></div>
 </div>`;
     host.appendChild(el);
     this.el = el;
@@ -133,6 +133,15 @@ export class Cluster {
     this.lim.querySelector('b').textContent = t || '–';
     this.lim.classList.toggle('none', !t);
     this.lim.classList.toggle('w3', t.length >= 3);
+  }
+  // 手機電量（讀不到就不顯示這一列）
+  setBattery(p) {
+    const b = this.el.querySelector('.clu-batt');
+    if (p == null) { b.hidden = true; return; }
+    b.hidden = false;
+    const t = `${Math.round(p)}%`;
+    const s = b.querySelector('.clu-pct');
+    if (s.textContent !== t) s.textContent = t;
   }
   setOver(over) { this.el.classList.toggle('over', !!over); }
   setTemp(c) {
@@ -208,6 +217,26 @@ export class Cluster {
       this.fly.style.transform = ''; this.lim.style.transform = '';
     });
   }
+}
+
+// ── 手機電量：Android Auto 車機畫面走原生介面；手機瀏覽器用 Battery API（iPhone Safari 沒有 → 不顯示）；每 30 秒更新 ──
+export function watchBattery(onUpdate) {
+  const nat = () => { try { const v = window.LaneNative?.battery?.(); return Number.isFinite(v) && v >= 0 ? v : null; } catch { return null; } };
+  if (window.LaneNative?.battery) {
+    const tick = () => onUpdate(nat());
+    tick(); setInterval(tick, 30e3);
+    return;
+  }
+  if (navigator.getBattery) {
+    navigator.getBattery().then((b) => {
+      const tick = () => onUpdate(Number.isFinite(b.level) ? b.level * 100 : null);
+      tick();
+      b.addEventListener('levelchange', tick);
+      setInterval(tick, 60e3);
+    }).catch(() => onUpdate(null));
+    return;
+  }
+  onUpdate(null);
 }
 
 // ── 外面溫度：用手機位置查氣象（Open-Meteo，免金鑰），位置只取到小數 2 位（約 1 公里），每 10 分鐘更新 ──

@@ -14,7 +14,7 @@ import { shoulderAt, shoulderAsLane } from './data/shoulders.js';
 import { laneProfileAt } from './data/laneprofile.js';
 import { fetchRoute, Navigator, getPlaces, PLACE_NAMES, saveActive, loadActive, fmtDist, navRoadFor } from './nav.js';
 import { SpeedLimits } from './speedlimit.js';
-import { Cluster, outsideTemp } from './cluster.js';
+import { Cluster, outsideTemp, watchBattery } from './cluster.js';
 import { isHazard } from './data/incidents.js';
 import { camsNear, liveSnapshot, liveSrc } from './cctv.js';
 import { initWebCarMode, initIdlePause } from './carweb.js';
@@ -564,7 +564,7 @@ function initUi() {
   if (NOMAP) initStrip();
   else initNav();
   setInterval(renderGpsWeak, 2000);
-  if ($('#viewMain')) state.clu = new Cluster($('#viewMain'));
+  if ($('#viewMain')) { state.clu = new Cluster($('#viewMain')); watchBattery((p) => state.clu.setBattery(p)); }
   window.addEventListener('resize', () => { placeBadge(); state.clu?.layout(); });
   window.addEventListener('carrotate', () => { placeBadge(); state.clu?.layout(); state.renderer?.resize(); state.gl?.resize(); state.mapKey = ''; renderMap(); if (state.follow) followView(true); });
   renderNorth();

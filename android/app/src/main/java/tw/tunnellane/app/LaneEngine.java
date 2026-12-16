@@ -316,6 +316,16 @@ public class LaneEngine {
 
     // ── JS 介面 ──
     private class Bridge {
+        /** 手機電量（0～100；讀不到回 -1），給車機儀表右下顯示 */
+        @JavascriptInterface
+        public int battery() {
+            try {
+                android.os.BatteryManager bm = (android.os.BatteryManager) app.getSystemService(Context.BATTERY_SERVICE);
+                int v = bm != null ? bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY) : -1;
+                return v >= 0 && v <= 100 ? v : -1;
+            } catch (Exception e) { return -1; }
+        }
+
         @JavascriptInterface
         public void httpPost(String id, String url, String headersJson, String body) {
             io.execute(() -> {

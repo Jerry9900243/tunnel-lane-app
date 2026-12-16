@@ -396,3 +396,4 @@ body:not(.nomap) .cms-sign { display:none; }
 .clu.gone { visibility:hidden; transition: visibility 0s linear .3s; }
 .clu.noanim, .clu.noanim * { transition:none !important; }
 .led-board { position:relative; z-index:6; }
+.clu-batt[hidden] { display:none; }
