@@ -1,0 +1,45 @@
+name: 全台限速資料（開放街圖）
+
+# 每月一次（也可以手動執行）：下載台灣開放街圖 → 整理有標限速的道路 → 存到 public/limits（App 內建＋網頁版）
+# 資料 © OpenStreetMap 貢獻者，ODbL 授權
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '23 19 3 * *'   # 每月 4 日台灣時間凌晨 3:23
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: osm-limits
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install osmium
+      - name: 下載台灣開放街圖（Geofabrik）
+        run: |
+          curl -fsSL --retry 3 -o tw.osm.pbf https://download.geofabrik.de/asia/taiwan-latest.osm.pbf
+          ls -la tw.osm.pbf
+          echo "OSM_DATE=$(curl -fsSL https://download.geofabrik.de/asia/taiwan-updates/state.txt | sed -n 's/^timestamp=\(....-..-..\).*/\1/p' | head -1)" >> "$GITHUB_ENV"
+      - name: 整理限速＋涵蓋率報告
+        run: python scripts/build_limits.py tw.osm.pbf public/limits | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: 存回專案並重新建置 App
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          du -sh public/limits
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add public/limits
+          if git diff --cached --quiet; then echo "資料沒有變動"; exit 0; fi
+          git commit -m "更新全台限速資料（開放街圖 ${OSM_DATE}）"
+          git push
+          gh workflow run build-apps.yml --ref "${GITHUB_REF_NAME}"

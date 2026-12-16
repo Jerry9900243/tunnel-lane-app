@@ -2,6 +2,8 @@
 // - 以約 2 公里見方為一格向 Overpass API 下載該格內「有標限速」的道路（含幾何），快取在記憶體與 localStorage
 // - 依目前位置找最近、方向相符的道路；在國道／快速道路上只看快速道路，在平面道路時排除高架快速道路（避免高架下誤判）
 // - 找不到資料就不顯示（不猜測限速）
+// - 優先用 App 內建的全台限速檔（public/limits，GitHub 每月從開放街圖產生）：不用網路、不靠線上伺服器；
+//   內建檔讀不到（例如舊版、檔案還沒產生）才用線上查詢
 
 const CELL = 0.02;                  // 一格約 2.2 km
 const MARGIN = 0.004;               // 每格多抓一圈，避免邊界找不到
@@ -35,8 +37,18 @@ function parseLimit(v) {
   return n >= 10 && n <= 130 ? n : null;
 }
 
+// 內建限速檔：index.json 列出有資料的 0.1 度格子
+const LOCAL_CELL = 0.1;
+let localIndex; // undefined = 還沒讀；null = 沒有內建檔；{ cells:Set } = 有
+const localIndexP = fetch('./limits/index.json')
+  .then((r) => (r.ok ? r.json() : null))
+  .then((j) => { localIndex = j?.cells ? { ...j, cells: new Set(j.cells) } : null; })
+  .catch(() => { localIndex = null; });
+
 export class SpeedLimits {
   constructor() {
+    this.local = new Map();      // 內建格子 → ways[]（含外框）
+    this.localLoading = new Set();
     this.cells = new Map();      // key → ways[]
     this.loading = new Map();    // key → promise
     this.failedAt = new Map();
@@ -120,16 +132,45 @@ export class SpeedLimits {
    * 目前路段限速。onFast = 是否已判定在國道／快速道路上
    * 回傳 km/h 或 null（不知道）
    */
+  /** 內建限速檔：回傳這一格的道路；沒有內建檔回傳 undefined（改用線上查詢）；讀取中回傳 null */
+  localWays(lat, lon) {
+    if (localIndex === undefined) return null;
+    if (localIndex === null) return undefined;
+    const k = `${Math.floor(lat / LOCAL_CELL)}_${Math.floor(lon / LOCAL_CELL)}`;
+    if (!localIndex.cells.has(k)) return [];
+    const hit = this.local.get(k);
+    if (hit) return hit;
+    if (!this.localLoading.has(k)) {
+      this.localLoading.add(k);
+      fetch(`./limits/${k}.json`).then((r) => (r.ok ? r.json() : [])).catch(() => []).then((ws) => {
+        // 每條路先算好外框，查詢時先用外框過濾（一格可能有上千條路）
+        for (const w of ws) {
+          let a = 90, b = -90, c = 180, d = -180;
+          for (const [la, lo] of w.g) { if (la < a) a = la; if (la > b) b = la; if (lo < c) c = lo; if (lo > d) d = lo; }
+          w.bb = [a, b, c, d];
+        }
+        this.local.set(k, ws);
+        this.localLoading.delete(k);
+        if (this.local.size > 30) this.local.delete(this.local.keys().next().value); // 只留最近 30 格
+      });
+    }
+    return null;
+  }
+
   lookup(loc, onFast) {
-    this.prefetch(loc.lat, loc.lon);
-    const ways = this.cells.get(this.key(loc.lat, loc.lon));
     const now = Date.now();
+    const lw = this.localWays(loc.lat, loc.lon);
+    let ways;
+    if (lw === undefined) { this.prefetch(loc.lat, loc.lon); ways = this.cells.get(this.key(loc.lat, loc.lon)); }
+    else ways = lw;
     if (!ways) return this.hold(now);
     const kx = 111320 * Math.cos(rad(loc.lat)), ky = 110570;
     const moving = loc.heading != null && loc.speed != null && loc.speed > 3;
     const maxD = 22 + Math.min(Number.isFinite(loc.acc) ? loc.acc : 15, 30) * 0.6;
     let best = null;
+    const padLat = 0.0006, padLon = 0.0007; // 約 65 公尺
     for (const w of ways) {
+      if (w.bb && (loc.lat < w.bb[0] - padLat || loc.lat > w.bb[1] + padLat || loc.lon < w.bb[2] - padLon || loc.lon > w.bb[3] + padLon)) continue;
       const fast = w.hw === 'motorway' || w.hw === 'motorway_link' || (w.hw === 'trunk' && (w.mr || w.br));
       if (onFast && !fast && w.hw !== 'trunk') continue;   // 在快速道路上：只看快速道路
       if (!onFast && fast) continue;                       // 在平面道路：不看高架／快速道路
@@ -150,15 +191,25 @@ export class SpeedLimits {
           score += along * 0.3;
         }
         if (w.id === this.curWay) score -= 6; // 已在這條路上：優先維持，避免路口跳來跳去
-        if (!best || score < best.score) best = { score, w };
+        // 雙向不同限速（maxspeed:forward／backward）：依行進方向選
+        let lim = w.lim;
+        if ((w.lf || w.lb) && moving) {
+          const fwd = angDiff(loc.heading, bearing(g[i], g[i + 1])) < 90;
+          lim = (fwd ? w.lf : w.lb) || w.lim;
+        }
+        if (!best || score < best.score) best = { score, w, lim };
       }
     }
     if (!best) return this.hold(now);
-    this.cur = best.w.lim; this.curAt = now; this.curWay = best.w.id;
+    this.cur = best.lim; this.curAt = now; this.curWay = best.w.id;
     return this.cur;
   }
 
   // 短暫找不到（路口、訊號飄）時沿用上一個限速 8 秒
+  /** 內建限速檔的資料日期（顯示用） */
+  get localInfo() { return localIndex ? { date: localIndex.date, ways: localIndex.ways } : null; }
+  ready() { return localIndexP; }
+
   hold(now) {
     if (this.cur != null && now - this.curAt < 8000) return this.cur;
     this.cur = null; this.curWay = null;
