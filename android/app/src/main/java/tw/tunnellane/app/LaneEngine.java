@@ -433,7 +433,7 @@ public class LaneEngine {
         });
     }
 
-    /** 給車機畫面用：直接唸一句（例如「車上 GPS 已啟動」） */
+    /** 給車機畫面用：直接唸一句（例如「GPS已啟動」） */
     public void say(String text) { main.post(() -> speak(text)); }
 
     private void speak(String text) {
