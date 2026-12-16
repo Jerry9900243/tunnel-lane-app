@@ -65,14 +65,18 @@ h1, h2, h3 { margin: 0; }
 .mini-road.solid .mini-lane + .mini-lane { box-shadow: -3px 0 0 #2b2f36, -5px 0 0 #f1f5f9; }
 
 /* Modal */
-.modal { position: fixed; inset: 0; z-index: 1000; background: #000b; display: flex; align-items: flex-end; justify-content: center; }
+.modal { position: fixed; inset: 0; z-index: 1000; background: #000b; display: flex; align-items: flex-end; justify-content: center;
+  /* iPhone：上方留出狀態列／動態島的高度，視窗頂端（✕ 按鈕）才點得到 */
+  padding-top: calc(var(--safe-top) + 10px); }
 .modal[hidden] { display: none; }
-.modal-card { background: var(--panel); width: 100%; max-width: 640px; max-height: 94vh; overflow-y: auto; border-radius: 18px 18px 0 0; padding: 14px 14px calc(var(--safe-bottom) + 16px); border: 1px solid var(--line); }
+.modal-card { background: var(--panel); width: 100%; max-width: 640px; max-height: 100%; overflow-y: auto; overscroll-behavior: contain; border-radius: 18px 18px 0 0; padding: 14px 14px calc(var(--safe-bottom) + 16px); border: 1px solid var(--line); }
 .modal-card.wide { max-width: 900px; }
 @media (min-width: 700px) { .modal { align-items: center; } .modal-card { border-radius: 18px; } }
-.modal-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; margin-bottom: 10px; }
+.modal-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; margin: -14px -14px 10px; padding: 14px 14px 8px;
+  /* 捲動時標題列（含 ✕）固定在視窗頂端，隨時都按得到 */
+  position: sticky; top: -14px; z-index: 5; background: var(--panel); border-radius: 18px 18px 0 0; }
 .modal-head h2 { font-size: 19px; }
-.close { border: 0; background: var(--panel2); width: 36px; height: 36px; border-radius: 50%; font-size: 16px; }
+.close { border: 0; background: var(--panel2); width: 44px; height: 44px; border-radius: 50%; font-size: 18px; flex-shrink: 0; }
 .rec-banner { border-radius: 12px; padding: 10px 12px; font-weight: 700; font-size: 15px; background: #14532d; color: #bbf7d0; margin-bottom: 10px; border: 1px solid #166534; }
 .rec-banner.same { background: #1e293b; color: #cbd5e1; border-color: #334155; }
 .rec-banner.small { font-size: 13px; margin-top: 10px; }

@@ -191,6 +191,7 @@ const carSpeedFresh = () => state.carSpd && performance.now() - state.carSpd.t <
 // ── 初始化 ─────────────────────────────────────────
 async function init() {
   if (MODE === 'car') initUi();
+  if (N && MODE === 'car') setInterval(drTick, 500);
   if (N || EMBED) {
     // 告訴手機頁面：車機畫面正在播報，手機那邊不要重複唸
     const beat = () => localStorage.setItem('engine-alive', String(Date.now()));
@@ -250,7 +251,14 @@ function onLocation(loc) {
   // 精準度差 / 亂跳 / 停車飄移 → 濾掉
   state.idle?.note(loc);
   if (!gpsFilter.push(loc)) { renderGpsWeak(); return; }
+  // 收到可靠的 GPS：結束隧道推算
+  if (!Number.isFinite(loc.acc) || loc.acc <= 35) { state.lastGoodFix = loc.t; if (DR.on) stopDr(); }
+  else if (DR.on) return; // 推算中：精準度普通的 GPS 先不用（隧道口常會飄）
   renderGpsWeak();
+  applyLocation(loc);
+}
+
+function applyLocation(loc) {
   // 沒有 GPS 速度時，用前後兩點距離 ÷ 時間估算
   const prev = state.loc;
   if (loc.speed == null && prev && loc.t - prev.t > 500 && loc.t - prev.t < 10_000) {
@@ -492,8 +500,43 @@ function setFollow(on) {
 // 定位訊號弱（例如地下室）：地圖停在最後的位置，右上角顯示提示
 function renderGpsWeak() {
   const el = $('#gpsWeak');
-  if (el) el.hidden = !gpsFilter.weak;
+  if (!el) return;
+  el.hidden = !gpsFilter.weak && !DR.on;
+  setText(el, DR.on ? '🚇 隧道內・依車速推算位置' : '📡 GPS 訊號弱・地圖暫停更新');
+  el.classList.toggle('dr', DR.on);
 }
+
+// ── 隧道內推算位置（需要車輛車速）──
+// GPS 斷了超過 2.5 秒、但車子還在跑：從最後的里程開始，用「車速 × 時間」沿著道路往前推，
+// 每 0.5 秒送出一個推算位置（里程、前方路況、地圖、導航都繼續更新）；收到可靠的 GPS 就停止
+const DR = { on: false };
+function drTick() {
+  const now = Date.now();
+  const tr = state.traffic;
+  if (!tr) return;
+  if (DR.on) {
+    if (!carSpeedFresh() || now - DR.start > 20 * 60e3 || Math.abs(DR.km - DR.km0) > 25) { stopDr(); return; }
+  } else {
+    const m = state.match;
+    if (!carSpeedFresh() || state.carSpd.v < 2 || !m || !m.dirKnown || !state.loc || now - (state.lastGoodFix || now) < 2500) return;
+    const km0 = estimateKm(m.road.dirs[m.dir], state.loc) ?? m.point.km;
+    if (!Number.isFinite(km0)) return;
+    Object.assign(DR, { on: true, road: m.road.name, dir: m.dir, km: km0, km0, start: now, t: now });
+    renderGpsWeak();
+  }
+  const dt = Math.min(2, (now - DR.t) / 1000);
+  DR.t = now;
+  DR.km += (DR.dir === 'S' ? 1 : -1) * (state.carSpd.v * dt) / 1000;
+  const a = kmToLatLng(tr, DR.road, DR.dir, DR.km);
+  if (!a) { stopDr(); return; }
+  const b = kmToLatLng(tr, DR.road, DR.dir, DR.km + (DR.dir === 'S' ? 0.08 : -0.08));
+  const R = Math.PI / 180;
+  const heading = b && (b[0] !== a[0] || b[1] !== a[1])
+    ? (Math.atan2(Math.sin((b[1] - a[1]) * R) * Math.cos(b[0] * R), Math.cos(a[0] * R) * Math.sin(b[0] * R) - Math.sin(a[0] * R) * Math.cos(b[0] * R) * Math.cos((b[1] - a[1]) * R)) / R + 360) % 360
+    : state.loc?.heading ?? null;
+  applyLocation({ lat: a[0], lon: a[1], speed: state.carSpd.v, heading, acc: 10, t: now, dr: true });
+}
+function stopDr() { DR.on = false; renderGpsWeak(); }
 
 function renderSharp() { const b = $('#sharpBtn'); if (b) b.textContent = state.gl ? (state.sharp ? 'Aa 標準字' : 'Aa 大字') : state.sharp ? '🔍 清晰' : '🔍 大字'; }
 

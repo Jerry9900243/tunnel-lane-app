@@ -272,3 +272,5 @@ body.nav-on .gps-weak { top:calc(var(--it) + 86px); }
 
 /* 時速來自車輛（Android Auto）：單位旁標「車」、顏色變青色 */
 .spd.from-car #spdUnit { color:#38bdf8; font-weight:800; }
+
+.gps-weak.dr { background:#1e3a8ae6; color:#bfdbfe; }
