@@ -44,6 +44,9 @@ function at(path, km) {
 // 示範用路段（交流道位置）
 export const DEMO_SECTIONS = [{ road: '國道1號', dir: 'S', from: 15, to: 22, limit: 100, name: '示範路段' }, { road: '國道1號', dir: 'S', from: 22, to: 30, limit: 100, name: '示範路段2' }];
 
+// 示範用門架看板
+export const DEMO_CMS = [{ id: 'DEMO-CMS-1', road: '國道1號', dir: 'S', km: 21.5, lat: 25.06, lon: 121.55, lines: ['內湖-圓山 壅塞', '請減速慢行'] }];
+
 export function getDemoRaw({ includeHighway = true } = {}) {
   const t = Date.now() / 1000;
   const points = [];

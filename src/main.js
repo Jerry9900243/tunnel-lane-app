@@ -615,7 +615,7 @@ function initLaneLog() {
   $('#laneLogCopy').addEventListener('click', async () => {
     const log = read();
     const short = (r) => r.replace('國道', '國').replace('號', '');
-    const text = `車道數／限速行車紀錄（${log.length} 筆）\n` + log.map((e) => `${e.t}｜${short(e.road)} ${e.dir === 'S' ? '南下/東向' : '北上/西向'} ${Number(e.km).toFixed(1)}K｜車道 ${e.lanes}（編號 ${e.ids}）${e.sh != null ? `｜路肩開放 ${e.sh}` : ''}｜限速 ${e.lim ?? '無'}${e.src ? `（${e.src}）` : ''}${e.layer ? `｜層 ${e.layer}` : ''}｜${e.vd}｜${e.info}`).join('\n');
+    const text = `車道數／限速行車紀錄（${log.length} 筆）\n` + log.map((e) => `${e.t}｜${short(e.road)} ${e.dir === 'S' ? '南下/東向' : '北上/西向'} ${Number(e.km).toFixed(1)}K｜車道 ${e.lanes}（編號 ${e.ids}）${e.sh != null ? `｜路肩開放 ${e.sh}` : ''}｜限速 ${e.lim ?? '無'}${e.src ? `（${e.src}）` : ''}${e.layer ? `｜層 ${e.layer}` : ''}｜${e.vd}｜${e.info}${e.cms ? `｜看板：${e.cms}` : ''}`).join('\n');
     try { await navigator.clipboard.writeText(text); $('#laneLogCopy').textContent = '✅ 已複製'; }
     catch { $('#laneLogCopy').textContent = '❌ 無法複製'; }
     setTimeout(() => { $('#laneLogCopy').textContent = '複製紀錄'; }, 2000);

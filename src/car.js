@@ -309,7 +309,33 @@ function applyLocation(loc) {
   state.limit = off?.limit ?? osm;
   state.limitSrc = off ? `官方・${off.name}` : osm != null ? '開放街圖' : null;
   logLane();
-  if (MODE === 'car') { updateCarMarker(); renderPanel(); navTick(loc); }
+  if (MODE === 'car') { updateCarMarker(); renderPanel(); navTick(loc); renderCms(loc); }
+}
+
+// ── 前方門架資訊看板：前方 3 公里內、同方向的看板有字就淡入；經過後淡出 ──
+function renderCms(loc) {
+  const el = $('#cmsSign');
+  if (!el) return;
+  const m = state.match, list = state.traffic?.cms;
+  let best = null;
+  if (m?.dirKnown && list?.length) {
+    const km = estimateKm(m.road.dirs[m.dir], loc) ?? m.point.km;
+    for (const c of list) {
+      if (c.road !== m.road.name || c.dir !== m.dir || !Number.isFinite(c.km)) continue;
+      const d = m.dir === 'S' ? c.km - km : km - c.km; // 前方幾公里
+      if (d < -0.05 || d > 3) continue;
+      if (!best || d < best.d) best = { c, d };
+    }
+  }
+  if (!best) { el.classList.remove('show'); state.cmsShown = null; return; }
+  const key = `${best.c.id}|${best.c.lines.join('|')}`;
+  if (state.cmsShown !== key) {
+    state.cmsShown = key;
+    // 字的顏色：壅塞／事故 → 紅；順暢 → 綠；其他 → 琥珀色（像真的看板）
+    setHtml($('#cmsText'), best.c.lines.map((t) => `<div class="${/壅塞|事故|封閉|車禍|故障|施工|慢|回堵/.test(t) ? 'red' : /順暢/.test(t) ? 'green' : ''}">${esc(t)}</div>`).join(''));
+  }
+  setText($('#cmsDist'), best.d < 0.15 ? '門架看板' : `前方 ${fmtAhead(best.d)} 門架看板`);
+  el.classList.add('show');
 }
 
 function officialLimit(loc) {
@@ -330,7 +356,7 @@ function logLane() {
     log.push({
       t: new Date().toLocaleString('zh-TW', { hour12: false }), road: m.road.name, dir: m.dir, km: p.km, vd: p.vdId,
       lanes: p.laneTotal, ids: p.lanes.map((l) => l.laneId).join(','), sh: p.shoulder ? Math.round(p.shoulder.speed) : null,
-      info: p.info || '', lim: state.limit ?? null, src: state.limitSrc || '', layer: state.levelInfo ? `${state.levelInfo.layer}${state.levelInfo.ambiguous ? '(重疊)' : ''}` : '',
+      info: p.info || '', cms: state.cmsShown ? state.cmsShown.split('|').slice(1).join('／') : '', lim: state.limit ?? null, src: state.limitSrc || '', layer: state.levelInfo ? `${state.levelInfo.layer}${state.levelInfo.ambiguous ? '(重疊)' : ''}` : '',
     });
     localStorage.setItem('lane-log', JSON.stringify(log.slice(-500)));
   } catch { /* ignore */ }
@@ -1306,10 +1332,13 @@ function placeBadge() {
   if (!b || b.hidden || !vm || vm.hidden) return;
   const W = vm.clientWidth, H = vm.clientHeight;
   if (!W || !H) return;
-  const D = Math.max(60, Math.round(Math.min(H * 0.55, (W - 28) / 2.12, 190)));
+  // 平面道路：時速錶置中放大，限速縮小放在時速錶右下角；國道：縮到車道畫面右上角，維持「左時速、右限速」雙圓
+  const corner = !state.badgeSmall;
+  b.classList.toggle('corner', corner);
+  const D = Math.max(60, Math.round(corner ? Math.min(H * 0.6, (W - 28) * 0.62, 230) : Math.min(H * 0.55, (W - 28) / 2.12, 190)));
   if (state.badgeD !== D) { state.badgeD = D; b.style.setProperty('--d', `${D}px`); }
-  const two = !b.classList.contains('nolim');
-  const bw = two ? D * 2.12 : D;              // 看得到的寬度（沒有限速時只算時速圈）
+  const two = !b.classList.contains('nolim') && !corner;
+  const bw = two ? D * 2.12 : D;              // 看得到的寬度（置中模式只算時速圈）
   let x, y, sc;
   if (state.badgeSmall) {
     // 車道動畫右上角（動畫框的位置在國道畫面是固定的）

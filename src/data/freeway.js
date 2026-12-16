@@ -13,6 +13,8 @@ const URLS = {
   vdLive: `${BASE}/VDLive.xml`,
   cctv: `${BASE}/CCTV.xml`,
   section: `${BASE}/Section.xml`,
+  cms: `${BASE}/CMS.xml`,
+  cmsLive: `${BASE}/CMSLive.xml`,
 };
 
 const parser = new XMLParser({
@@ -149,6 +151,7 @@ export function extractCctvs(list) {
 /** 高公局：全台國道偵測點與監視器 */
 export async function getFreewayRaw() {
   const secP = getSections(); // 跟 VD 同時下載（失敗回傳空陣列）
+  const cmsP = getCms();
   const [vdDoc, liveDoc, cctvDoc] = await Promise.all([
     fetchXml(URLS.vd, 6 * 3600e3),
     fetchXml(URLS.vdLive, 50e3),
@@ -159,7 +162,49 @@ export async function getFreewayRaw() {
     liveDoc?.VDLiveList?.VDLives?.VDLive ?? liveDoc?.VDLives?.VDLive,
   );
   const sections = await secP;
-  return { points, cctvs: extractCctvs(cctvDoc?.CCTVList?.CCTVs?.CCTV ?? cctvDoc?.CCTVs?.CCTV), latest, sections };
+  const cms = await cmsP;
+  return { points, cctvs: extractCctvs(cctvDoc?.CCTVList?.CCTVs?.CCTV ?? cctvDoc?.CCTVs?.CCTV), latest, sections, cms };
+}
+
+/**
+ * 門架資訊可變標誌（CMS）：位置（CMS.xml）＋目前顯示的文字（CMSLive.xml）
+ * 欄位名稱依交通部標準；文字欄位寫法不確定，所以把 Messages 底下所有文字都收集起來
+ */
+export async function getCms() {
+  try {
+    const [st, live] = await Promise.all([fetchXml(URLS.cms, 24 * 3600e3), fetchXml(URLS.cmsLive, 50e3)]);
+    return extractCms(st?.CMSList?.CMSs?.CMS ?? st?.CMSs?.CMS, live?.CMSLiveList?.CMSLives?.CMSLive ?? live?.CMSLives?.CMSLive);
+  } catch (e) {
+    console.warn('門架看板讀取失敗', e);
+    return [];
+  }
+}
+function textsOf(v, out = []) {
+  if (v == null) return out;
+  if (typeof v === 'string' || typeof v === 'number') { const t = String(v).trim(); if (t && !/^\d+$/.test(t)) out.push(t); return out; }
+  if (Array.isArray(v)) { v.forEach((x) => textsOf(x, out)); return out; }
+  if (typeof v === 'object') for (const [k, x] of Object.entries(v)) if (!/ID$|Type$|Status$|Time$|Color|Font|Size|Code/i.test(k)) textsOf(x, out);
+  return out;
+}
+export function extractCms(list, lives) {
+  const meta = new Map();
+  for (const c of arr(list)) {
+    const id = String(c.CMSID || '');
+    const road = String(c.RoadName || '').trim();
+    const dir = rawDir(c.RoadDirection);
+    if (!id || !road || !dir) continue;
+    meta.set(id, { id, road, dir: dirGroup(dir), km: parseMile(c.LocationMile), lat: num(c.PositionLat), lon: num(c.PositionLon) });
+  }
+  const out = [];
+  for (const l of arr(lives)) {
+    const m = meta.get(String(l.CMSID || ''));
+    if (!m || (l.Status != null && String(l.Status) !== '0')) continue;
+    // 每則訊息一行（同一則裡的多段文字用空白接起來）
+    const msgs = arr(l.Messages?.Message ?? l.Messages).map((x) => textsOf(x).join(' ')).filter(Boolean);
+    const lines = [...new Set(msgs.flatMap((t) => t.split(/\r?\n|\s{2,}|\\n/)).map((t) => t.trim()).filter(Boolean))];
+    if (lines.length) out.push({ ...m, lines: lines.slice(0, 4) });
+  }
+  return out;
 }
 
 /**
@@ -249,7 +294,7 @@ function annotateAux(pts, g, secs) {
 }
 
 /** 由偵測點建立：道路（依方向排好行車順序）、隧道彙整、監視器 */
-export function buildResult(points, cctvs, updatedAt, sections = []) {
+export function buildResult(points, cctvs, updatedAt, sections = [], cms = []) {
   const roads = {};
   for (const p of points) {
     const g = dirGroup(p.dir);
@@ -277,7 +322,7 @@ export function buildResult(points, cctvs, updatedAt, sections = []) {
       .sort((a, b) => a.km - b.km);
     tunnels[t.id] = entry;
   }
-  return { updatedAt: updatedAt || new Date().toISOString(), tunnels, roads, cctvs, sections };
+  return { updatedAt: updatedAt || new Date().toISOString(), tunnels, roads, cctvs, sections, cms };
 }
 
 /** 多個偵測點 → 各車道流量加權平均 */

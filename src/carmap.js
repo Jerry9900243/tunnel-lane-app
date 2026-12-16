@@ -114,8 +114,11 @@ function baseStyle(k) {
       // ── 路況（本 App 自己的資料） ──
       { id: 'traffic-shadow', type: 'line', source: 'traffic', filter: ['==', ['get', 'dash'], 1],
         layout: { 'line-cap': 'butt' }, paint: { 'line-color': '#000', 'line-opacity': 0.5, 'line-width': ['+', ['get', 'w'], 5] } },
+      // 路況線：深色外框＋較粗、不透明的路況色（地圖放大時也看得清楚是綠／黃／紅）
+      { id: 'traffic-case', type: 'line', source: 'traffic', filter: ['!=', ['get', 'dash'], 1],
+        layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#05080f', 'line-opacity': 0.85, 'line-width': ['+', ['*', ['get', 'w'], 1.3], 4] } },
       { id: 'traffic', type: 'line', source: 'traffic', filter: ['!=', ['get', 'dash'], 1],
-        layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ['get', 'color'], 'line-opacity': ['get', 'op'], 'line-width': ['get', 'w'] } },
+        layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ['get', 'color'], 'line-opacity': 0.95, 'line-width': ['*', ['get', 'w'], 1.3] } },
       { id: 'traffic-dash', type: 'line', source: 'traffic', filter: ['==', ['get', 'dash'], 1],
         layout: { 'line-cap': 'round' }, paint: { 'line-color': ['get', 'color'], 'line-width': ['get', 'w'], 'line-dasharray': [0.2, 1.4] } },
       { id: 'traffic-hit', type: 'line', source: 'traffic', paint: { 'line-color': '#000', 'line-opacity': 0, 'line-width': 26 } },
