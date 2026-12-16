@@ -39,22 +39,26 @@ ${(() => { const [x0, y0] = pt(-80, R + 3), [x1, y1] = pt(-80, R - 3); return `<
 </g>`;
 
 const C = '#e6f1ff';
-const CAR = (x, y, w) => { const h = w * 0.62, k = w / 16; // 車頭（正面）剪影
-  return `<path d="M${x} ${y + h} v${-3.4 * k} q0 ${-1.5 * k} ${1.3 * k} ${-2.2 * k} l${1.8 * k} ${-0.9 * k} q${4.9 * k} ${-1.7 * k} ${9.8 * k} 0 l${1.8 * k} ${0.9 * k} q${1.3 * k} ${0.7 * k} ${1.3 * k} ${2.2 * k} v${3.4 * k} h${-2.6 * k} v${-1.2 * k} h${-10.8 * k} v${1.2 * k}z" fill="${C}"/>`; };
-// 車道循跡（方向盤＋車道線）
-const IC_LTA = `<g fill="none" stroke="${C}" stroke-linecap="round">
- <path d="M2 23 L15 2" stroke-width="2"/><path d="M46 23 L33 2" stroke-width="2"/>
- <path d="M17 5 h14" stroke-width="1.8" opacity=".8"/><path d="M14 8.6 h20" stroke-width="1.8" opacity=".85"/><path d="M11 12.2 h26" stroke-width="1.9"/>
- <path d="M15.5 12.2 v9.5 M32.5 12.2 v9.5" stroke-width="1.9"/>
- <circle cx="24" cy="17.6" r="5.4" stroke-width="1.8"/><path d="M18.8 16.6 h3.6 M25.6 16.6 h3.6 M24 19.2 v3.6" stroke-width="1.6"/></g>
- <circle cx="24" cy="17.6" r="1.9" fill="${C}"/>`;
-// 車道偏離警示（車頭＋兩側車道線）
-const IC_LDA = `<g fill="none" stroke="${C}" stroke-width="2.2" stroke-linecap="round"><path d="M2 21 L8 2"/><path d="M24 21 L18 2"/></g>${CAR(5.5, 8, 15)}`;
-// 雷達定速（俯視車＋前方雷達波＋兩側括號）
-const IC_ACC = `<g fill="none" stroke="${C}" stroke-linecap="round"><path d="M5 5 q7 -6 14 0" stroke-width="1.8"/><path d="M4 8 q-4 6 0 13" stroke-width="1.8"/><path d="M20 8 q4 6 0 13" stroke-width="1.8"/></g>
- <rect x="8" y="7" width="8" height="15" rx="3.2" fill="none" stroke="${C}" stroke-width="1.7"/><path d="M9.6 10.5 h4.8 v3.2 h-4.8z M9.6 17.5 h4.8" fill="${C}" stroke="${C}" stroke-width=".8"/>`;
-// 車身穩定（車頭＋下方兩道打滑痕）
-const IC_VSC = `${CAR(3, 1, 16)}<g fill="none" stroke="${C}" stroke-width="1.9" stroke-linecap="round"><path d="M7 13 q-3 3 0 5.5 q2.5 2.2 -.5 4.5"/><path d="M15 13 q3 3 0 5.5 q-2.5 2.2 .5 4.5"/></g>`;
+// 以下三個圖示照原廠儀表重畫：車道循跡（灰色待命）、車道偏離警示、雷達定速
+const G = '#80858e', L = '#d8dbe0';
+// 車道循跡：兩條車道線、兩端下彎的橫桿、兩側立柱、下方方向盤
+const IC_LTA = `<g fill="none" stroke="${G}" stroke-linecap="round" stroke-linejoin="round">
+ <path d="M.8 21.4 L20 .5" stroke-width="1.5"/><path d="M59.2 22 L40.6 .7" stroke-width="1.5"/>
+ <path d="M12 16 v-.8 q0 -1.2 1.2 -1.2 h34 q1.2 0 1.2 1.2 v.8" stroke-width="1.7"/>
+ <path d="M20.2 15 v10.2 M39.8 15 v10.2" stroke-width="1.7"/>
+ <circle cx="30" cy="20.2" r="5.7" stroke-width="1.7"/></g>
+ <path d="M25.4 19.6 q4.6 -2.6 9.2 0 l-1.1 2 q-1.7 .6 -2.1 2.3 v1.4 h-2.8 v-1.4 q-.4 -1.7 -2.1 -2.3z" fill="${G}"/>`;
+// 車道偏離警示：車頭＋兩側虛線車道
+const IC_LDA = `<g stroke="${L}" stroke-width="2.1" stroke-linecap="butt"><path d="M.8 16.6 L2.6 13 M3.6 11 L5.4 7.4 M6.4 5.4 L8.2 1.8"/><path d="M27.2 16.6 L25.4 13 M24.4 11 L22.6 7.4 M21.6 5.4 L19.8 1.8"/></g>
+ <path d="M7.6 13.4 v-3.2 q0 -1 .9 -1.4 l1 -.4 l1.3 -2.6 q.4 -.8 1.3 -.8 h4.8 q.9 0 1.3 .8 l1.3 2.6 l1 .4 q.9 .4 .9 1.4 v3.2 h-1.8 v1.4 h-2 v-1.4 h-6.2 v1.4 h-2 v-1.4z" fill="${L}"/>
+ <path d="M11.6 8.2 l.9 -1.8 h3 l.9 1.8z" fill="#11161f"/>`;
+// 雷達定速：車頭＋下方速度錶＋右側小箭頭
+const IC_CCS = `<path d="M.6 8 v-2.6 q0 -.8 .7 -1.1 l.8 -.3 l1 -2.1 q.3 -.7 1.1 -.7 h3.9 q.8 0 1.1 .7 l1 2.1 l.8 .3 q.7 .3 .7 1.1 v2.6 h-1.5 v1.1 h-1.6 v-1.1 h-5 v1.1 h-1.6 v-1.1z" fill="${L}"/>
+ <path d="M3.8 4.6 l.7 -1.4 h2.5 l.7 1.4z" fill="#11161f"/>
+ <g fill="none" stroke="${L}" stroke-linecap="round"><path d="M2.6 15.6 a7.4 7.4 0 0 1 14.8 0" stroke-width="1.6"/>
+ <path d="M4.6 12 l1 .7 M7.2 9.9 l.5 1 M10 9.2 v1.1 M12.8 9.9 l-.5 1 M15.4 12 l-1 .7" stroke-width="1.2"/>
+ <path d="M10 15.4 L13.3 11.4" stroke-width="1.6"/><path d="M17.8 3.4 L14.6 6.8" stroke-width="1.7"/><path d="M14.4 4.6 v2.4 h2.4" stroke-width="1.5"/></g>
+ <circle cx="10" cy="15.4" r="1.3" fill="${L}"/>`;
 // 煞車踏板
 const IC_PEDAL = `<g fill="none" stroke="${C}" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><path d="M3.5 1.5 h11 q1.6 0 1.4 1.6 l-1.3 7.6 q-.25 1.5 -1.8 1.5 h-7.6 q-1.55 0 -1.8 -1.5 l-1.3 -7.6 q-.2 -1.6 1.4 -1.6z"/><path d="M5.6 4.6 h6.8 M6 7.4 h6"/><path d="M9 12.2 v3.3"/></g>`;
 // 電瓶
@@ -76,10 +80,9 @@ export class Cluster {
   <div class="clu-fly">${svg('clu-gauge', '0 0 223 223', GAUGE_SVG)}<div class="clu-spd"><span class="clu-spdw"><b class="clu-num">0</b><span class="clu-unit">km/h</span></span></div></div>
   <div class="clu-gear clu-f"><span>P</span></div>
   <div class="clu-lim"><b>–</b></div>
-  ${svg('clu-ic clu-f lta', '0 0 48 24', IC_LTA)}
-  ${svg('clu-ic clu-f lda', '0 0 26 22', IC_LDA)}
-  ${svg('clu-ic clu-f acc', '0 0 24 23', IC_ACC)}
-  ${svg('clu-ic clu-f vsc', '0 0 22 24', IC_VSC)}
+  ${svg('clu-ic clu-f lta', '0 0 60 26', IC_LTA)}
+  ${svg('clu-ic clu-f lda', '0 0 28 17', IC_LDA)}
+  ${svg('clu-ic clu-f ccs', '0 0 19 16', IC_CCS)}
   ${svg('clu-ic clu-f pedal', '0 0 18 16', IC_PEDAL)}
   <div class="clu-batt clu-f">${svg('', '0 0 22 14', IC_BATT)}<span>82%</span></div>
 </div>`;

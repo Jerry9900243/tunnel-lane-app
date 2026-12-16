@@ -386,10 +386,9 @@ body:not(.nomap) .cms-sign { display:none; }
 .clu-lim.w3 b { font-size:9.5px; }
 .clu-lim.none b { width:12px; height:2.4px; font-size:0; background:#e2574f; border-radius:2px; }
 .clu-ic { position:absolute; overflow:visible; }
-.clu-ic.lta { left:166px; top:117px; width:48px; height:24px; }
-.clu-ic.lda { left:226px; top:103px; width:22px; height:19px; }
-.clu-ic.acc { left:251px; top:101px; width:22px; height:21px; }
-.clu-ic.vsc { left:228px; top:124px; width:18px; height:20px; }
+.clu-ic.lta { left:164px; top:119px; width:58px; height:25px; }
+.clu-ic.lda { left:233px; top:108px; width:26px; height:16px; }
+.clu-ic.ccs { left:236px; top:128px; width:19px; height:16px; }
 .clu-ic.pedal { left:263px; top:141px; width:18px; height:16px; }
 .clu-batt { position:absolute; left:316px; top:142px; color:#eef5ff; font-size:16px; display:flex; align-items:center; gap:4px; }
 .clu-batt svg { width:21px; height:14px; }
