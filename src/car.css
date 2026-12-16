@@ -276,13 +276,33 @@ body.nav-on .gps-weak { top:calc(var(--it) + 86px); }
 .gps-weak.dr { background:#1e3a8ae6; color:#bfdbfe; }
 
 /* 油量（像儀表右下角）：只有時速錶的畫面才出現 */
-.fuel-box { position:absolute; right:12px; bottom:clamp(70px, 17vh, 96px); display:flex; align-items:center; gap:8px; color:#e2e8f0; font-size:clamp(14px, 3.6vh, 18px);
+.fuel-box { display:flex; align-items:center; gap:8px; color:#e2e8f0; font-size:clamp(13px, 3.2vh, 16px);
   opacity:0; transition:opacity .5s ease; pointer-events:none; }
 .fuel-box.show { opacity:1; transition-delay:.35s; }
 .fuel-box .fb-ic { width:1.25em; height:1.25em; fill:#cbd5e1; }
 .fuel-box b { font-weight:800; min-width:4.2em; }
 .fuel-box .fb-e, .fuel-box .fb-f { color:#94a3b8; font-size:.85em; }
-.fb-bar { width:clamp(90px, 22vw, 150px); height:6px; border-radius:3px; background:#334155; overflow:hidden; position:relative; }
-.fb-bar i { position:absolute; left:0; top:0; bottom:0; width:0; border-radius:3px; background:linear-gradient(90deg, #f59e0b, #fbbf24); transition:width .6s ease; }
-.fuel-box.low .fb-bar i { background:#ef4444; }
+.fb-bar { flex:0 1 auto; width:clamp(48px, 9vw, 120px); height:7px; border-radius:4px; position:relative;
+  /* 底色：整條漸層調暗（紅 → 橘 → 琥珀），看得出滿格的樣子 */
+  background:linear-gradient(90deg, #7f1d1d 0%, #9a3412 18%, #92400e 55%, #78350f 100%); }
+.fb-bar i { position:absolute; left:0; top:0; bottom:0; width:0; border-radius:4px; transition:width .6s ease;
+  /* 油量：低油段紅、往滿漸層成橘、琥珀、淡金（像儀表的彩色條），右端一條白色指針 */
+  background:linear-gradient(90deg, #ef4444 0%, #f97316 18%, #fb923c 40%, #fbbf24 75%, #fde68a 100%);
+  background-size:clamp(48px, 9vw, 120px) 100%; box-shadow:0 0 8px rgba(251,146,60,.45); }
+.fb-bar i::after { content:''; position:absolute; right:-1px; top:-3px; bottom:-3px; width:2px; border-radius:1px; background:#fff; box-shadow:0 0 4px #fff; }
+.fuel-box.low .fb-bar i { background:#ef4444; box-shadow:0 0 8px rgba(239,68,68,.6); }
 .fuel-box.low .fb-ic { fill:#f87171; }
+
+/* 總里程（左下，跟油量同一排） */
+.odo-box { display:flex; align-items:baseline; gap:4px; color:#e2e8f0; font-size:clamp(13px, 3.2vh, 16px); white-space:nowrap;
+  opacity:0; transition:opacity .5s ease; pointer-events:none; }
+.odo-box.show { opacity:1; transition-delay:.35s; }
+.odo-box .ob-lbl { font-size:.68em; font-weight:800; color:#94a3b8; letter-spacing:.5px; }
+.odo-box b { font-weight:800; font-variant-numeric:tabular-nums; }
+.odo-box .ob-u { font-size:.8em; color:#94a3b8; }
+
+.car-data { position:absolute; left:12px; right:12px; bottom:clamp(10px, 3vh, 18px); display:flex; justify-content:space-between; align-items:center; gap:10px; pointer-events:none; }
+.car-data .fuel-box { margin-left:auto; gap:5px; white-space:nowrap; }
+.car-data .fuel-box b { min-width:0; }
+/* 有車輛資訊時，底下那行灰色說明收起來（位置讓給里程與油量） */
+.free-msg.has-car { opacity:0 !important; }

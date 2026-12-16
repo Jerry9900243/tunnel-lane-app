@@ -222,12 +222,24 @@ window.__carFuel = (pct, km, low) => {
   state.fuel = { pct: pct >= 0 ? pct : null, km: km >= 0 ? km : null, low: !!low, t: Date.now() };
   renderFuel();
 };
+window.__carOdo = (km) => { state.odo = { km, t: Date.now() }; renderFuel(); };
 function renderFuel() {
+  // 總里程（左下）
+  const ob = $('#odoBox');
+  if (ob) {
+    const o = state.odo, hasO = o && Date.now() - o.t < 30 * 60e3;
+    ob.hidden = !hasO;
+    if (hasO) {
+      ob.classList.toggle('show', $('#freeMsg')?.classList.contains('show'));
+      setText($('#odoNum'), o.km.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 }));
+    }
+  }
   const box = $('#fuelBox');
   if (!box) return;
   const f = state.fuel;
   const has = f && Date.now() - f.t < 10 * 60e3 && (f.pct != null || f.km != null);
   box.hidden = !has;
+  $('#freeMsg')?.classList.toggle('has-car', !!(has || (ob && !ob.hidden)));
   if (!has) return;
   box.classList.toggle('show', $('#freeMsg')?.classList.contains('show'));
   box.classList.toggle('low', f.low || (f.pct != null && f.pct < 12));

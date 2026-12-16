@@ -510,11 +510,31 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
         };
         try { carInfo.addEnergyLevelListener(ContextCompat.getMainExecutor(getCarContext()), fuelListener); }
         catch (Exception e) { fuelListener = null; Log.w(TAG, "油量讀不到", e); }
+        startOdometer();
+    }
+
+    // ── 總里程（有提供的車才有）：每多 0.1 公里送一次 → window.__carOdo(公里)
+    private OnCarDataAvailableListener<Mileage> odoListener;
+    private long odoLast = -1;
+
+    private void startOdometer() {
+        if (carInfo == null || odoListener != null) return;
+        odoListener = mi -> {
+            if (!ok(mi.getOdometerMeters())) return;
+            long hm = Math.round(mi.getOdometerMeters().getValue() / 100f); // 0.1 公里為單位
+            if (hm == odoLast) return;
+            odoLast = hm;
+            if (engine != null) engine.eval("window.__carOdo&&window.__carOdo(" + (hm / 10.0) + ")");
+        };
+        try { carInfo.addMileageListener(ContextCompat.getMainExecutor(getCarContext()), odoListener); }
+        catch (Exception e) { odoListener = null; Log.w(TAG, "里程讀不到", e); }
     }
 
     private void stopCarSpeed() {
         try { if (carInfo != null && fuelListener != null) carInfo.removeEnergyLevelListener(fuelListener); } catch (Exception ignored) { }
         fuelListener = null; fuelLast = "";
+        try { if (carInfo != null && odoListener != null) carInfo.removeMileageListener(odoListener); } catch (Exception ignored) { }
+        odoListener = null; odoLast = -1;
         try { if (carInfo != null && speedListener != null) carInfo.removeSpeedListener(speedListener); } catch (Exception ignored) { }
         carInfo = null; speedListener = null; carSpeedLastSent = 0;
     }
