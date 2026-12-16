@@ -318,3 +318,23 @@ body.nomap .cms-post { flex:1; min-height:0; align-items:stretch; }
 body.nomap .cms-legs { align-self:center; }
 body.nomap .cms-board { flex:1; min-height:0; width:100%; box-sizing:border-box; overflow:hidden; justify-content:center; }
 .cms-sign:not(.lit) .cms-board { opacity:.75; }
+
+/* ── 副圖電子看板（左邊）── */
+.led-board { flex-shrink:0; display:flex; align-items:center; gap:10px; border-radius:10px; padding:clamp(4px, 1.2vh, 8px) 12px; border:3px solid #6b7280;
+  background:#050505 radial-gradient(circle, #1a1a1a 0.9px, transparent 1.1px) 0 0 / 4px 4px; box-shadow:inset 0 0 0 2px #111; }
+.lb-tag { flex-shrink:0; color:#cbd5e1; font-weight:700; font-size:clamp(10px, 2.6vh, 12px); text-align:center; line-height:1.25; }
+.lb-tx { min-width:0; flex:1; }
+.lb-tx div { color:#ffb020; font-weight:900; letter-spacing:.04em; line-height:1.25; font-size:clamp(14px, 4.2vh, 21px); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+  text-shadow:0 0 4px #ff8a00, 0 0 10px #ff8a0088; animation: ledBreath 2.6s ease-in-out infinite; }
+.lb-tx div.red { color:#ff4d3d; text-shadow:0 0 4px #ff2a1a, 0 0 10px #ff2a1a88; }
+.lb-tx div.green { color:#38f07a; text-shadow:0 0 4px #10d060, 0 0 10px #10d06088; }
+/* Android Auto 地圖不放直立看板 */
+body:not(.nomap) .cms-sign { display:none; }
+
+/* 導航列縮小（少擋地圖） */
+.nav-bar { padding:5px 10px; gap:8px; border-radius:12px; }
+.nb-ic { font-size:clamp(24px, 6.2vh, 32px); }
+.nb-tx b { font-size:clamp(16px, 4.6vh, 22px); }
+.nb-tx span { font-size:clamp(12px, 3.4vh, 16px); }
+.nb-side { font-size:clamp(10px, 2.7vh, 13px); gap:3px; }
+.nb-side button { height:26px; padding:0 8px; font-size:12px; }

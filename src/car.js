@@ -327,7 +327,17 @@ function renderCms(loc) {
       if (!best || d < best.d) best = { c, d };
     }
   }
-  if (state.nav && !NOMAP) best = null; // 導航中：地圖上不放直立看板（太小看不清楚）
+  // 前方 1 公里內：語音唸一次看板內容（同一面看板、同樣文字只唸一次）
+  if (best && best.d <= 1) {
+    const sayKey = `${best.c.id}|${best.c.lines.join('|')}`;
+    if (state.cmsSaid !== sayKey) {
+      state.cmsSaid = sayKey;
+      if (state.voice) speak(`前方看板：${best.c.lines.join('，').replace(/[→➔>]/g, '到').replace(/(\S)[-－~～](\S)/g, '$1到$2')}`);
+    }
+  }
+  state.cmsBest = best;
+  // Android Auto 地圖：不放直立看板（內容顯示在左邊電子看板）
+  if (!NOMAP) { el.classList.remove('show'); return; }
   if (!best) {
     state.cmsShown = null;
     el.classList.remove('lit');
@@ -413,7 +423,8 @@ function evaluate() {
   const msg = notifier.decide(m, adv, level);
   if (!msg) return;
   if (state.voice) speak(msg.speech || msg.title);
-  if (MODE === 'car') { showAlert(msg); if (msg.kind) popCamFor(msg); }
+  // 畫面不再跳提醒框（擋視線、跟左邊電子看板重複）；語音照唸
+  if (MODE === 'car' && msg.kind) popCamFor(msg);
   N?.notify(msg.title, msg.body);
 }
 
@@ -1226,43 +1237,55 @@ function renderMain() {
     return `<div class="lane ${isRec ? 'rec-l' : ''}" style="--c:${lv?.color || '#64748b'}"><div class="n">${isRec ? `⬆ ${ln(i)}` : ln(i)}</div><div class="s">${s ?? '–'}<small> ${isRec ? '建議' : lv?.label || ''}</small></div></div>`;
   }).join('') + (sh != null ? `<div class="lane shoulder"><div class="n">${tiles > 4 ? '路肩' : '路肩開放'}</div><div class="s">${sh}<small> 路肩</small></div></div>` : ''));
 
-  // 前方隧道提醒
+  // ── 副圖電子看板（左邊，取代原本的提醒列）：前方門架看板 ＞ 區間測速 ＞ 事故 ＞ 降速 ＞ 隧道禁止變換車道 ＞ 3 公里內的隧道
+  //    有內容時取代綠色「建議」列（下排車道格子仍有黃色建議）；沒有就顯示建議列
   const ta = $('#tunnelAhead');
+  ta.hidden = true;
   const adv = !state.manual ? state.adv : null;
-  if (adv?.inZone || adv?.zone) {
+  const L = (t, c = '') => ({ t, c });
+  let led = null;
+  const cb = !NOMAP && !state.manual ? state.cmsBest : null;
+  if (cb) {
+    led = { tag: [cb.d < 0.15 ? '看板' : `前方`, cb.d < 0.15 ? '' : fmtAhead(cb.d), cb.d < 0.15 ? '' : '看板'].filter(Boolean), lines: cb.c.lines.slice(0, 3).map((t) => L(t, cmsColor(t))) };
+  } else if (adv?.inZone || adv?.zone) {
     const zz = adv.inZone || adv.zone;
-    setCls(ta, 'tunnel-ahead zone'); fadeShow(ta); ta.style.removeProperty('--c');
-    ta.textContent = adv.inZone
-      ? `📷 區間測速中・限速 ${zz.z.limit}・剩 ${zz.left.toFixed(1)} 公里`
-      : `📷 ${Math.max(100, Math.round(zz.dist * 10) * 100)} 公尺後 區間測速・全長 ${zz.len.toFixed(1)} 公里・限速 ${zz.z.limit}`;
+    led = adv.inZone
+      ? { tag: ['區間', '測速'], lines: [L(`區間測速中 限速 ${zz.z.limit}`, 'am'), L(`剩 ${zz.left.toFixed(1)} 公里`, 'am')] }
+      : { tag: ['區間', '測速'], lines: [L(`${Math.max(100, Math.round(zz.dist * 10) * 100)} 公尺後 區間測速`, 'am'), L(`全長 ${zz.len.toFixed(1)} 公里 限速 ${zz.z.limit}`, 'am')] };
   } else if (adv?.incident && (adv.incident.inside || adv.incident.dist <= 5)) {
     const { e, dist, inside } = adv.incident;
     const what = e.name || e.type || '事件';
-    const icon = /施工/.test(what + e.type) ? '🚧' : /事故|故障/.test(what + e.type) ? '🚨' : '⚠';
-    setCls(ta, 'tunnel-ahead incident'); fadeShow(ta); ta.style.removeProperty('--c');
-    setText(ta, inside ? `${icon} 目前在${what}路段・請減速注意` : `${icon} ${fmtAhead(dist)}後 ${what}・請減速注意`);
+    led = { tag: [/施工/.test(what + e.type) ? '施工' : /事故|故障/.test(what + e.type) ? '事故' : '注意'], lines: [L(inside ? `目前在${what}路段` : `${fmtAhead(dist)}後 ${what}`, 'red'), L('請減速注意', 'am')] };
   } else if (adv?.slow && adv.slow.dist <= 3) {
-    const s = adv.slow;
-    setCls(ta, 'tunnel-ahead warn'); fadeShow(ta); ta.style.removeProperty('--c');
+    const sl = adv.slow;
     // 「內側降到 45・建議中線/外側」：最慢車道與速度差不多的好車道
-    const ls = [...s.sum.lanes].sort((a, b) => a.avgSpeed - b.avgSpeed);
+    const ls = [...sl.sum.lanes].sort((a, b) => a.avgSpeed - b.avgSpeed);
     const best = ls[ls.length - 1].avgSpeed;
     const good = ls.filter((l) => l.avgSpeed >= best - 3 && l.avgSpeed >= ls[0].avgSpeed + 8).sort((a, b) => a.laneId - b.laneId);
-    const nm = (id) => laneName(id, s.sum.laneCount).replace('車道', '');
-    setText(ta, `⚠ ${fmtAhead(s.dist)}後 ${nm(ls[0].laneId)}降到 ${ls[0].avgSpeed}・建議${good.map((l) => nm(l.laneId)).join('/') || nm(s.sum.recommend.laneId)}`);
+    const nm = (id) => laneName(id, sl.sum.laneCount).replace('車道', '');
+    led = { tag: ['降速'], lines: [L(`${fmtAhead(sl.dist)}後 ${nm(ls[0].laneId)}降到 ${ls[0].avgSpeed}`, 'red'), L(`建議 ${good.map((l) => nm(l.laneId)).join('／') || nm(sl.sum.recommend.laneId)}`, 'green')] };
   } else if (adv?.tunnel) {
     const { t, dist, d } = adv.tunnel;
-    setCls(ta, 'tunnel-ahead warn'); fadeShow(ta); ta.style.removeProperty('--c');
-    setText(ta, `⚠ ${dist.toFixed(1)} 公里後 ${t.name}・禁止變換車道：請先換到${d.recommend.laneId != null ? laneName(d.recommend.laneId, d.laneCount) : '任一車道'}`);
+    led = { tag: ['隧道'], lines: [L(`${dist.toFixed(1)} 公里後 ${t.name}`, 'am'), L(`禁止變換車道 請先換到${d.recommend.laneId != null ? laneName(d.recommend.laneId, d.laneCount) : '任一車道'}`, 'am')] };
   } else {
-    const nt = !state.manual && state.match ? nextTunnels(state.match, 20)[0] : null;
+    const nt = !state.manual && state.match ? nextTunnels(state.match, 3)[0] : null;
     if (nt) {
       const lv = level(nt.d?.avg);
-      setCls(ta, 'tunnel-ahead'); fadeShow(ta); ta.style.setProperty('--c', lv?.color || '#64748b');
-      setText(ta, `${nt.dist > 0.2 ? `前方 ${nt.dist.toFixed(1)} 公里` : "目前在"} ${nt.t.name}・${lv?.label || '無資料'} ${nt.d?.avg ?? '–'} km/h${nt.d?.recommend?.laneId != null ? `・建議${laneName(nt.d.recommend.laneId, nt.d.laneCount)}` : ''}`);
-    } else ta.hidden = true;
+      const c = !lv ? 'am' : nt.d.avg >= 60 ? 'green' : nt.d.avg >= 40 ? 'am' : 'red';
+      led = { tag: ['隧道'], lines: [L(`${nt.dist > 0.2 ? `前方 ${nt.dist.toFixed(1)} 公里` : '目前在'} ${nt.t.name}`, 'am'), L(`${lv?.label || '無資料'} ${nt.d?.avg ?? '–'} km/h${nt.d?.recommend?.laneId != null ? ` 建議${laneName(nt.d.recommend.laneId, nt.d.laneCount)}` : ''}`, c)] };
+    }
   }
+  const lb = $('#ledBoard');
+  if (led) {
+    setHtml($('#lbTag'), led.tag.map(esc).join('<br>'));
+    setHtml($('#lbText'), led.lines.map((l) => `<div class="${l.c}">${esc(l.t)}</div>`).join(''));
+    lb.hidden = false;
+    $('#rec').hidden = true;
+  } else lb.hidden = true;
 }
+
+// 看板文字顏色：壅塞／事故 → 紅；順暢 → 綠；其他 → 琥珀色（像真的看板）
+function cmsColor(t) { return /壅塞|事故|封閉|車禍|故障|施工|慢|回堵/.test(t) ? 'red' : /順暢/.test(t) ? 'green' : 'am'; }
 
 // ── 時速＋限速雙圓 ──
 // big = 平面道路時放在左側中間；small = 有車流畫面時縮在動畫右上角。用 transform 動畫移動／縮放
