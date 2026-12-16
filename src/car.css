@@ -349,3 +349,51 @@ body:not(.nomap) .cms-sign { display:none; }
 .lane.aux.n3 .n { color:#93c5fd; }
 .lane.aux.merge { background:#0c2a3a; border-bottom-color:#38bdf8; }
 .lane.aux.merge .n { color:#7dd3fc; }
+
+/* ── 平面道路儀表板（仿 bZ4X 比例 391×242）────────────────── */
+.clu { position:absolute; inset:0; z-index:4; pointer-events:none; overflow:hidden; font-family: Roboto, Inter, system-ui, sans-serif; }
+.clu.off { visibility:hidden; }
+.clu .clu-bg { position:absolute; inset:0; background: radial-gradient(ellipse 62% 42% at 50% 47%, #0e2c58 0%, #08193a 55%, #030b1c 100%);
+  transition: opacity .55s ease .25s; }
+.clu.lanes .clu-bg { opacity:0; transition: opacity .45s ease; }
+.clu-box { position:absolute; left:0; top:0; width:391px; height:242px; transform-origin:0 0; }
+.clu-line { position:absolute; height:1.4px; background: linear-gradient(90deg, rgba(70,150,255,0), rgba(90,170,255,.8) 35%, rgba(90,170,255,.8) 75%, rgba(70,150,255,0)); transition: opacity .3s ease .3s; }
+.clu-line.r { transform: scaleX(-1); }
+.clu-f { transition: opacity .3s ease .3s; }
+.clu.lanes .clu-f, .clu.lanes .clu-line { opacity:0; transition: opacity .3s ease; }
+.clu-temp { position:absolute; left:9px; top:9px; color:#eef5ff; font-size:19px; font-weight:400; }
+.clu-temp small { font-size:12px; vertical-align:5px; margin-left:1px; }
+.clu-fly { position:absolute; left:84.5px; top:8.5px; width:223px; height:223px; transform-origin:50% 50%;
+  transition: transform .95s cubic-bezier(.65,0,.2,1), opacity .3s ease; will-change: transform; }
+.clu-gauge { position:absolute; inset:0; width:100%; height:100%; overflow:visible; }
+.clu-gauge text { fill:#9cc6ff; font-size:8.5px; font-family: Inter, Roboto, sans-serif; letter-spacing:.6px; text-anchor:middle; }
+.clu.lanes .clu-moon, .clu.lanes .clu-side { opacity:0; transition: opacity .3s ease; }
+.clu-moon, .clu-side { transition: opacity .3s ease .3s; }
+.clu-spd { position:absolute; left:0; right:0; top:36px; text-align:center; }
+.clu-spdw { position:relative; display:inline-block; }
+.clu-num { display:block; color:#fff; font-size:54px; font-weight:300; line-height:1; letter-spacing:-1.5px; font-variant-numeric: tabular-nums; transition: color .3s; }
+.clu.over .clu-num { color:#ffc2c2; }
+.clu-unit { position:absolute; left:calc(100% + 3px); bottom:7px; color:#e6eefb; font-size:11px; white-space:nowrap; }
+.clu.lanes .clu-unit { opacity:0; }
+.clu-gear { position:absolute; left:257px; top:43px; width:30px; height:34px; overflow:hidden; color:#fff; font-size:28px; font-weight:400; text-align:center; }
+.clu-gear span { position:absolute; left:0; right:0; top:0; transition: transform .45s cubic-bezier(.3,0,.2,1), opacity .45s; }
+.clu-gear span.out { transform: translateY(-28px); opacity:0; }
+.clu-gear span.in { transform: translateY(28px); opacity:0; }
+.clu-lim { position:absolute; left:131px; top:115px; width:28px; height:28px; border-radius:50%; background:#f7eeea; border:3px solid #e2574f; box-sizing:border-box;
+  box-shadow: 0 0 0 1px rgba(255,190,180,.35); display:flex; align-items:center; justify-content:center; transform-origin:50% 50%;
+  transition: transform .95s cubic-bezier(.65,0,.2,1), opacity .3s; }
+.clu-lim b { color:#1a1a1a; font: 700 11.5px Inter, Roboto, sans-serif; letter-spacing:-.3px; }
+.clu-lim.w3 b { font-size:9.5px; }
+.clu-lim.none b { width:12px; height:2.4px; font-size:0; background:#e2574f; border-radius:2px; }
+.clu-ic { position:absolute; overflow:visible; }
+.clu-ic.lta { left:166px; top:117px; width:48px; height:24px; }
+.clu-ic.lda { left:226px; top:103px; width:22px; height:19px; }
+.clu-ic.acc { left:251px; top:101px; width:22px; height:21px; }
+.clu-ic.vsc { left:228px; top:124px; width:18px; height:20px; }
+.clu-ic.pedal { left:263px; top:141px; width:18px; height:16px; }
+.clu-batt { position:absolute; left:316px; top:142px; color:#eef5ff; font-size:16px; display:flex; align-items:center; gap:4px; }
+.clu-batt svg { width:21px; height:14px; }
+.clu.gone .clu-fly, .clu.gone .clu-lim { opacity:0; transition: opacity .25s ease; }
+.clu.gone { visibility:hidden; transition: visibility 0s linear .3s; }
+.clu.noanim, .clu.noanim * { transition:none !important; }
+.led-board { position:relative; z-index:6; }

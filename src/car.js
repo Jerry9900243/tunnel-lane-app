@@ -14,6 +14,7 @@ import { shoulderAt, shoulderAsLane } from './data/shoulders.js';
 import { laneProfileAt } from './data/laneprofile.js';
 import { fetchRoute, Navigator, getPlaces, PLACE_NAMES, saveActive, loadActive, fmtDist, navRoadFor } from './nav.js';
 import { SpeedLimits } from './speedlimit.js';
+import { Cluster, outsideTemp } from './cluster.js';
 import { isHazard } from './data/incidents.js';
 import { camsNear, liveSnapshot, liveSrc } from './cctv.js';
 import { initWebCarMode, initIdlePause } from './carweb.js';
@@ -563,8 +564,9 @@ function initUi() {
   if (NOMAP) initStrip();
   else initNav();
   setInterval(renderGpsWeak, 2000);
-  window.addEventListener('resize', () => placeBadge());
-  window.addEventListener('carrotate', () => { placeBadge(); state.renderer?.resize(); state.gl?.resize(); state.mapKey = ''; renderMap(); if (state.follow) followView(true); });
+  if ($('#viewMain')) state.clu = new Cluster($('#viewMain'));
+  window.addEventListener('resize', () => { placeBadge(); state.clu?.layout(); });
+  window.addEventListener('carrotate', () => { placeBadge(); state.clu?.layout(); state.renderer?.resize(); state.gl?.resize(); state.mapKey = ''; renderMap(); if (state.follow) followView(true); });
   renderNorth();
   renderVoice();
   renderPanel();
@@ -1171,7 +1173,7 @@ function renderMain() {
       setHtml(empty, !state.traffic ? '載入路況中…' : `等待 GPS 定位…${diagHtml()}`);
       recEl0.hidden = true; rowEl0.hidden = true;
       free.classList.remove('show');
-      $('#spdBadge').hidden = true;
+      $('#spdBadge').hidden = true; state.clu?.hideNow(); state.cluMode = null;
     }
     return;
   }
@@ -1365,66 +1367,121 @@ function fadeShow(el) {
 }
 
 function updateBadge(small) {
-  const b = $('#spdBadge');
+  const b = $('#spdBadge'), clu = state.clu;
   // 有車輛車速時一律用車速（每秒最多 10 次，跟儀表一致；GPS 還沒定位、訊號弱、進隧道都照樣顯示）
   const fromCar = carSpeedFresh();
-  if (!state.loc && !fromCar) { b.hidden = true; return; }
-  const first = b.hidden;
-  b.hidden = false;
+  if (!state.loc && !fromCar) { b.hidden = true; clu?.hideNow(); state.cluMode = null; return; }
   const ms = fromCar ? state.carSpd.v : state.loc.speed;
   const kmh = ms != null ? Math.round(ms * 3.6) : null;
   b.classList.toggle('from-car', !!fromCar);
   setText($('#spdUnit'), fromCar ? 'km/h 車' : 'km/h');
   const lim = state.limit;
-  // 限速圈淡入淡出（不直接消失），位置也一起平滑移動
   b.classList.toggle('nolim', lim == null);
   if (lim != null) { setText($('#limNum'), String(lim)); $('#spdLim').classList.toggle('w3', lim >= 100); }
   b.classList.toggle('over', lim != null && kmh != null && kmh > lim);
   b.classList.toggle('g-near', lim != null && kmh != null && kmh <= lim && kmh > lim - 5);
   b.classList.toggle('g-ok', lim != null && kmh != null && kmh <= lim - 5);
-  // 數字與光條像儀表指針一樣平滑追上新車速（每個畫面更新，不會一格一格跳）
-  setGaugeTarget(ms != null ? ms * 3.6 : null, first);
   if (lim != null) $('#gLimit').style.transform = `rotate(${(-135 + (Math.min(160, lim) / 160) * 270).toFixed(1)}deg)`;
+  const first = state.cluMode == null;
+  if (clu) {
+    clu.setLimit(lim);
+    clu.setOver(lim != null && kmh != null && kmh > lim);
+    if (state.loc) clu.setTemp(outsideTemp(state.loc, (c) => clu.setTemp(c)));
+  }
+  // 數字與光條像儀表指針一樣平滑追上新車速（一個數字一個數字走）
+  setGaugeTarget(ms != null ? ms * 3.6 : null, first);
+  const mode = small ? 'lanes' : 'city';
+  if (!clu) { // 沒有儀表板（保險）：照舊只用雙圓
+    state.badgeSmall = small; b.hidden = false; placeBadge(); return;
+  }
   if (first) {
-    state.badgeSmall = small;
-    b.classList.add('noanim');
-    placeBadge();
-    requestAnimationFrame(() => requestAnimationFrame(() => b.classList.remove('noanim')));
+    state.cluMode = mode; state.badgeSmall = small;
+    if (small) { clu.hideNow(); showBadgeNow(); } else { b.hidden = true; clu.showNow(); }
     return;
   }
-  if (state.badgeSmall !== small) {
-    // 上／下國道切換：這一刻畫面很多東西同時改變（建議列、標題、提醒…），要重畫一次。
-    // 等那一次重畫完成（兩個畫面後）才開始移動雙圓，動畫第一格就不會被重畫拖慢而「跳」過去
-    state.badgeSmall = small;
+  if (state.cluMode !== mode) {
+    // 上／下國道切換：這一刻畫面很多東西同時改變，要重畫一次；等兩個畫面後才開始動畫，第一格不會「跳」
+    state.cluMode = mode; state.badgeSmall = small;
     clearTimeout(state.badgeMoveT);
-    requestAnimationFrame(() => requestAnimationFrame(() => { state.badgeMoveT = setTimeout(placeBadge, 0); }));
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      state.badgeMoveT = setTimeout(() => {
+        if (state.cluMode !== mode) return;
+        if (small) clu.toLanes(badgeGeom(), () => { if (state.cluMode === 'lanes') showBadgeNow(); });
+        else { b.hidden = true; clu.fromLanes(badgeGeom()); }
+      }, 0);
+    }));
     return;
   }
+  if (small && !b.hidden) placeBadge();
+}
+function showBadgeNow() {
+  const b = $('#spdBadge');
+  b.classList.add('noanim');
+  b.hidden = false;
   placeBadge();
+  requestAnimationFrame(() => requestAnimationFrame(() => b.classList.remove('noanim')));
+}
+// 車道畫面右上角雙圓的位置（跟 placeBadge 的國道模式同一套算法）
+function badgeGeom() {
+  const vm = $('#viewMain'), wrap = $('.cv-wrap'), b = $('#spdBadge');
+  const W = vm.clientWidth, H = vm.clientHeight;
+  const D = Math.max(60, Math.round(Math.min(H * 0.55, (W - 28) / 2.12, 190)));
+  const two = !b.classList.contains('nolim');
+  const d = Math.max(38, Math.min(60, H * 0.16)), sc = d / D;
+  const bw = two ? D * 2.12 : D;
+  const x = wrap.offsetLeft + wrap.clientWidth - 8 - bw * sc, y = wrap.offsetTop + 8;
+  return { cur: { cx: x + d / 2, cy: y + d / 2, d }, lim: two ? { cx: x + (D * 1.12 + D / 2) * sc, cy: y + d / 2, d } : null };
 }
 
 // ── 時速錶平滑顯示 ──
-// 車速（車子每秒送 10 次、GPS 每秒 1 次）是「目標值」，畫面每一格往目標靠近（時間常數約 0.2 秒），
-// 數字跟環形光條都跟著連續變化，就像儀表指針
-const gauge = { shown: null, target: null, raf: 0, last: 0 };
+// 車速（車子每秒送 10 次、GPS 每秒 1 次）是「量測值」。畫面每一格：
+// 1. 依最近的加減速趨勢往前推估「現在」的車速（補上兩筆資料之間的空檔，不會有延遲感）
+// 2. 顯示值往推估值追，但數字一次只走 1：一個數字一個數字往上加、往下降，不會跳號
+// 3. 減速度（公尺/秒²）換算煞車力道，給儀表右側的煞車弧
+const gauge = { shown: null, disp: null, v: null, slope: 0, at: 0, gap: 0.1, raf: 0, last: 0, brk: 0 };
 function setGaugeTarget(kmh, jump) {
-  gauge.target = kmh;
-  if (kmh == null) { gauge.shown = null; drawGauge(null); return; }
-  if (gauge.shown == null || jump) { gauge.shown = kmh; drawGauge(kmh); return; }
-  if (!gauge.raf) { gauge.last = performance.now(); gauge.raf = requestAnimationFrame(gaugeStep); }
+  const now = performance.now();
+  if (kmh == null) { gauge.shown = null; gauge.disp = null; gauge.v = null; gauge.slope = 0; drawGauge(); return; }
+  if (gauge.v != null) {
+    const dt = (now - gauge.at) / 1000;
+    if (dt > 0.03 && dt < 3) {
+      gauge.gap += (Math.min(1.5, dt) - gauge.gap) * 0.3;        // 資料間隔（車速約 0.1 秒、GPS 約 1 秒）
+      const sl = (kmh - gauge.v) / dt;
+      gauge.slope += (Math.max(-60, Math.min(40, sl)) - gauge.slope) * (dt > 0.5 ? 0.7 : 0.35);
+    }
+  }
+  if (kmh <= 0.5) gauge.slope = Math.min(gauge.slope, 0) * 0.5;
+  gauge.v = kmh; gauge.at = now;
+  if (gauge.shown == null || jump) { gauge.shown = kmh; gauge.disp = Math.round(kmh); drawGauge(); }
+  if (!gauge.raf) { gauge.last = now; gauge.raf = requestAnimationFrame(gaugeStep); }
 }
 function gaugeStep(t) {
   gauge.raf = 0;
-  if (gauge.target == null || gauge.shown == null) return;
-  const dt = Math.min(0.1, (t - gauge.last) / 1000);
+  if (gauge.v == null || gauge.shown == null) return;
+  const dt = Math.min(0.1, Math.max(0, (t - gauge.last) / 1000));
   gauge.last = t;
-  const diff = gauge.target - gauge.shown;
-  gauge.shown = Math.abs(diff) < 0.05 ? gauge.target : gauge.shown + diff * (1 - Math.exp(-dt / 0.2));
-  drawGauge(gauge.shown);
-  if (gauge.shown !== gauge.target && !document.hidden) gauge.raf = requestAnimationFrame(gaugeStep);
+  // 往前推估：最多推到下一筆資料該來的時間（推太遠容易超過，回頭時數字會倒退）
+  const age = Math.min((t - gauge.at) / 1000, gauge.gap * 0.9, 1.2);
+  const target = Math.max(0, gauge.v + gauge.slope * age);
+  const d = target - gauge.shown;
+  // 追趕速度：差越多追越快，但每一格最多 0.9（數字一定一個一個走）
+  const rate = Math.max(3, Math.abs(d) / 0.12);
+  gauge.shown += Math.sign(d) * Math.min(Math.abs(d), rate * dt, 0.9);
+  // 顯示的整數：超過半格多一點才換（不會在兩個數字間閃），一次只換 1
+  if (gauge.disp == null) gauge.disp = Math.round(gauge.shown);
+  else if (gauge.shown > gauge.disp + 0.6) gauge.disp += 1;
+  else if (gauge.shown < gauge.disp - 0.6) gauge.disp -= 1;
+  // 煞車力道：減速度 0～4.5 m/s² 對應 0～滿；放開後慢慢退
+  const dec = Math.max(0, -gauge.slope) / 3.6;
+  const want = gauge.v < 1 ? 0 : Math.min(1, Math.max(0, (dec - 0.4) / 4.1));
+  gauge.brk += (want - gauge.brk) * Math.min(1, dt * (want > gauge.brk ? 7 : 2.5));
+  drawGauge();
+  const moving = Math.abs(d) > 0.02 || gauge.brk > 0.005 || Math.abs(gauge.disp - gauge.shown) > 0.6 || (t - gauge.at) / 1000 < gauge.gap;
+  if (moving && !document.hidden) gauge.raf = requestAnimationFrame(gaugeStep);
 }
-function drawGauge(kmh) {
-  setText($('#spdNum'), kmh == null ? '–' : String(Math.round(kmh)));
+function drawGauge() {
+  const kmh = gauge.shown, disp = gauge.disp;
+  setText($('#spdNum'), disp == null ? '–' : String(Math.max(0, disp)));
   // 環形錶：0～160 km/h 對應 270°；光條長度＝車速（用小數，光條連續移動）
   const pct = Math.max(0, Math.min(100, ((kmh ?? 0) / 160) * 100));
   const fill = $('#gFill');
@@ -1432,6 +1489,18 @@ function drawGauge(kmh) {
   const dash = `${pct.toFixed(2)} 101`;
   if (fill.style.strokeDasharray !== dash) fill.style.strokeDasharray = dash;
   fill.style.opacity = pct < 0.6 ? '0' : '1';
+  if (state.clu) {
+    state.clu.setSpeed(kmh, disp == null ? null : Math.max(0, disp));
+    state.clu.setBrake(gauge.brk);
+    updateGear(disp);
+  }
+}
+// 檔位（由車速推算）：剛連上 P；有車速 D；停住 2 秒 N；再動就 D
+function updateGear(disp) {
+  const clu = state.clu;
+  if (disp == null) return;
+  if (disp > 0) { clearTimeout(state.gearT); state.gearT = 0; clu.setGear('D'); return; }
+  if (clu.gear === 'D' && !state.gearT) state.gearT = setTimeout(() => { state.gearT = 0; if (!gauge.disp) clu.setGear('N'); }, 2000);
 }
 
 // 位置只用 transform；大小以整個左側區塊計算（固定不變），不會因為下面元件出現／消失而跳動
