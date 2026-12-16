@@ -6,8 +6,8 @@ const NS = 'http://www.w3.org/2000/svg';
 const W0 = 391, H0 = 242;
 // 時速弧圓心、半徑（在 223×223 的方框裡）
 const CX = 111.5, CY = 111.5, R = 100;
-const A0 = -124, A1 = 50;     // 時速 0～280
-const B0 = 70, B1 = 114;      // 煞車力道
+const A0 = -124, A1 = 46;     // 時速 0～280（46°～74° 的缺口放檔位，缺口中心 60°）
+const B0 = 74, B1 = 114;      // 煞車力道
 const C0 = 128, C1 = 226;     // 下方月牙
 const pt = (a, r = R) => [CX + r * Math.sin((a * Math.PI) / 180), CY - r * Math.cos((a * Math.PI) / 180)];
 const f2 = (n) => n.toFixed(2);
