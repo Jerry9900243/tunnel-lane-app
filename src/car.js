@@ -169,6 +169,25 @@ function diagHtml() {
   return `<div style="margin-top:10px;font-size:13px;color:#94a3b8;line-height:1.6;text-align:left">${lines.join('<br>')}${tip ? `<br><b style="color:#fbbf24">${tip}</b>` : ''}</div>`;
 }
 
+// ── 車輛車速（Android Auto 車機提供，有些車沒有）──
+// 有車速時：時速錶用車子的速度（跟儀表一致），定位的速度也換成車速（隧道裡 GPS 斷了也有）
+const CAR_SPD_MSG = { 2: '這台車沒有提供車速給 Android Auto', 3: '車速暫時無法取得', 0: '車速狀態未知', '-1': '車機的 Android Auto 版本太舊', '-2': '沒有讀取車速的權限', '-3': '讀取車速失敗', '-4': '車子沒有回應車速' };
+window.__carSpeed = (v, status, note) => {
+  const ok = status === 1 && v >= 0;
+  if (ok) state.carSpd = { v, t: performance.now() };
+  const prev = state.carSpdStatus;
+  state.carSpdStatus = ok ? 1 : status;
+  // 測試結果：只在狀態改變時提示＋記錄（手機 App ⚙ 設定看得到）
+  if (prev !== state.carSpdStatus) {
+    const why = status === -3 || status === -1 ? note || CAR_SPD_MSG[status] : CAR_SPD_MSG[status] || note || '無法取得車速';
+    const msg = ok ? '已讀到車輛車速（跟儀表一致，隧道裡也有）' : `${why}，改用 GPS 車速`;
+    if (!(prev === 1 && !ok && status === 3)) showAlert({ title: ok ? '🚗 車速來源：車輛' : '🚗 車速來源：GPS', body: msg });
+    try { localStorage.setItem('car-speed-test', JSON.stringify({ ok, status, note: msg, at: new Date().toLocaleString('zh-TW', { hour12: false }) })); } catch { /* ignore */ }
+  }
+  if (ok && MODE === 'car') updateBadge(state.badgeSmall);
+};
+const carSpeedFresh = () => state.carSpd && performance.now() - state.carSpd.t < 2500;
+
 // ── 初始化 ─────────────────────────────────────────
 async function init() {
   if (MODE === 'car') initUi();
@@ -227,6 +246,7 @@ function onLocation(loc) {
   if (loc.heading != null && loc.heading < 0) loc.heading = null;
   if (loc.speed != null && loc.speed < 0) loc.speed = null;
   loc.t = Date.now();
+  if (carSpeedFresh()) loc.speed = state.carSpd.v; // 車子的速度比 GPS 準
   // 精準度差 / 亂跳 / 停車飄移 → 濾掉
   state.idle?.note(loc);
   if (!gpsFilter.push(loc)) { renderGpsWeak(); return; }
@@ -1139,8 +1159,12 @@ function updateBadge(small) {
   if (!state.loc) { b.hidden = true; return; }
   const first = b.hidden;
   b.hidden = false;
-  const kmh = state.loc.speed != null ? Math.round(state.loc.speed * 3.6) : null;
+  const fromCar = carSpeedFresh();
+  const ms = fromCar ? state.carSpd.v : state.loc.speed;
+  const kmh = ms != null ? Math.round(ms * 3.6) : null;
   setText($('#spdNum'), kmh == null ? '–' : String(kmh));
+  b.classList.toggle('from-car', !!fromCar);
+  setText($('#spdUnit'), fromCar ? 'km/h 車' : 'km/h');
   const lim = state.limit;
   // 限速圈淡入淡出（不直接消失），位置也一起平滑移動
   b.classList.toggle('nolim', lim == null);

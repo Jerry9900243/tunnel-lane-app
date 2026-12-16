@@ -583,7 +583,18 @@ function initNavPlaces() {
 }
 
 // 車道數／限速行車紀錄（車機畫面或背景語音記錄，存在同一個 App 的 localStorage）
+function renderCarSpeedTest() {
+  const el = $('#carSpdTest');
+  if (!el) return;
+  try {
+    const r = JSON.parse(localStorage.getItem('car-speed-test') || 'null');
+    if (r) el.textContent = `🚗 車輛車速測試（${r.at}）：${r.ok ? '✅ ' : '❌ '}${r.note}`;
+  } catch { /* ignore */ }
+}
+
 function initLaneLog() {
+  renderCarSpeedTest();
+  $('#settingsBtn').addEventListener('click', renderCarSpeedTest);
   const read = () => { try { return JSON.parse(localStorage.getItem('lane-log') || '[]'); } catch { return []; } };
   const status = () => { const n = read().length; $('#laneLogStatus').textContent = n ? `目前有 ${n} 筆紀錄（${read()[0].t} 起）` : '目前沒有紀錄（開車經過國道偵測器時會自動記錄）'; };
   status();

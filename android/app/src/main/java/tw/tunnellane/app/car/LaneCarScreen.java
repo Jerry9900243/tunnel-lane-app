@@ -34,6 +34,13 @@ import androidx.core.graphics.drawable.IconCompat;
 import androidx.lifecycle.DefaultLifecycleObserver;
 import androidx.lifecycle.LifecycleOwner;
 
+import androidx.car.app.hardware.CarHardwareManager;
+import androidx.car.app.hardware.common.CarValue;
+import androidx.car.app.hardware.common.OnCarDataAvailableListener;
+import androidx.car.app.hardware.info.CarInfo;
+import androidx.car.app.hardware.info.Speed;
+import androidx.core.content.ContextCompat;
+
 import tw.tunnellane.app.LaneEngine;
 import tw.tunnellane.app.R;
 import tw.tunnellane.app.auto.DriveService;
@@ -177,6 +184,7 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
             engine.setOnReady(() -> {
                 applyArea();
                 cmdQueryVoice();
+                startCarSpeed();
             });
             // 網頁繪圖程序被回收 → 用目前的畫布整個重建
             engine.setOnGone(() -> {
@@ -295,7 +303,73 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
         release();
     }
 
+    // ── 車輛車速（Android Auto 車機提供；不是每台車都有）──
+    // 結果傳給網頁：window.__carSpeed(公尺/秒, 狀態, 說明)
+    //   狀態 1 = 成功；2 = 車子沒實作；3 = 暫時沒有；0 = 未知；-1 = 車機版本太舊；-2 = 沒有權限；-3 = 錯誤；-4 = 車子沒回應
+    private static final String CAR_SPEED_PERM = "com.google.android.gms.permission.CAR_SPEED";
+    private CarInfo carInfo;
+    private OnCarDataAvailableListener<Speed> speedListener;
+    private boolean carSpeedGot, carSpeedAsked;
+    private long carSpeedLastSent;
+
+    private void startCarSpeed() {
+        if (carInfo != null) return;
+        int api = getCarContext().getCarAppApiLevel();
+        if (api < 3) { sendCarSpeed(-1f, -1, "車機的 Android Auto 版本太舊（API " + api + "）"); return; }
+        if (ContextCompat.checkSelfPermission(getCarContext(), CAR_SPEED_PERM) != android.content.pm.PackageManager.PERMISSION_GRANTED && !carSpeedAsked) {
+            carSpeedAsked = true;
+            try {
+                // 不管允不允許都試一次（有些車機不需要這個權限；真的不行會在下面回報「沒有權限」）
+                getCarContext().requestPermissions(java.util.Collections.singletonList(CAR_SPEED_PERM), (granted, rejected) -> startCarSpeed());
+                return;
+            } catch (Exception e) { Log.w(TAG, "無法詢問車速權限", e); }
+        }
+        try {
+            CarHardwareManager hw = getCarContext().getCarService(CarHardwareManager.class);
+            carInfo = hw.getCarInfo();
+            speedListener = sp -> {
+                CarValue<Float> raw = sp.getRawSpeedMetersPerSecond();
+                CarValue<Float> disp = sp.getDisplaySpeedMetersPerSecond();
+                // 優先用「儀表顯示車速」（跟儀表板一致），沒有再用原始車速
+                CarValue<Float> v = disp != null && disp.getStatus() == CarValue.STATUS_SUCCESS ? disp : raw;
+                int st = v == null ? 0 : v.getStatus();
+                Float val = v == null ? null : v.getValue();
+                long now = SystemClock.elapsedRealtime();
+                if (st == CarValue.STATUS_SUCCESS && val != null) {
+                    carSpeedGot = true;
+                    if (now - carSpeedLastSent < 250) return; // 最多每秒 4 次
+                    carSpeedLastSent = now;
+                    sendCarSpeed(val, 1, "");
+                } else if (now - carSpeedLastSent > 3000) {
+                    carSpeedLastSent = now;
+                    sendCarSpeed(-1f, st, st == CarValue.STATUS_UNIMPLEMENTED ? "這台車沒有提供車速" : st == CarValue.STATUS_UNAVAILABLE ? "車速暫時無法取得" : "車速狀態未知");
+                }
+            };
+            carInfo.addSpeedListener(ContextCompat.getMainExecutor(getCarContext()), speedListener);
+            main.postDelayed(() -> { if (!carSpeedGot && carSpeedLastSent == 0) sendCarSpeed(-1f, -4, "車子沒有回應車速"); }, 10_000);
+        } catch (SecurityException e) {
+            carInfo = null;
+            sendCarSpeed(-1f, -2, "沒有讀取車速的權限");
+        } catch (Exception e) {
+            carInfo = null;
+            Log.w(TAG, "讀取車速失敗", e);
+            sendCarSpeed(-1f, -3, "讀取車速失敗：" + e.getClass().getSimpleName());
+        }
+    }
+
+    private void sendCarSpeed(float v, int status, String note) {
+        if (engine == null) return;
+        String n = note.replace("\\", "").replace("'", "");
+        engine.eval("window.__carSpeed&&window.__carSpeed(" + v + "," + status + ",'" + n + "')");
+    }
+
+    private void stopCarSpeed() {
+        try { if (carInfo != null && speedListener != null) carInfo.removeSpeedListener(speedListener); } catch (Exception ignored) { }
+        carInfo = null; speedListener = null; carSpeedLastSent = 0;
+    }
+
     private void release() {
+        stopCarSpeed();
         boolean wasActive = engine != null;
         main.removeCallbacks(speedTick);
         if (pendingUp != null) { main.removeCallbacks(pendingUp); pendingUp = null; }

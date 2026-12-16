@@ -66,4 +66,6 @@
     <!-- Android Auto 導航類車機 App -->
     <uses-permission android:name="androidx.car.app.NAVIGATION_TEMPLATES" />
     <uses-permission android:name="androidx.car.app.ACCESS_SURFACE" />
+    <!-- Android Auto：讀取車輛車速（隧道裡 GPS 斷訊時也有車速）-->
+    <uses-permission android:name="com.google.android.gms.permission.CAR_SPEED" />
 </manifest>

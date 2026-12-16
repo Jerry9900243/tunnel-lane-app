@@ -269,3 +269,6 @@ body.nomap.rot { --pw: calc((100vh - var(--il) - var(--ir)) / 2); }
 .nb-side button { height:34px; padding:0 10px; border-radius:9px; background:#00000055; border:1.5px solid #ffffff88; font-weight:800; font-size:14px; }
 body.nav-on .alert { top:calc(var(--it) + 86px); }
 body.nav-on .gps-weak { top:calc(var(--it) + 86px); }
+
+/* 時速來自車輛（Android Auto）：單位旁標「車」、顏色變青色 */
+.spd.from-car #spdUnit { color:#38bdf8; font-weight:800; }
