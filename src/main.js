@@ -593,7 +593,7 @@ function renderCarSpeedTest() {
   if (box) {
     try {
       const r = JSON.parse(localStorage.getItem('car-info-test') || 'null');
-      box.innerHTML = r ? `<div class="sub">🚗 車輛資訊測試（${esc(r.at)}）</div>` + Object.entries(r.items).map(([k, v]) => `<div class="ci-row"><span>${esc(CAR_INFO_NAMES[k] || k)}</span><span class="${String(v).startsWith('✓') ? 'ok' : 'no'}">${esc(v)}</span></div>`).join('')
+      box.innerHTML = r ? `<div class="sub">🚗 車輛資訊測試（${esc(r.at)}）</div>` + Object.entries(r.items).map(([k, v]) => { v = String(v).replace(/(\S+)\s+\1(?=\s|$)/, '$1'); return `<div class="ci-row"><span>${esc(CAR_INFO_NAMES[k] || k)}</span><span class="${v.startsWith('✓') ? 'ok' : 'no'}">${esc(v)}</span></div>`; }).join('')
         : '<div class="sub">🚗 車輛資訊測試：尚未測試（連上 Android Auto 開啟車機畫面，約 15 秒後自動完成）</div>';
     } catch { /* ignore */ }
   }
