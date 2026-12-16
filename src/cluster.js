@@ -40,14 +40,14 @@ ${(() => { const [x0, y0] = pt(-80, R + 3), [x1, y1] = pt(-80, R - 3); return `<
 
 const C = '#e6f1ff';
 // 以下三個圖示照原廠儀表重畫：車道循跡（灰色待命）、車道偏離警示、雷達定速
-const G = '#80858e', L = '#d8dbe0';
-// 車道循跡：兩條車道線、兩端下彎的橫桿、兩側立柱、下方方向盤
-const IC_LTA = `<g fill="none" stroke="${G}" stroke-linecap="round" stroke-linejoin="round">
- <path d="M.8 21.4 L20 .5" stroke-width="1.5"/><path d="M59.2 22 L40.6 .7" stroke-width="1.5"/>
- <path d="M12 16 v-.8 q0 -1.2 1.2 -1.2 h34 q1.2 0 1.2 1.2 v.8" stroke-width="1.7"/>
- <path d="M20.2 15 v10.2 M39.8 15 v10.2" stroke-width="1.7"/>
- <circle cx="30" cy="20.2" r="5.7" stroke-width="1.7"/></g>
- <path d="M25.4 19.6 q4.6 -2.6 9.2 0 l-1.1 2 q-1.7 .6 -2.1 2.3 v1.4 h-2.8 v-1.4 q-.4 -1.7 -2.1 -2.3z" fill="${G}"/>`;
+const L = '#d8dbe0';
+// 車道循跡：兩側車道線（下寬上窄）、手握方向盤，中間橫線＝車距段數（第一段：離前車最近）
+const IC_LTA = `<g fill="${L}">
+ <path d="M.3 22.9 L4.6 22.9 L21 .7 L19.3 .3z"/><path d="M59.7 22.9 L55.4 22.9 L39 .7 L40.7 .3z"/>
+ <circle cx="29.8" cy="22.3" r="4.8"/>
+ <path d="M23.3 16 q-2.6 0 -3.2 2.4 l-.9 5.6 q-.2 2.4 2.2 2.6 h1.6 q.9 0 .6 -1 l-1 -3.6 q-.4 -2.6 .7 -4.6z"/><path d="M 36.3 16 q 2.6 0 3.2 2.4 l 0.9 5.6 q 0.2 2.4 -2.2 2.6 h -1.6 q -0.9 0 -0.6 -1 l 1 -3.6 q 0.4 -2.6 -0.7 -4.6 z"/></g>
+ <g fill="none" stroke="${L}" stroke-linecap="round"><path d="M12.2 17.2 v-.6 q0 -1.2 1.2 -1.2 h32.8 q1.2 0 1.2 1.2 v.6" stroke-width="1.4"/>
+ <path d="M23.4 23.2 A7.1 7.1 0 1 1 36.2 23.2" stroke-width="1.8"/></g>`;
 // 車道偏離警示：車頭＋兩側虛線車道
 const IC_LDA = `<g stroke="${L}" stroke-width="2.1" stroke-linecap="butt"><path d="M.8 16.6 L2.6 13 M3.6 11 L5.4 7.4 M6.4 5.4 L8.2 1.8"/><path d="M27.2 16.6 L25.4 13 M24.4 11 L22.6 7.4 M21.6 5.4 L19.8 1.8"/></g>
  <path d="M7.6 13.4 v-3.2 q0 -1 .9 -1.4 l1 -.4 l1.3 -2.6 q.4 -.8 1.3 -.8 h4.8 q.9 0 1.3 .8 l1.3 2.6 l1 .4 q.9 .4 .9 1.4 v3.2 h-1.8 v1.4 h-2 v-1.4 h-6.2 v1.4 h-2 v-1.4z" fill="${L}"/>
@@ -80,7 +80,7 @@ export class Cluster {
   <div class="clu-fly">${svg('clu-gauge', '0 0 223 223', GAUGE_SVG)}<div class="clu-spd"><span class="clu-spdw"><b class="clu-num">0</b><span class="clu-unit">km/h</span></span></div></div>
   <div class="clu-gear clu-f"><span>P</span></div>
   <div class="clu-lim"><b>–</b></div>
-  ${svg('clu-ic clu-f lta', '0 0 60 26', IC_LTA)}
+  ${svg('clu-ic clu-f lta', '0 0 60 27', IC_LTA)}
   ${svg('clu-ic clu-f lda', '0 0 28 17', IC_LDA)}
   ${svg('clu-ic clu-f ccs', '0 0 19 16', IC_CCS)}
   ${svg('clu-ic clu-f pedal', '0 0 18 16', IC_PEDAL)}
