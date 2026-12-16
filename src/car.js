@@ -8,9 +8,9 @@ import L from 'leaflet';
 import 'leaflet-rotate';
 import { TunnelRenderer } from './tunnel-renderer.js';
 import { config, getTraffic } from './data/index.js';
-import { matchRoad, aheadAdvice, Notifier, looksDriving, distKm, RoadLock, GpsFilter, LevelTracker, estimateKm } from './driving.js';
+import { matchRoad, matchOnRoad, aheadAdvice, Notifier, looksDriving, distKm, RoadLock, GpsFilter, LevelTracker, estimateKm } from './driving.js';
 import { sectionLimit } from './data/freeway.js';
-import { fetchRoute, Navigator, getPlaces, PLACE_NAMES, saveActive, loadActive, fmtDist } from './nav.js';
+import { fetchRoute, Navigator, getPlaces, PLACE_NAMES, saveActive, loadActive, fmtDist, navRoadFor } from './nav.js';
 import { SpeedLimits } from './speedlimit.js';
 import { isHazard } from './data/incidents.js';
 import { camsNear, liveSnapshot, liveSrc } from './cctv.js';
@@ -327,6 +327,7 @@ function renderCms(loc) {
       if (!best || d < best.d) best = { c, d };
     }
   }
+  if (state.nav && !NOMAP) best = null; // 導航中：地圖上不放直立看板（太小看不清楚）
   if (!best) {
     state.cmsShown = null;
     el.classList.remove('lit');
@@ -379,16 +380,27 @@ function logLane() {
 function evaluate() {
   const loc = state.loc, tr = state.traffic;
   if (!loc || !tr) return;
+  // 導航中：路線目前在哪條國道（含平面／高架）就鎖定那條，不會因為 GPS 飄而判錯或畫面開開關關
+  const navRoad = state.nav && !state.navOff ? navRoadFor(state.navStep, tr.roads) : null;
+  const m0 = (navRoad && matchOnRoad(tr.roads, loc, state.hist, navRoad)) || matchRoad(tr.roads, loc, state.hist);
   // 高架／平面重疊路段（國 1 與五楊高架等）：判斷在哪一層
-  const res = levels.resolve(tr.roads, loc, state.hist, matchRoad(tr.roads, loc, state.hist));
+  const res = levels.resolve(tr.roads, loc, state.hist, m0, navRoad);
   const raw = res.m;
   state.levelInfo = res.info;
-  if (res.info && raw && roadLock.road && roadLock.road !== raw.road.name && [res.info.pair.ground, res.info.pair.elevated].includes(roadLock.road)) roadLock.force(raw.road.name);
+  if (raw && roadLock.road && roadLock.road !== raw.road.name && ((res.info && [res.info.pair.ground, res.info.pair.elevated].includes(roadLock.road)) || raw.road.name === navRoad)) roadLock.force(raw.road.name);
   state.hist = raw ? { road: raw.road.name, km: raw.point.km } : null;
-  const m = roadLock.update(raw, loc);
-  if (!m) { state.match = null; state.adv = null; state.driving = false; return; }
+  let m = roadLock.update(raw, loc);
+  if (!m && navRoad && raw?.road.name === navRoad) m = raw; // 導航確定在國道上：不用等 3 筆確認
+  const now = Date.now();
+  if (!m) {
+    // 短暫比對不到（GPS 飄、交流道附近）：國道畫面維持 8 秒，不要一下關一下開
+    const fast = loc.speed != null && loc.speed * 3.6 > 40;
+    if (state.match && fast && now - (state.matchAt || 0) < 8000) return;
+    state.match = null; state.adv = null; state.driving = false; return;
+  }
   const adv = aheadAdvice(tr, config.tunnels, m, loc);
-  state.driving = looksDriving(loc, adv);
+  state.driving = looksDriving(loc, adv) || !!navRoad;
+  if (state.driving) state.matchAt = now;
   state.match = state.driving ? m : null;
   state.adv = state.driving ? adv : null;
   if (state.match && m.dirKnown && state.dir !== m.dir) {
@@ -989,7 +1001,7 @@ async function startNav(key, { resume = false } = {}) {
 }
 
 function stopNav() {
-  state.nav = null; state.navResume = null;
+  state.nav = null; state.navResume = null; state.navStep = null; state.navOff = false;
   saveActive(null);
   document.body.classList.remove('nav-on');
   $('#navBar').hidden = true;
@@ -1005,6 +1017,7 @@ async function navTick(loc) {
   }
   const nav = state.nav;
   const r = nav.update(loc);
+  state.navStep = r.cur || null; state.navOff = !!r.off;
   if (r.arrived) { speak(`已抵達${PLACE_NAMES[nav.destKey]}`); stopNav(); return; }
   if (r.off && !state.navBusy && Date.now() - (state.navRerouteAt || 0) > 15_000) {
     state.navRerouteAt = Date.now();
@@ -1079,7 +1092,8 @@ function shortRoad(name) {
 function renderLayerBtn() {
   const b = $('#layerBtn');
   const info = state.levelInfo;
-  const show = !!(info?.ambiguous && state.match && !state.manual);
+  // 兩層在 600 公尺內就給手動切換（以前只有幾乎重疊時才有，判錯時沒辦法改）
+  const show = !!((info?.ambiguous || info?.near) && state.match && !state.manual);
   b.hidden = !show;
   if (!show) return;
   const toElev = info.layer === 'ground';

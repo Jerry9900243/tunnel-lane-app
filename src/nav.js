@@ -196,7 +196,10 @@ export class Navigator {
         say = `${fmtDist(dist)}後，${next.text}`;
       }
     }
-    return { next, dist, remain, remainDur, off, arrived, say, along };
+    // 目前所在的路段（最後一個已經過的轉彎點）→ 路名（例如「中山高速公路」「汐止五股高架道路」）
+    let cur = null;
+    for (const st of steps) { if (st.along <= along + 5 && st.type !== 'arrive') cur = st; else if (st.along > along + 5) break; }
+    return { next, dist, remain, remainDur, off, arrived, say, along, cur };
   }
 }
 
@@ -216,4 +219,25 @@ export function loadActive() {
     const a = JSON.parse(localStorage.getItem(ACTIVE_KEY) || 'null');
     return a && Date.now() - a.at < 3 * 3600e3 ? a : null;
   } catch { return null; }
+}
+
+/**
+ * 導航路線的路名 → 本 App 的國道／快速公路名稱（路況資料裡的 road name）
+ * 平面國 1 叫「中山高速公路」、汐五高架叫「汐止五股高架道路」→ 用來分高架／平面
+ */
+export function navRoadFor(step, roads) {
+  if (!step || !roads) return null;
+  const name = String(step.name || ''), ref = String(step.ref || '');
+  const has = (n) => (roads[n] ? n : null);
+  const find = (re) => Object.keys(roads).find((n) => re.test(n)) || null;
+  if (/汐止五股高架|汐五高架/.test(name)) return find(/汐止五股高架/);
+  if (/五股楊梅高架|五楊高架/.test(name)) return find(/五股楊梅高架/);
+  if (/中山高速公路/.test(name)) return has('國道1號');
+  if (/福爾摩沙高速公路/.test(name)) return has('國道3號');
+  if (/蔣渭水高速公路/.test(name)) return has('國道5號');
+  if (/機場/.test(name) && /國道2號|^2$/.test(ref)) return has('國道2號');
+  const tw = (ref.match(/台\s*(\d+)/) || [])[1];
+  if (tw) return has(`台${tw}線`);
+  if (/高速公路/.test(name) && /^\d+$/.test(ref)) return has(`國道${ref}號`);
+  return null;
 }

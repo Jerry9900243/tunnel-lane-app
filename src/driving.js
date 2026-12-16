@@ -120,6 +120,28 @@ export function matchRoad(roads, loc, hist, onlyRoad = null) {
  *  4. 手動切換：鎖定到離開重疊路段為止
  */
 const AMBIG_KM = 0.3;
+const NEAR_KM = 0.6;
+
+/**
+ * 只在指定道路上比對（導航已經知道在哪條國道）：先用一般比對，找不到再用較寬範圍（600 公尺內），
+ * 方向依行進方向跟偵測點連線比
+ */
+export function matchOnRoad(roads, loc, hist, name) {
+  const r = roads?.[name];
+  if (!r) return null;
+  const m = matchRoad(roads, loc, hist, name);
+  if (m) return m;
+  let best = null;
+  for (const g of ['S', 'N']) {
+    const c = nearestOn(r, g, loc, loc.heading != null);
+    if (!c || c.dist > NEAR_KM) continue;
+    const pts = r.dirs[g], a = pts[Math.max(0, c.idx - 1)], b = pts[Math.min(pts.length - 1, c.idx + 1)];
+    const okDir = loc.heading == null || a === b || angDiff(loc.heading, bearing(a, b)) < 90;
+    const score = c.dist + (okDir ? 0 : 5);
+    if (!best || score < best.score) best = { ...c, score };
+  }
+  return best && best.score < 5 ? best : null;
+}
 // 某條路、某方向上離目前位置最近的偵測點連線（不限距離）；回傳跟 matchRoad 一樣的格式
 function nearestOn(road, dir, loc, dirKnown) {
   const pts = road?.dirs?.[dir];
@@ -199,7 +221,11 @@ export class LevelTracker {
   setManual(pairKey, roadName) { this.state.set(pairKey, { road: roadName, src: 'manual', at: Date.now() }); }
 
   /** 回傳 { m, info }；info = { pair, ambiguous, layer, src } 或 null */
-  resolve(roads, loc, hist, m) {
+  /**
+   * navRoad：導航路線目前所在的道路（路線服務分得出「中山高速公路」＝平面、「汐止五股高架道路」＝高架）
+   * 優先順序：手動切換 ＞ 導航路線 ＞ 自動判斷（位置／氣壓／車速）
+   */
+  resolve(roads, loc, hist, m, navRoad = null) {
     const kmhNow = loc.speed != null ? loc.speed * 3.6 : null;
     // 里程累計（給氣壓計算坡度、基準有效距離用）
     const tNow = Date.now();
@@ -213,6 +239,20 @@ export class LevelTracker {
     // 另一層用比較寬的範圍找（偵測器連線可能偏離實際道路一兩百公尺，一般比對會找不到）
     const mo = matchRoad(roads, loc, hist, other) || nearestOn(roads[other], m.dir, loc, m.dirKnown);
     const st = this.state.get(pair.key);
+    const otherDist = mo && mo.dir === m.dir ? mo.dist : null;
+    const near = otherDist != null && otherDist < NEAR_KM;   // 兩層在 600 公尺內（可以手動切換）
+    const layerOf = (name) => (name === pair.elevated ? 'elevated' : 'ground');
+    const pick = (name, src) => {
+      const mm = name === m.road.name ? m : mo;
+      return { m: mm, info: { pair, ambiguous: true, near, otherDist, layer: layerOf(name), src } };
+    };
+    // 手動切換：兩層還在附近就一直有效
+    if (st?.src === 'manual' && near && (st.road === m.road.name || st.road === other)) return pick(st.road, 'manual');
+    // 導航路線指定在哪一層
+    if (navRoad && (navRoad === pair.ground || navRoad === pair.elevated) && (navRoad === m.road.name || near)) {
+      this.state.set(pair.key, { road: navRoad, src: 'nav', at: Date.now() });
+      return pick(navRoad, 'nav');
+    }
     // 偵測器連線只是粗略路線（跟真實道路可能差一兩百公尺）→ 兩層相距 300 公尺內都算「分不清」
     const ambiguous = !!mo && mo.dir === m.dir && mo.dist < AMBIG_KM && m.dist < AMBIG_KM;
     if (!ambiguous) {
@@ -220,7 +260,7 @@ export class LevelTracker {
       this.state.set(pair.key, { road: m.road.name, src: 'geo', at: Date.now() });
       this.spd = null;
       if (m.road.name === pair.ground) this.noteGroundRef();
-      return { m, info: { pair, ambiguous: false, layer: m.road.name === pair.elevated ? 'elevated' : 'ground', src: 'geo' } };
+      return { m, info: { pair, ambiguous: false, near, otherDist, layer: layerOf(m.road.name), src: 'geo' } };
     }
     const cand = { [m.road.name]: m, [other]: mo };
     let choice = st?.road, src = st?.src;
@@ -255,7 +295,7 @@ export class LevelTracker {
     }
     this.state.set(pair.key, { road: choice, src, at: Date.now() });
     const chosen = cand[choice] || m;
-    return { m: chosen, info: { pair, ambiguous: true, layer: choice === pair.elevated ? 'elevated' : 'ground', src } };
+    return { m: chosen, info: { pair, ambiguous: true, near, otherDist, layer: choice === pair.elevated ? 'elevated' : 'ground', src } };
   }
 }
 
