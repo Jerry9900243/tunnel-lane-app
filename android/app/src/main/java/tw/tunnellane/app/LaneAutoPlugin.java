@@ -25,7 +25,7 @@ import tw.tunnellane.app.auto.DriveService;
 @CapacitorPlugin(name = "LaneAuto")
 public class LaneAutoPlugin extends Plugin {
     static final String CAR_SPEED = "com.google.android.gms.permission.CAR_SPEED";
-    static final String[] CAR_PERMS = { CAR_SPEED, "com.google.android.gms.permission.CAR_FUEL", "com.google.android.gms.permission.CAR_MILEAGE" };
+    static final String[] CAR_PERMS = { CAR_SPEED };
     private boolean permDefined(String p) {
         try { getContext().getPackageManager().getPermissionInfo(p, 0); return true; } catch (Exception e) { return false; }
     }

@@ -42,9 +42,6 @@ import androidx.car.app.hardware.info.Speed;
 import androidx.car.app.hardware.info.CarSensors;
 import androidx.car.app.hardware.info.Compass;
 import androidx.car.app.hardware.info.CarHardwareLocation;
-import androidx.car.app.hardware.info.EnergyLevel;
-import androidx.car.app.hardware.info.EnergyProfile;
-import androidx.car.app.hardware.info.Mileage;
 import androidx.car.app.hardware.info.Model;
 import org.json.JSONObject;
 import java.util.List;
@@ -348,7 +345,7 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
                 long now = SystemClock.elapsedRealtime();
                 if (st == CarValue.STATUS_SUCCESS && val != null) {
                     carSpeedGot = true;
-                    if (now - carSpeedLastSent < 250) return; // 最多每秒 4 次
+                    if (now - carSpeedLastSent < 100) return; // 最多每秒 10 次（時速錶滑順）
                     carSpeedLastSent = now;
                     sendCarSpeed(val, 1, "");
                 } else if (now - carSpeedLastSent > 3000) {
@@ -357,7 +354,7 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
                 }
             };
             carInfo.addSpeedListener(ContextCompat.getMainExecutor(getCarContext()), speedListener);
-            startFuel();
+            startCarGps();
             main.postDelayed(() -> { if (!carSpeedGot && carSpeedLastSent == 0) sendCarSpeed(-1f, -4, "車子沒有回應車速"); }, 10_000);
         } catch (SecurityException e) {
             carInfo = null;
@@ -391,13 +388,6 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
         }
     }
     private static boolean ok(CarValue<?> v) { return v != null && v.getStatus() == CarValue.STATUS_SUCCESS && v.getValue() != null; }
-    private static String fuelName(int t) {
-        switch (t) {
-            case 1: return "無鉛汽油"; case 2: return "含鉛汽油"; case 3: case 4: return "柴油"; case 5: return "生質柴油";
-            case 6: return "E85"; case 7: return "LPG"; case 8: return "CNG"; case 9: return "LNG"; case 10: return "電";
-            case 11: return "氫"; default: return "其他(" + t + ")";
-        }
-    }
 
     private void put(JSONObject r, String key, String val) {
         try { if (!r.has(key)) r.put(key, val); } catch (Exception ignored) { }
@@ -430,34 +420,6 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
         } catch (Exception e) { putErr(r, "model", e); }
 
         try {
-            ci.fetchEnergyProfile(ex, p -> {
-                CarValue<List<Integer>> f = p.getFuelTypes();
-                if (ok(f)) { StringBuilder sb = new StringBuilder("✓ "); for (Integer t : f.getValue()) sb.append(fuelName(t)).append(' '); put(r, "fuel_type", sb.toString().trim()); }
-                else put(r, "fuel_type", cv(f));
-            });
-        } catch (Exception e) { putErr(r, "fuel_type", e); }
-
-        try {
-            final OnCarDataAvailableListener<EnergyLevel>[] h = new OnCarDataAvailableListener[1];
-            h[0] = lv -> {
-                put(r, "fuel", ok(lv.getFuelPercent()) ? "✓ " + Math.round(lv.getFuelPercent().getValue()) + "%" : cv(lv.getFuelPercent()));
-                put(r, "range", ok(lv.getRangeRemainingMeters()) ? "✓ " + Math.round(lv.getRangeRemainingMeters().getValue() / 1000) + " 公里" : cv(lv.getRangeRemainingMeters()));
-                put(r, "low_fuel", ok(lv.getEnergyIsLow()) ? "✓ " + (lv.getEnergyIsLow().getValue() ? "油量低" : "油量正常") : cv(lv.getEnergyIsLow()));
-                try { ci.removeEnergyLevelListener(h[0]); } catch (Exception ignored) { }
-            };
-            ci.addEnergyLevelListener(ex, h[0]);
-        } catch (Exception e) { putErr(r, "fuel", e); }
-
-        try {
-            final OnCarDataAvailableListener<Mileage>[] h = new OnCarDataAvailableListener[1];
-            h[0] = mi -> {
-                put(r, "odometer", ok(mi.getOdometerMeters()) ? "✓ " + Math.round(mi.getOdometerMeters().getValue() / 1000) + " 公里" : cv(mi.getOdometerMeters()));
-                try { ci.removeMileageListener(h[0]); } catch (Exception ignored) { }
-            };
-            ci.addMileageListener(ex, h[0]);
-        } catch (Exception e) { putErr(r, "odometer", e); }
-
-        try {
             final OnCarDataAvailableListener<Compass>[] h = new OnCarDataAvailableListener[1];
             h[0] = c -> {
                 CarValue<List<Float>> o = c.getOrientations();
@@ -479,7 +441,7 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
 
         // 12 秒後整理結果（沒回應的項目標「沒有回應」）
         main.postDelayed(() -> {
-            for (String k : new String[]{"model", "fuel_type", "fuel", "range", "low_fuel", "odometer", "compass", "car_gps"}) put(r, k, "✗ 車子沒有回應");
+            for (String k : new String[]{"model", "compass", "car_gps"}) put(r, k, "✗ 車子沒有回應");
             put(r, "speed", carSpeedGot ? "✓ 車速（已在使用）" : "✗ 沒有車速");
             infoTestRunning = false;
             sendInfoTest(r);
@@ -491,50 +453,28 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
         engine.eval("window.__carInfoTest&&window.__carInfoTest(" + r.toString() + ")");
     }
 
-    // ── 油量／續航（有提供的車才有）：變動或每 30 秒送一次 → window.__carFuel(百分比, 續航公里, 是否低油量)；-1 = 沒有
-    private OnCarDataAvailableListener<EnergyLevel> fuelListener;
-    private String fuelLast = "";
-    private long fuelSentAt;
+    // ── 車子的 GPS（Android Auto 車機提供）：持續送給所有引擎；第一次拿到時語音「車上 GPS 已啟動」──
+    private OnCarDataAvailableListener<CarHardwareLocation> carLocListener;
+    private CarSensors carSensors;
+    private boolean carGpsAnnounced;
 
-    private void startFuel() {
-        if (carInfo == null || fuelListener != null) return;
-        fuelListener = lv -> {
-            float pct = ok(lv.getFuelPercent()) ? lv.getFuelPercent().getValue() : -1f;
-            float km = ok(lv.getRangeRemainingMeters()) ? lv.getRangeRemainingMeters().getValue() / 1000f : -1f;
-            boolean low = ok(lv.getEnergyIsLow()) && Boolean.TRUE.equals(lv.getEnergyIsLow().getValue());
-            String key = Math.round(pct) + "|" + Math.round(km) + "|" + low;
-            long now = SystemClock.elapsedRealtime();
-            if (key.equals(fuelLast) && now - fuelSentAt < 30_000) return;
-            fuelLast = key; fuelSentAt = now;
-            if (engine != null) engine.eval("window.__carFuel&&window.__carFuel(" + pct + "," + km + "," + low + ")");
-        };
-        try { carInfo.addEnergyLevelListener(ContextCompat.getMainExecutor(getCarContext()), fuelListener); }
-        catch (Exception e) { fuelListener = null; Log.w(TAG, "油量讀不到", e); }
-        startOdometer();
-    }
-
-    // ── 總里程（有提供的車才有）：每多 0.1 公里送一次 → window.__carOdo(公里)
-    private OnCarDataAvailableListener<Mileage> odoListener;
-    private long odoLast = -1;
-
-    private void startOdometer() {
-        if (carInfo == null || odoListener != null) return;
-        odoListener = mi -> {
-            if (!ok(mi.getOdometerMeters())) return;
-            long hm = Math.round(mi.getOdometerMeters().getValue() / 100f); // 0.1 公里為單位
-            if (hm == odoLast) return;
-            odoLast = hm;
-            if (engine != null) engine.eval("window.__carOdo&&window.__carOdo(" + (hm / 10.0) + ")");
-        };
-        try { carInfo.addMileageListener(ContextCompat.getMainExecutor(getCarContext()), odoListener); }
-        catch (Exception e) { odoListener = null; Log.w(TAG, "里程讀不到", e); }
+    private void startCarGps() {
+        if (carLocListener != null || getCarContext().getCarAppApiLevel() < 3) return;
+        try {
+            carSensors = getCarContext().getCarService(CarHardwareManager.class).getCarSensors();
+            carLocListener = l -> {
+                CarValue<android.location.Location> v = l.getLocation();
+                if (!ok(v)) return;
+                LaneEngine.carLocation(v.getValue());
+                if (!carGpsAnnounced && engine != null) { carGpsAnnounced = true; engine.say("車上 GPS 已啟動"); }
+            };
+            carSensors.addCarHardwareLocationListener(CarSensors.UPDATE_RATE_FASTEST, ContextCompat.getMainExecutor(getCarContext()), carLocListener);
+        } catch (Exception e) { carLocListener = null; Log.w(TAG, "車上 GPS 讀不到", e); }
     }
 
     private void stopCarSpeed() {
-        try { if (carInfo != null && fuelListener != null) carInfo.removeEnergyLevelListener(fuelListener); } catch (Exception ignored) { }
-        fuelListener = null; fuelLast = "";
-        try { if (carInfo != null && odoListener != null) carInfo.removeMileageListener(odoListener); } catch (Exception ignored) { }
-        odoListener = null; odoLast = -1;
+        try { if (carSensors != null && carLocListener != null) carSensors.removeCarHardwareLocationListener(carLocListener); } catch (Exception ignored) { }
+        carLocListener = null;
         try { if (carInfo != null && speedListener != null) carInfo.removeSpeedListener(speedListener); } catch (Exception ignored) { }
         carInfo = null; speedListener = null; carSpeedLastSent = 0;
     }

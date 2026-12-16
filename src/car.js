@@ -217,51 +217,6 @@ window.__carInfoTest = (r) => {
     }
   } catch { /* ignore */ }
 };
-// 油量／續航（Android Auto 車機提供）：-1 = 車子沒給
-window.__carFuel = (pct, km, low) => {
-  state.fuel = { pct: pct >= 0 ? pct : null, km: km >= 0 ? km : null, low: !!low, t: Date.now() };
-  renderFuel();
-};
-// 里程＋油量同一列：太擠時逐步精簡（先拿掉 0／1 標示 → 油量條變短 → 里程不顯示小數），保證不會碰在一起
-function fitCarData() {
-  const row = $('#carData'), ob = $('#odoBox'), fb = $('#fuelBox');
-  if (!row || ob.hidden || fb.hidden) { row?.classList.remove('c1', 'c2', 'c3'); return; }
-  const o = state.odo;
-  for (const lv of [0, 1, 2, 3]) {
-    row.classList.toggle('c1', lv >= 1); row.classList.toggle('c2', lv >= 2); row.classList.toggle('c3', lv >= 3);
-    if (o) setText($('#odoNum'), o.km.toLocaleString('en-US', { minimumFractionDigits: lv >= 3 ? 0 : 1, maximumFractionDigits: lv >= 3 ? 0 : 1 }));
-    if (row.scrollWidth <= row.clientWidth + 1 && ob.getBoundingClientRect().right + 14 <= fb.getBoundingClientRect().left) return;
-  }
-}
-window.addEventListener('resize', () => requestAnimationFrame(fitCarData));
-window.__carOdo = (km) => { state.odo = { km, t: Date.now() }; renderFuel(); };
-function renderFuel() {
-  // 總里程（左下）
-  const ob = $('#odoBox');
-  if (ob) {
-    const o = state.odo, hasO = o && Date.now() - o.t < 30 * 60e3;
-    ob.hidden = !hasO;
-    if (hasO) {
-      ob.classList.toggle('show', $('#freeMsg')?.classList.contains('show'));
-      setText($('#odoNum'), o.km.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 }));
-    }
-  }
-  requestAnimationFrame(fitCarData);
-  const box = $('#fuelBox');
-  if (!box) return;
-  const f = state.fuel;
-  const has = f && Date.now() - f.t < 10 * 60e3 && (f.pct != null || f.km != null);
-  box.hidden = !has;
-  $('#freeMsg')?.classList.toggle('has-car', !!(has || (ob && !ob.hidden)));
-  if (!has) return;
-  box.classList.toggle('show', $('#freeMsg')?.classList.contains('show'));
-  box.classList.toggle('low', f.low || (f.pct != null && f.pct < 12));
-  setText($('#fuelRange'), f.km != null ? `${Math.round(f.km)} km` : `${Math.round(f.pct)}%`);
-  const w = `${Math.max(0, Math.min(100, f.pct ?? 0)).toFixed(0)}%`;
-  const fill = $('#fuelFill');
-  if (fill.style.width !== w) fill.style.width = w;
-  box.querySelector('.fb-bar').hidden = f.pct == null;
-}
 const carSpeedFresh = () => state.carSpd && performance.now() - state.carSpd.t < 2500;
 
 // ── 初始化 ─────────────────────────────────────────
@@ -1126,7 +1081,6 @@ function renderMain() {
       empty.hidden = true;
       wrap.classList.add('off', 'free');
       free.classList.add('show');
-      renderFuel();
       // 限速一直讀不到時，把原因顯示出來（方便回報）
       // 限速讀不到時不顯示錯誤（只在網址加 ?debug 時顯示，方便除錯）
       const limErr = params.has('debug') && state.limit == null && limits.lastError && !limits.lastOk ? `<br><span style="color:#fbbf24">限速資料讀取失敗：${esc(limits.lastError)}</span>` : '';
@@ -1155,7 +1109,6 @@ function renderMain() {
   empty.hidden = true;
   free.classList.remove('show');
   wrap.classList.remove('free');
-  renderFuel();
   fadeShow(recEl0); fadeShow(rowEl0);
   const { lanes } = sec.sum;
   const n = sec.sum.laneCount || Math.max(2, ...lanes.map((l) => l.laneId + 1));
@@ -1279,14 +1232,13 @@ function fadeShow(el) {
 
 function updateBadge(small) {
   const b = $('#spdBadge');
-  // 有車輛車速時一律用車速（每秒更新 4 次，跟儀表一致；GPS 還沒定位、訊號弱、進隧道都照樣顯示）
+  // 有車輛車速時一律用車速（每秒最多 10 次，跟儀表一致；GPS 還沒定位、訊號弱、進隧道都照樣顯示）
   const fromCar = carSpeedFresh();
   if (!state.loc && !fromCar) { b.hidden = true; return; }
   const first = b.hidden;
   b.hidden = false;
   const ms = fromCar ? state.carSpd.v : state.loc.speed;
   const kmh = ms != null ? Math.round(ms * 3.6) : null;
-  setText($('#spdNum'), kmh == null ? '–' : String(kmh));
   b.classList.toggle('from-car', !!fromCar);
   setText($('#spdUnit'), fromCar ? 'km/h 車' : 'km/h');
   const lim = state.limit;
@@ -1296,13 +1248,8 @@ function updateBadge(small) {
   b.classList.toggle('over', lim != null && kmh != null && kmh > lim);
   b.classList.toggle('g-near', lim != null && kmh != null && kmh <= lim && kmh > lim - 5);
   b.classList.toggle('g-ok', lim != null && kmh != null && kmh <= lim - 5);
-  // 環形錶：0～160 km/h 對應 270°；光條長度＝車速、紅色刻痕＝限速位置
-  const pct = Math.max(0, Math.min(100, ((kmh ?? 0) / 160) * 100));
-  const fill = $('#gFill');
-  // 間距用 101（避免在弧線尾端多出一個點）；0 km/h 時不畫光條（圓頭線條會留下一個點）
-  const dash = `${pct.toFixed(1)} 101`;
-  if (fill.style.strokeDasharray !== dash) fill.style.strokeDasharray = dash;
-  fill.style.opacity = pct < 0.6 ? '0' : '1';
+  // 數字與光條像儀表指針一樣平滑追上新車速（每個畫面更新，不會一格一格跳）
+  setGaugeTarget(ms != null ? ms * 3.6 : null, first);
   if (lim != null) $('#gLimit').style.transform = `rotate(${(-135 + (Math.min(160, lim) / 160) * 270).toFixed(1)}deg)`;
   if (first) {
     state.badgeSmall = small;
@@ -1320,6 +1267,37 @@ function updateBadge(small) {
     return;
   }
   placeBadge();
+}
+
+// ── 時速錶平滑顯示 ──
+// 車速（車子每秒送 10 次、GPS 每秒 1 次）是「目標值」，畫面每一格往目標靠近（時間常數約 0.2 秒），
+// 數字跟環形光條都跟著連續變化，就像儀表指針
+const gauge = { shown: null, target: null, raf: 0, last: 0 };
+function setGaugeTarget(kmh, jump) {
+  gauge.target = kmh;
+  if (kmh == null) { gauge.shown = null; drawGauge(null); return; }
+  if (gauge.shown == null || jump) { gauge.shown = kmh; drawGauge(kmh); return; }
+  if (!gauge.raf) { gauge.last = performance.now(); gauge.raf = requestAnimationFrame(gaugeStep); }
+}
+function gaugeStep(t) {
+  gauge.raf = 0;
+  if (gauge.target == null || gauge.shown == null) return;
+  const dt = Math.min(0.1, (t - gauge.last) / 1000);
+  gauge.last = t;
+  const diff = gauge.target - gauge.shown;
+  gauge.shown = Math.abs(diff) < 0.05 ? gauge.target : gauge.shown + diff * (1 - Math.exp(-dt / 0.2));
+  drawGauge(gauge.shown);
+  if (gauge.shown !== gauge.target && !document.hidden) gauge.raf = requestAnimationFrame(gaugeStep);
+}
+function drawGauge(kmh) {
+  setText($('#spdNum'), kmh == null ? '–' : String(Math.round(kmh)));
+  // 環形錶：0～160 km/h 對應 270°；光條長度＝車速（用小數，光條連續移動）
+  const pct = Math.max(0, Math.min(100, ((kmh ?? 0) / 160) * 100));
+  const fill = $('#gFill');
+  // 間距用 101（避免在弧線尾端多出一個點）；0 km/h 時不畫光條（圓頭線條會留下一個點）
+  const dash = `${pct.toFixed(2)} 101`;
+  if (fill.style.strokeDasharray !== dash) fill.style.strokeDasharray = dash;
+  fill.style.opacity = pct < 0.6 ? '0' : '1';
 }
 
 // 位置只用 transform；大小以整個左側區塊計算（固定不變），不會因為下面元件出現／消失而跳動

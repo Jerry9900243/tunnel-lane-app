@@ -96,6 +96,7 @@ public class LaneEngine {
     public LaneEngine(Context viewContext, String mode) {
         this.app = viewContext.getApplicationContext();
         this.mode = mode;
+        synchronized (ALL) { ALL.add(this); }
         web = new WebView(viewContext);
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
@@ -210,6 +211,7 @@ public class LaneEngine {
     }
 
     public void destroy() {
+        synchronized (ALL) { ALL.remove(this); }
         destroyed = true;
         if (sm != null && baroListener != null) { try { sm.unregisterListener(baroListener); } catch (Exception ignored) { } }
         if (lm != null && listener != null) {
@@ -431,6 +433,9 @@ public class LaneEngine {
         });
     }
 
+    /** 給車機畫面用：直接唸一句（例如「車上 GPS 已啟動」） */
+    public void say(String text) { main.post(() -> speak(text)); }
+
     private void speak(String text) {
         if (destroyed || text == null || text.isEmpty()) return;
         if (!ttsReady) { pendingSpeech.add(text); return; }
@@ -526,6 +531,29 @@ public class LaneEngine {
     /** 已經多久沒移動（毫秒）；一直沒收到定位也算沒移動 */
     public long idleMs() { return SystemClock.elapsedRealtime() - lastMoveAt; }
 
+    // ── 車子的 GPS（Android Auto 車機提供）──
+    // 所有引擎（車機畫面＋背景語音）都收得到；每一筆選比較準的那一個：
+    //   車上 GPS 比手機準（或手機 GPS 超過 2 秒沒來）→ 用車上的；手機比較準 → 用手機的
+    private static final java.util.Set<LaneEngine> ALL = new java.util.HashSet<>();
+    private volatile long lastCarAt;
+    private volatile float carAcc = 999f, phoneAcc = 999f;
+
+    public static void carLocation(Location l) {
+        java.util.List<LaneEngine> list;
+        synchronized (ALL) { list = new java.util.ArrayList<>(ALL); }
+        for (LaneEngine e : list) e.main.post(() -> e.pushCar(l));
+    }
+
+    private void pushCar(Location l) {
+        if (destroyed || l == null) return;
+        long now = SystemClock.elapsedRealtime();
+        lastCarAt = now;
+        carAcc = l.hasAccuracy() ? l.getAccuracy() : 10f;
+        boolean phoneFresh = now - lastGpsAt < 2000;
+        if (phoneFresh && phoneAcc + 2f < carAcc) return; // 手機這時比較準
+        deliver(l, now);
+    }
+
     private void push(Location l) {
         if (destroyed || l == null) return;
         fixes++;
@@ -536,8 +564,14 @@ public class LaneEngine {
         }
         boolean gps = LocationManager.GPS_PROVIDER.equals(l.getProvider());
         long now = SystemClock.elapsedRealtime();
-        if (gps) lastGpsAt = now;
-        else if (now - lastGpsAt < 15000) return; // 有 GPS 時忽略網路定位
+        if (gps) { lastGpsAt = now; phoneAcc = l.hasAccuracy() ? l.getAccuracy() : 999f; }
+        else if (now - lastGpsAt < 15000 || now - lastCarAt < 3000) return; // 有 GPS（手機或車上）時忽略網路定位
+        // 車上 GPS 正常而且比較準：手機這筆不用
+        if (now - lastCarAt < 1500 && carAcc <= phoneAcc + 2f) return;
+        deliver(l, now);
+    }
+
+    private void deliver(Location l, long now) {
         if (l.hasSpeed()) speedMs = l.getSpeed();
         else if (prevLoc != null && l.getTime() > prevLoc.getTime()) speedMs = prevLoc.distanceTo(l) / ((l.getTime() - prevLoc.getTime()) / 1000f);
         speedAt = now;

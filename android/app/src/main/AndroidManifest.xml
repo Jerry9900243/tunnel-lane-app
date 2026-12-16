@@ -68,7 +68,4 @@
     <uses-permission android:name="androidx.car.app.ACCESS_SURFACE" />
     <!-- Android Auto：讀取車輛車速（隧道裡 GPS 斷訊時也有車速）-->
     <uses-permission android:name="com.google.android.gms.permission.CAR_SPEED" />
-    <!-- 車輛資訊測試：油量／續航、總里程 -->
-    <uses-permission android:name="com.google.android.gms.permission.CAR_FUEL" />
-    <uses-permission android:name="com.google.android.gms.permission.CAR_MILEAGE" />
 </manifest>
