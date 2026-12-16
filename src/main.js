@@ -1,3 +1,4 @@
+import { getPlaces, setPlace } from './nav.js';
 import 'leaflet/dist/leaflet.css';
 import './style.css';
 import L from 'leaflet';
@@ -545,6 +546,42 @@ function initIncidents() {
   });
 }
 
+// 導航地點（家／公司）：用目前位置或在地圖上點選；車機畫面讀同一份 localStorage
+function initNavPlaces() {
+  const NAMES = { home: '家', work: '公司' };
+  const render = () => {
+    const pl = getPlaces();
+    document.querySelectorAll('.nav-place').forEach((el) => {
+      const p = pl[el.dataset.key];
+      el.querySelector('.np-st').textContent = p ? `✅ 已設定（${p.lat.toFixed(4)}, ${p.lon.toFixed(4)}）` : '未設定';
+    });
+  };
+  render();
+  $('#settingsBtn').addEventListener('click', render);
+  document.querySelectorAll('.nav-place').forEach((el) => {
+    const key = el.dataset.key;
+    el.querySelector('[data-act=here]').addEventListener('click', (ev) => {
+      const b = ev.currentTarget;
+      const save = (lat, lon) => { setPlace(key, { lat, lon }); render(); b.textContent = '✅ 已設定'; setTimeout(() => { b.textContent = '用目前位置'; }, 2000); };
+      if (state.pos && Date.now() - state.pos.t < 60_000) { save(state.pos.lat, state.pos.lon); return; }
+      b.textContent = '定位中…';
+      navigator.geolocation?.getCurrentPosition((p) => save(p.coords.latitude, p.coords.longitude), () => { b.textContent = '❌ 無法定位'; setTimeout(() => { b.textContent = '用目前位置'; }, 2500); }, { enableHighAccuracy: true, timeout: 15000 });
+    });
+    el.querySelector('[data-act=clear]').addEventListener('click', () => { setPlace(key, null); render(); });
+    el.querySelector('[data-act=pick]').addEventListener('click', () => {
+      closeModal($('#settingsModal'));
+      const tip = document.createElement('div');
+      tip.className = 'pick-tip';
+      tip.textContent = `點地圖選擇「${NAMES[key]}」的位置（點這裡取消）`;
+      document.body.appendChild(tip);
+      const done = () => { tip.remove(); state.map.off('click', onPick); };
+      const onPick = (e) => { setPlace(key, { lat: e.latlng.lat, lon: e.latlng.lng }); done(); render(); L.popup().setLatLng(e.latlng).setContent(`已設定「${NAMES[key]}」`).openOn(state.map); };
+      tip.addEventListener('click', done);
+      state.map.on('click', onPick);
+    });
+  });
+}
+
 // 車道數／限速行車紀錄（車機畫面或背景語音記錄，存在同一個 App 的 localStorage）
 function initLaneLog() {
   const read = () => { try { return JSON.parse(localStorage.getItem('lane-log') || '[]'); } catch { return []; } };
@@ -602,6 +639,7 @@ function initSettings() {
   initAuto();
   initIncidents();
   initLaneLog();
+  initNavPlaces();
   $('#settingsBtn').addEventListener('click', openSettings);
   $('#stShow').addEventListener('change', (e) => { $('#stSecret').type = e.target.checked ? 'text' : 'password'; });
   const read = () => ({ enabled: $('#stEnabled').checked, clientId: $('#stId').value.trim(), clientSecret: $('#stSecret').value.trim() });

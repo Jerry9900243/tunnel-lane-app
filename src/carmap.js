@@ -95,6 +95,7 @@ function baseStyle(k) {
       traffic: { type: 'geojson', data: empty() },
       dots: { type: 'geojson', data: empty() },
       tlabels: { type: 'geojson', data: empty() },
+      route: { type: 'geojson', data: empty() },
     },
     layers: [
       { id: 'bg', type: 'background', paint: { 'background-color': C.bg } },
@@ -105,6 +106,11 @@ function baseStyle(k) {
       { id: 'building', type: 'fill', source: 'omt', 'source-layer': 'building', minzoom: 15, paint: { 'fill-color': C.building, 'fill-opacity': 0.8 } },
       { id: 'rail', type: 'line', source: 'omt', 'source-layer': 'transportation', minzoom: 11, filter: cls('rail', 'transit'), paint: { 'line-color': C.rail, 'line-width': z(11, 1, 17, 3) } },
       ...roadLayers(),
+      // ── 導航路線（藍色，路況彩色線畫在它上面 → 國道上看起來是「藍框＋路況色」）──
+      { id: 'route-case', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: { 'line-color': '#0b3a8a', 'line-width': z(10, 7, 14, 12, 18, 22) } },
+      { id: 'route', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: { 'line-color': '#3b82f6', 'line-width': z(10, 4.5, 14, 9, 18, 17) } },
       // ── 路況（本 App 自己的資料） ──
       { id: 'traffic-shadow', type: 'line', source: 'traffic', filter: ['==', ['get', 'dash'], 1],
         layout: { 'line-cap': 'butt' }, paint: { 'line-color': '#000', 'line-opacity': 0.5, 'line-width': ['+', ['get', 'w'], 5] } },
@@ -205,6 +211,11 @@ class GlCarMap {
     if (this.car.__rot !== rot) { this.car.__rot = rot; this.car.setRotation(rot); }
   }
   hasCar() { return !!this.car; }
+
+  setRoute(coords) {
+    const apply = () => this.map.getSource('route')?.setData(coords?.length ? { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: coords.map(([a, b]) => [b, a]) } } : empty());
+    if (this.map.isStyleLoaded()) apply(); else this.map.once('load', apply);
+  }
 
   /** @param {{lines:any[], dots:any[], labels:any[], pins:any[]}} o */
   setOverlays(o) {

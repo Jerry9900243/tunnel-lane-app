@@ -18,6 +18,13 @@
     <button id="sharpBtn" class="mbtn">Aa</button>
     <button id="followBtn" class="mbtn" hidden>◎ 定位</button>
   </div>
+  <!-- 導航：開始按鈕（家／公司）、上方轉彎提示、下方剩餘距離 -->
+  <div id="navStart" class="nav-start" hidden>
+    <button class="mbtn" data-go="home">🏠 回家</button>
+    <button class="mbtn" data-go="work">🏢 去公司</button>
+  </div>
+  <div id="navBar" class="nav-bar" hidden><div class="nb-ic" id="nbIc">⬆</div><div class="nb-tx"><b id="nbDist"></b><span id="nbText"></span></div>
+    <div class="nb-side"><span id="nfInfo"></span><button id="navStop">✕ 結束</button></div></div>
   <div id="gpsWeak" class="gps-weak" hidden>📡 GPS 訊號弱・地圖暫停更新</div>
   <div id="alert" class="alert" hidden></div>
   <!-- iPhone 車載模式右側：時速錶＋前方 10 公里路況條（CarPlay 已經在導航，不需要地圖） -->

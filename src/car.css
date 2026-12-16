@@ -254,3 +254,18 @@ body.nomap.rot { --pw: calc((100vh - var(--il) - var(--ir)) / 2); }
 
 /* 高架／平面手動切換 */
 .layer-btn { flex-shrink:0; height:38px; padding:0 10px; border-radius:10px; background:#312e81; border:2px solid #818cf8; font-weight:800; font-size:14px; white-space:nowrap; }
+
+/* ── 導航 ── */
+.nav-start { position:fixed; z-index:600; left:calc(var(--il) + var(--pw) + 10px); top:calc(var(--it) + 10px); display:flex; gap:8px; }
+.nav-bar { position:fixed; z-index:690; left:calc(var(--il) + var(--pw) + 8px); right:calc(var(--ir) + 8px); top:calc(var(--it) + 8px);
+  display:flex; align-items:center; gap:12px; padding:8px 14px; border-radius:14px; background:#0e7a46f2; color:#fff; box-shadow:0 4px 14px #0008; }
+.nb-ic { font-size:clamp(34px, 9vh, 46px); font-weight:900; line-height:1; width:1.2em; text-align:center; }
+.nb-tx { min-width:0; display:flex; flex-direction:column; }
+.nb-tx b { font-size:clamp(22px, 6vh, 30px); line-height:1.1; }
+.nb-tx span { font-size:clamp(15px, 4vh, 19px); font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.nav-bar.off-route { background:#9a3412f2; }
+.nb-tx { flex:1; }
+.nb-side { white-space:pre-line; display:flex; flex-direction:column; align-items:flex-end; gap:4px; flex-shrink:0; font-size:clamp(12px, 3.2vh, 15px); font-weight:700; text-align:right; line-height:1.25; }
+.nb-side button { height:34px; padding:0 10px; border-radius:9px; background:#00000055; border:1.5px solid #ffffff88; font-weight:800; font-size:14px; }
+body.nav-on .alert { top:calc(var(--it) + 86px); }
+body.nav-on .gps-weak { top:calc(var(--it) + 86px); }

@@ -10,6 +10,7 @@ import { TunnelRenderer } from './tunnel-renderer.js';
 import { config, getTraffic } from './data/index.js';
 import { matchRoad, aheadAdvice, Notifier, looksDriving, distKm, RoadLock, GpsFilter, LevelTracker, estimateKm } from './driving.js';
 import { sectionLimit } from './data/freeway.js';
+import { fetchRoute, Navigator, getPlaces, PLACE_NAMES, saveActive, loadActive, fmtDist } from './nav.js';
 import { SpeedLimits } from './speedlimit.js';
 import { isHazard } from './data/incidents.js';
 import { camsNear, liveSnapshot, liveSrc } from './cctv.js';
@@ -143,6 +144,7 @@ window.__car = {
   voiceOn: () => state.voice,
   // 測試用：讀取目前路況資料
   _traffic: () => state.traffic,
+  _navCoords: () => state.nav?.rt.coords || null,
 };
 window.__nativeLoc = (lat, lon, speed, heading, acc) => onLocation({ lat, lon, speed, heading, acc });
 // Android 氣壓計：相對高度（公尺），用來判斷是否爬上高架
@@ -246,7 +248,7 @@ function onLocation(loc) {
   state.limit = off?.limit ?? osm;
   state.limitSrc = off ? `官方・${off.name}` : osm != null ? '開放街圖' : null;
   logLane();
-  if (MODE === 'car') { updateCarMarker(); renderPanel(); }
+  if (MODE === 'car') { updateCarMarker(); renderPanel(); navTick(loc); }
 }
 
 function officialLimit(loc) {
@@ -363,7 +365,7 @@ function initGlMap(gl) {
   renderSharp();
   gl.on('dragstart', () => setFollow(false));
   gl.on('zoomend', () => renderMap());
-  gl.ready.then(() => { state.mapKey = ''; renderMap(); if (state.loc) { updateCarMarker(); if (state.follow) followView(true); } });
+  gl.ready.then(() => { state.mapKey = ''; renderMap(); drawRoute(); if (state.loc) { updateCarMarker(); if (state.follow) followView(true); } });
 }
 
 // 向量地圖載不出來（圖資被擋、WebGL 掛掉）→ 自動改回點陣地圖
@@ -376,7 +378,7 @@ function glFailed(err) {
   $('#map').innerHTML = '';
   initLeafletMap();
   state.mapKey = '';
-  renderMap();
+  renderMap(); drawRoute();
   if (state.loc) { updateCarMarker(); if (state.follow) followView(true); }
 }
 
@@ -429,6 +431,7 @@ function initUi() {
   });
   renderSharp();
   if (NOMAP) initStrip();
+  else initNav();
   setInterval(renderGpsWeak, 2000);
   window.addEventListener('resize', () => placeBadge());
   window.addEventListener('carrotate', () => { placeBadge(); state.renderer?.resize(); state.gl?.resize(); state.mapKey = ''; renderMap(); if (state.follow) followView(true); });
@@ -800,6 +803,107 @@ function updateCarMarker() {
     startNavLoop();
   }
   $('#followBtn').hidden = state.follow;
+}
+
+// ── 導航（家 ↔ 公司）────────────────────────────────
+function initNav() {
+  document.querySelectorAll('#navStart [data-go]').forEach((b) => b.addEventListener('click', () => startNav(b.dataset.go)));
+  $('#navStop').addEventListener('click', () => { stopNav(); speak('已結束導航'); });
+  // 手機 App 設定地點後（同一個 App 共用儲存空間）馬上出現按鈕
+  window.addEventListener('storage', (e) => { if (e.key === 'nav-places') renderNavStart(); });
+  setInterval(renderNavStart, 15_000);
+  // 車機重新連線（熄火再發動）：3 小時內的導航自動接著走
+  state.navResume = loadActive();
+  renderNavStart();
+}
+
+function renderNavStart() {
+  const el = $('#navStart');
+  if (!el) return;
+  const pl = getPlaces();
+  let any = false;
+  el.querySelectorAll('[data-go]').forEach((b) => { const ok = !!pl[b.dataset.go]; b.hidden = !ok; any ||= ok; });
+  el.hidden = !any || !!state.nav || state.navBusy;
+}
+
+async function startNav(key, { resume = false } = {}) {
+  const dest = getPlaces()[key];
+  if (!dest) return;
+  const name = PLACE_NAMES[key];
+  if (!state.loc) { showAlert({ title: '還沒定位到目前位置', body: '等 GPS 定位好再按一次' }); return; }
+  if (state.navBusy) return;
+  state.navBusy = true; renderNavStart();
+  if (!resume) speak(`規劃到${name}的路線`);
+  try {
+    const rt = await fetchRoute({ lat: state.loc.lat, lon: state.loc.lon }, dest);
+    state.nav = new Navigator(rt, dest, key);
+    state.navLast = null;
+    saveActive(state.nav);
+    document.body.classList.add('nav-on');
+    drawRoute();
+    setFollow(true);
+    const min = Math.max(1, Math.round(rt.duration / 60));
+    speak(`${resume ? '繼續' : '開始'}導航到${name}，全程約 ${fmtDist(rt.total)}，大約 ${min} 分鐘`);
+    navTick(state.loc);
+  } catch (e) {
+    showAlert({ title: '路線規劃失敗', body: `${e.message || e}（請確認網路）` });
+    speak('路線規劃失敗');
+  } finally { state.navBusy = false; renderNavStart(); }
+}
+
+function stopNav() {
+  state.nav = null; state.navResume = null;
+  saveActive(null);
+  document.body.classList.remove('nav-on');
+  $('#navBar').hidden = true;
+  drawRoute();
+  renderNavStart();
+}
+
+// 每筆定位：更新進度、唸轉彎提示、偏離路線就重新規劃
+async function navTick(loc) {
+  if (!state.nav) {
+    if (state.navResume && !state.navBusy) { const k = state.navResume.destKey; state.navResume = null; startNav(k, { resume: true }); }
+    return;
+  }
+  const nav = state.nav;
+  const r = nav.update(loc);
+  if (r.arrived) { speak(`已抵達${PLACE_NAMES[nav.destKey]}`); stopNav(); return; }
+  if (r.off && !state.navBusy && Date.now() - (state.navRerouteAt || 0) > 15_000) {
+    state.navRerouteAt = Date.now();
+    state.navBusy = true;
+    renderNavBar({ ...r, rerouting: true });
+    try {
+      const rt = await fetchRoute({ lat: loc.lat, lon: loc.lon }, nav.dest);
+      if (state.nav === nav) { state.nav = new Navigator(rt, nav.dest, nav.destKey); drawRoute(); speak('已重新規劃路線'); }
+    } catch { /* 下次再試 */ } finally { state.navBusy = false; }
+    return;
+  }
+  if (r.say && state.voice) speak(r.say);
+  renderNavBar(r);
+}
+
+function renderNavBar(r) {
+  const bar = $('#navBar');
+  bar.hidden = false;
+  bar.classList.toggle('off-route', !!(r.off || r.rerouting));
+  if (r.off || r.rerouting) {
+    setText($('#nbIc'), '⟲'); setText($('#nbDist'), '重新規劃路線…'); setText($('#nbText'), '已偏離路線');
+  } else {
+    setText($('#nbIc'), r.next.icon || '⬆');
+    setText($('#nbDist'), fmtDist(r.dist));
+    setText($('#nbText'), r.next.text);
+  }
+  const eta = new Date(Date.now() + (r.remainDur || 0) * 1000);
+  setText($('#nfInfo'), `${fmtDist(r.remain || 0)}・${Math.max(1, Math.round((r.remainDur || 0) / 60))} 分\n抵達 ${eta.toTimeString().slice(0, 5)}`);
+}
+
+function drawRoute() {
+  const coords = state.nav?.rt.coords || null;
+  if (state.gl) { state.gl.setRoute(coords); return; }
+  if (!state.map) return;
+  state.routeLine?.remove(); state.routeLine = null;
+  if (coords) state.routeLine = L.polyline(coords, { renderer: state.canvasRenderer, color: '#3b82f6', weight: 10, opacity: 0.6, interactive: false }).addTo(state.map);
 }
 
 // ── 左側面板 ───────────────────────────────────────
