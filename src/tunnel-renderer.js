@@ -282,15 +282,8 @@ export class TunnelRenderer {
       this.quad([xa, 0.009, Z_NEAR], [xb, 0.009, Z_NEAR], [xb, 0.009, 130], [xa, 0.009, 130], 'rgba(34,197,94,0.10)');
       for (let i = aux.from; i < aux.from + aux.n; i++) {
         const lx = this.laneX(i);
-        for (const z of [13, 36]) this.slantArrow(lx, z, aux.kind === 'merge' ? -1 : 1);
-        if (aux.kind === 'exit') this.roadText('出口', lx, 24, 'rgba(250,250,245,0.8)');
-      }
-      // 遠處：出口車道從主線分開的三角槽化線
-      if (aux.kind === 'exit') {
-        for (let z = 110; z < 170; z += 4) {
-          const w = ((z - 110) / 60) * 2.4;
-          this.quad([xa - w / 2, 0.012, z], [xa + w / 2, 0.012, z], [xa + w / 2 + 0.3, 0.012, z + 1.2], [xa - w / 2 + 0.3, 0.012, z + 1.2], 'rgba(240,240,235,0.75)');
-        }
+        for (const z of [7, 19]) this.slantArrow(lx, z, aux.kind === 'merge' ? -1 : 1);
+        if (aux.kind === 'exit') this.roadText('出口', lx, 13.5, 'rgba(250,250,245,0.8)');
       }
     }
 
@@ -325,7 +318,7 @@ export class TunnelRenderer {
     }
 
 
-    if (open) this.drawRoadside(halfRoad);
+    if (open) { this.drawRoadside(halfRoad); if (this.roadStyle.overhead) this.drawViaduct(halfRoad); }
     else {
       this.drawTunnelFixtures(halfRoad);
 
@@ -438,7 +431,8 @@ export class TunnelRenderer {
     // 地面
     const groundTop = { grass: ['#9fb38a', '#4f6b3a'], forest: ['#6f8f62', '#34502c'], paddy: ['#a9c46c', '#557a2e'], city: ['#8f978f', '#5a625a'], coast: ['#b8b48f', '#6e7a4f'] }[S.ground] || ['#9fb38a', '#4f6b3a'];
     const gr = ctx.createLinearGradient(0, this.hy, 0, H);
-    gr.addColorStop(0, night ? '#151b14' : groundTop[0]); gr.addColorStop(1, night ? '#0c100b' : groundTop[1]);
+    if (S.elevated) { gr.addColorStop(0, night ? '#14171d' : '#8e959c'); gr.addColorStop(1, night ? '#0a0c10' : '#5b6168'); } // 高架下方的城市地面（比路面低、偏灰）
+    else { gr.addColorStop(0, night ? '#151b14' : groundTop[0]); gr.addColorStop(1, night ? '#0c100b' : groundTop[1]); }
     ctx.fillStyle = gr; ctx.fillRect(0, this.hy, W, H - this.hy);
     if (S.ground === 'paddy' && !night) {
       // 稻田田埂
@@ -569,9 +563,15 @@ export class TunnelRenderer {
     for (let z = Z_FAR; z > Z_NEAR; z -= 8) {
       const z0 = Math.max(Z_NEAR, z - 8);
       const fog = Math.min(1, z0 / Z_FAR), k = k0(fog);
-      // 中央紐澤西護欄
-      this.quad([mx, 0, z0], [mx + 0.25, 0.9, z0], [mx + 0.25, 0.9, z], [mx, 0, z], `rgb(${k(night ? 70 : 185)},${k(night ? 70 : 183)},${k(night ? 68 : 176)})`);
-      this.quad([mx + 0.25, 0.9, z0], [mx - 0.2, 0.9, z0], [mx - 0.2, 0.9, z], [mx + 0.25, 0.9, z], `rgb(${k(night ? 90 : 210)},${k(night ? 90 : 208)},${k(night ? 88 : 200)})`);
+      if (S.median === 'parapet') {
+        // 高架：左側也是混凝土護牆（比紐澤西護欄高、垂直）
+        this.quad([mx, 0, z0], [mx, 1.1, z0], [mx, 1.1, z], [mx, 0, z], `rgb(${k(night ? 64 : 176)},${k(night ? 64 : 174)},${k(night ? 62 : 168)})`);
+        this.quad([mx, 1.1, z0], [mx - 0.3, 1.1, z0], [mx - 0.3, 1.1, z], [mx, 1.1, z], `rgb(${k(night ? 84 : 200)},${k(night ? 84 : 198)},${k(night ? 82 : 192)})`);
+      } else {
+        // 中央紐澤西護欄
+        this.quad([mx, 0, z0], [mx + 0.25, 0.9, z0], [mx + 0.25, 0.9, z], [mx, 0, z], `rgb(${k(night ? 70 : 185)},${k(night ? 70 : 183)},${k(night ? 68 : 176)})`);
+        this.quad([mx + 0.25, 0.9, z0], [mx - 0.2, 0.9, z0], [mx - 0.2, 0.9, z], [mx + 0.25, 0.9, z], `rgb(${k(night ? 90 : 210)},${k(night ? 90 : 208)},${k(night ? 88 : 200)})`);
+      }
       const gx = halfRoad + 1.3;
       if (S.right === 'parapet' || S.right === 'soundwall') {
         // 高架護牆（混凝土）
@@ -715,19 +715,92 @@ export class TunnelRenderer {
     ctx.restore();
   }
 
-  // 地面上的斜箭頭（dir 1 = 往右前方：出口；-1 = 往左前方：匯入主線）
+  // 上方的高架橋（平面國道在高架下方時）：左右各一座橋面＋T 型橋墩，像汐止～五股那段
+  drawViaduct(halfRoad) {
+    const { ctx } = this;
+    const night = this.night;
+    const mx = -halfRoad - 1.2;
+    const decks = [[mx - 7.5, mx + 3.2], [halfRoad - 1.5, halfRoad + 9]]; // [左緣, 右緣]（公尺）
+    const y0 = 9.2, y1 = 10.8;   // 橋面下緣、上緣高度
+    const k = (fog, v) => Math.round(v * (1 - fog * 0.7) + (night ? 18 : 190) * fog * 0.7);
+    // 由遠而近：橋面底部、側面、護欄
+    for (let z = Z_FAR; z > Z_NEAR; z -= 6) {
+      const z0 = Math.max(Z_NEAR, z - 6), fog = Math.min(1, z0 / Z_FAR);
+      const under = night ? 34 : 128, side = night ? 58 : 168;
+      for (const [a, b] of decks) {
+        this.quad([a, y0, z0], [b, y0, z0], [b, y0, z], [a, y0, z], `rgb(${k(fog, under)},${k(fog, under)},${k(fog, under + 3)})`);
+        // 面向路中央的側面（看得到橋的厚度）
+        const inner = a < 0 ? b : a;
+        this.quad([inner, y0, z0], [inner, y1, z0], [inner, y1, z], [inner, y0, z], `rgb(${k(fog, side)},${k(fog, side)},${k(fog, side - 4)})`);
+        this.quad([inner, y1, z0], [inner, y1 + 0.9, z0], [inner, y1 + 0.9, z], [inner, y1, z], `rgb(${k(fog, side + 12)},${k(fog, side + 12)},${k(fog, side + 8)})`);
+      }
+    }
+    // 橋墩（每 40 公尺）：中央分隔島一排、右側路肩外一排；T 型蓋梁
+    for (let z = Z_FAR - (Z_FAR % 40); z > Z_NEAR + 4; z -= 40) {
+      const fog = Math.min(1, z / Z_FAR);
+      const col = `rgb(${k(fog, night ? 66 : 176)},${k(fog, night ? 66 : 174)},${k(fog, night ? 64 : 168)})`;
+      const cap = `rgb(${k(fog, night ? 76 : 190)},${k(fog, night ? 76 : 188)},${k(fog, night ? 74 : 182)})`;
+      for (const [cx, [a, b]] of [[mx - 1.4, decks[0]], [halfRoad + 4.2, decks[1]]]) {
+        this.quad([cx - 0.9, 0, z], [cx + 0.9, 0, z], [cx + 0.9, y0 - 1.2, z], [cx - 0.9, y0 - 1.2, z], col);
+        this.quad([a + 0.4, y0 - 1.2, z], [b - 0.4, y0 - 1.2, z], [b - 0.4, y0, z], [a + 0.4, y0, z], cap);
+      }
+    }
+    // 夜間：橋下的燈光
+    if (night) {
+      for (let z = 50; z < 170; z += 30) {
+        for (const x of [mx - 1.4, halfRoad + 4.2]) {
+          const [sx, sy] = this.P(x, y0 - 0.2, z);
+          const r = Math.min(14, Math.max(2, (0.9 * this.f) / z));
+          const gl = ctx.createRadialGradient(sx, sy, 0, sx, sy, r);
+          gl.addColorStop(0, 'rgba(255,225,170,0.85)'); gl.addColorStop(1, 'rgba(255,210,140,0)');
+          ctx.fillStyle = gl; ctx.fillRect(sx - r, sy - r, r * 2, r * 2);
+        }
+      }
+    }
+  }
+
+  // 出口匝道：出口車道在前方約 30 公尺處往右分岔出去（中間是草地槽化區，主線右側變成實線）
+  drawRamp(xa, xb) {
+    const night = this.night;
+    const w = xb - xa, SPLIT = 30;
+    const off = (q) => (q > SPLIT ? ((q - SPLIT) / 45) ** 1.5 * 10 : 0);
+    const white = 'rgba(236,236,230,0.9)';
+    for (let z = 170; z > SPLIT - 2; z -= 3) {
+      const z0 = Math.max(SPLIT - 2, z - 3);
+      const fog = Math.min(1, z0 / Z_FAR);
+      const c = Math.round((night ? 36 : 82) * (1 - fog) + (night ? 30 : 150) * fog);
+      const a0 = xa + off(z0), a1 = xa + off(z);
+      this.quad([a0, 0.004, z0], [a0 + w + 1.2, 0.004, z0], [a1 + w + 1.2, 0.004, z], [a1, 0.004, z], `rgb(${c},${c},${c + 2})`);
+      if (a1 - xa > 0.4) {
+        const g = night ? [22, 32, 22] : [104, 138, 82];
+        const gc = g.map((v) => Math.round(v * (1 - fog * 0.6) + (night ? 20 : 170) * fog * 0.6));
+        this.quad([xa + 0.15, 0.007, z0], [Math.max(xa + 0.15, a0 - 0.15), 0.007, z0], [a1 - 0.15, 0.007, z], [xa + 0.15, 0.007, z], `rgb(${gc})`);
+      }
+      this.quad([xa - 0.08, 0.01, z0], [xa + 0.12, 0.01, z0], [xa + 0.12, 0.01, z], [xa - 0.08, 0.01, z], white);
+      this.quad([a0 - 0.05, 0.01, z0], [a0 + 0.12, 0.01, z0], [a1 + 0.12, 0.01, z], [a1 - 0.05, 0.01, z], white);
+      this.quad([a0 + w + 1.05, 0.01, z0], [a0 + w + 1.2, 0.01, z0], [a1 + w + 1.2, 0.01, z], [a1 + w + 1.05, 0.01, z], white);
+      this.quad([a0 + w + 1.3, 0, z0], [a0 + w + 1.3, 0.9, z0], [a1 + w + 1.3, 0.9, z], [a1 + w + 1.3, 0, z], `rgb(${Math.round(c * 1.9)},${Math.round(c * 1.9)},${Math.round(c * 1.85)})`);
+    }
+  }
+
+  // 地面上的斜箭頭（dir 1 = 往右前方：出口；-1 = 往左前方：匯入主線）：沿著斜的方向畫完整箭頭
   slantArrow(x, z, dir) {
-    const d = dir * 1.1;
-    const pts = [[x - 0.22, z], [x + 0.22, z], [x + 0.22 + d * 0.35, z + 2.2], [x + 0.6 + d * 0.5, z + 2.2], [x + d * 0.9, z + 4.4], [x - 0.6 + d * 0.5, z + 2.2], [x - 0.22 + d * 0.35, z + 2.2]];
+    const ang = dir * 0.62;                       // 約 35 度（透視會把右側車道往中間收，要斜一點才看得出來）
+    const ux = Math.sin(ang), uz = Math.cos(ang);
+    const px = uz, pz = -ux;
+    const L = 4.6, HL = 1.9, SW = 0.24, HW = 0.75;
+    const at = (a, b) => [x + ux * a + px * b, z + uz * a + pz * b];
+    const pts = [at(0, -SW), at(0, SW), at(L - HL, SW), at(L - HL, HW), at(L, 0), at(L - HL, -HW), at(L - HL, -SW)];
     const { ctx } = this;
     ctx.beginPath();
-    pts.forEach(([px, pz], k) => { const [sx, sy] = this.P(px, 0.02, pz); k ? ctx.lineTo(sx, sy) : ctx.moveTo(sx, sy); });
+    pts.forEach(([px2, pz2], k) => { const [sx, sy] = this.P(px2, 0.02, Math.max(Z_NEAR + 0.2, pz2)); k ? ctx.lineTo(sx, sy) : ctx.moveTo(sx, sy); });
     ctx.closePath(); ctx.fillStyle = 'rgba(245,245,240,0.85)'; ctx.fill();
   }
 
   // 出口車道上方的綠色標誌（像現場門架上的出口牌）
   auxSign(aux) {
     const { ctx } = this;
+    if (aux.kind === 'exit' && this.opts.openRoad) this.drawRamp(this.laneX(aux.from) - LANE_W / 2, this.laneX(aux.from + aux.n - 1) + LANE_W / 2);
     const z = 55, y0 = 5.4, y1 = 7.0;
     const xa = this.laneX(aux.from) - LANE_W / 2 + 0.3, xb = this.laneX(aux.from + aux.n - 1) + LANE_W / 2 - 0.3;
     // 門架柱子與橫桿
@@ -958,6 +1031,14 @@ function tunnelStyle(id) { return { ...TUNNEL_BASE, ...(TUNNEL_STYLES[id] || {})
 // right：右側（guard 護欄／soundwall 隔音牆／parapet 高架護牆／slope 邊坡）
 // lights：median 中央高燈／right 右側路燈／none；gantry：門架標誌
 function roadStyle(scene) {
+  const st = roadStyleBase(scene);
+  // 在高架上：兩側都是混凝土護牆（中間是空的，對向在另一座橋上）、遠景是城市、不畫地面細節
+  if (scene?.elevated) return { ...st, elevated: true, right: 'parapet', median: 'parapet', far: st.far === 'coast' ? 'coast' : 'city', ground: 'city', lights: 'right', overhead: false };
+  // 平面道路在高架橋下方（例如國1 汐止～五股、五股～楊梅）：上方畫高架橋與橋墩
+  if (scene?.overhead) return { ...st, overhead: true, lights: 'median' };
+  return st;
+}
+function roadStyleBase(scene) {
   const road = scene?.road || '', km = scene?.km ?? 0, dir = scene?.dir || 'S';
   const num = (road.match(/\d+/) || [0])[0];
   const seed = (Number(num) * 131 + (dir === 'S' ? 3 : 7)) % 9973 || 1; // 不隨里程變（開車時遠景不會突然換）

@@ -1034,16 +1034,19 @@ function renderMain() {
     // 雙圓縮小動畫 0.8 秒跑完才建立車道動畫並淡入（建立動畫要花一點時間，放在移動中會掉一格）
     setTimeout(() => { state.rendererPending = false; state.rendererGo = true; renderMain(); state.rendererGo = false; }, 920);
   }
+  // 模擬實景：在高架上／在高架橋下方的平面道路（自動跟隨時才知道在哪一層）
+  const li = !state.manual ? state.levelInfo : null;
+  const scene = sec.openRoad && li ? { ...sec.scene, elevated: li.layer === 'elevated' || undefined, overhead: (li.layer === 'ground' && li.ambiguous) || undefined } : sec.scene;
   if (state.rendererPending) { /* 等雙圓動畫跑完 */ }
   else if (key !== state.rendererKey || !state.renderer) {
     state.renderer?.stop();
-    state.renderer = new TunnelRenderer($('#lanesCv'), { lanes: lanesAll, shoulder: sh != null, aux, levels: level, noLaneChange: sec.noLaneChange, recommendLane: rec?.laneId ?? null, openRoad: sec.openRoad, scene: sec.scene, maxFps: 30 });
+    state.renderer = new TunnelRenderer($('#lanesCv'), { lanes: lanesAll, shoulder: sh != null, aux, levels: level, noLaneChange: sec.noLaneChange, recommendLane: rec?.laneId ?? null, openRoad: sec.openRoad, scene, maxFps: 30 });
     syncAnim();
     state.renderer.start();
     state.rendererKey = key;
     // 下一個畫面再拿掉 off → 淡入
     requestAnimationFrame(() => requestAnimationFrame(() => { if (state.renderer) wrap.classList.remove('off'); }));
-  } else { state.renderer.setScene(sec.scene); state.renderer.setLanes(lanesAll, rec?.laneId ?? null); wrap.classList.remove('off'); }
+  } else { state.renderer.setScene(scene); state.renderer.setLanes(lanesAll, rec?.laneId ?? null); wrap.classList.remove('off'); }
   updateBadge(!!state.loc);
 
   const recEl = $('#rec');
