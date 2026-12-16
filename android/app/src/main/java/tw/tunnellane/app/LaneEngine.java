@@ -532,8 +532,9 @@ public class LaneEngine {
     public long idleMs() { return SystemClock.elapsedRealtime() - lastMoveAt; }
 
     // ── 車子的 GPS（Android Auto 車機提供）──
-    // 所有引擎（車機畫面＋背景語音）都收得到；每一筆選比較準的那一個：
-    //   車上 GPS 比手機準（或手機 GPS 超過 2 秒沒來）→ 用車上的；手機比較準 → 用手機的
+    // 所有引擎（車機畫面＋背景語音）都收得到。車上 GPS 優先：
+    //   原廠導航的定位會結合車速與方向感測器（隧道、高架下、高樓間也穩），只要 2 秒內有更新就一律用車上的；
+    //   車上 GPS 超過 2 秒沒來，才改用手機 GPS
     private static final java.util.Set<LaneEngine> ALL = new java.util.HashSet<>();
     private volatile long lastCarAt;
     private volatile float carAcc = 999f, phoneAcc = 999f;
@@ -549,8 +550,6 @@ public class LaneEngine {
         long now = SystemClock.elapsedRealtime();
         lastCarAt = now;
         carAcc = l.hasAccuracy() ? l.getAccuracy() : 10f;
-        boolean phoneFresh = now - lastGpsAt < 2000;
-        if (phoneFresh && phoneAcc + 2f < carAcc) return; // 手機這時比較準
         deliver(l, now);
     }
 
@@ -566,8 +565,8 @@ public class LaneEngine {
         long now = SystemClock.elapsedRealtime();
         if (gps) { lastGpsAt = now; phoneAcc = l.hasAccuracy() ? l.getAccuracy() : 999f; }
         else if (now - lastGpsAt < 15000 || now - lastCarAt < 3000) return; // 有 GPS（手機或車上）時忽略網路定位
-        // 車上 GPS 正常而且比較準：手機這筆不用
-        if (now - lastCarAt < 1500 && carAcc <= phoneAcc + 2f) return;
+        // 車上 GPS 正常更新中：手機這筆不用（車上優先）
+        if (now - lastCarAt < 2000) return;
         deliver(l, now);
     }
 
