@@ -11,6 +11,7 @@ import { config, getTraffic } from './data/index.js';
 import { matchRoad, matchOnRoad, aheadAdvice, Notifier, looksDriving, distKm, RoadLock, GpsFilter, LevelTracker, estimateKm } from './driving.js';
 import { sectionLimit } from './data/freeway.js';
 import { shoulderAt, shoulderAsLane } from './data/shoulders.js';
+import { laneProfileAt } from './data/laneprofile.js';
 import { fetchRoute, Navigator, getPlaces, PLACE_NAMES, saveActive, loadActive, fmtDist, navRoadFor } from './nav.js';
 import { SpeedLimits } from './speedlimit.js';
 import { isHazard } from './data/incidents.js';
@@ -1180,11 +1181,8 @@ function renderMain() {
   const { lanes } = sec.sum;
   const n = sec.sum.laneCount || Math.max(2, ...lanes.map((l) => l.laneId + 1));
   // 出口／加速車道（外側多出來的車道）：車速只看目前位置那支偵測器
-  const aux = sec.openRoad ? sec.sum.aux : null;
-  const thr = aux ? aux.from : n;
+  const aux0 = sec.openRoad ? sec.sum.aux : null;
   const p0 = sec.segments?.[0];
-  const speeds = Array.from({ length: n }, (_, i) => (i >= thr ? p0?.lanes.find((l) => l.laneId === i)?.speed ?? null : lanes.find((l) => l.laneId === i)?.avgSpeed ?? null)).map((v) => (v == null ? null : Math.round(v)));
-  const rec = sec.sum.recommend;
   // 路肩：依高公局開放路肩時段表（開放＝畫成路肩車道、有車速；不在時段內＝整條淡紅色、不能走），
   //      不在表內但偵測器量到路肩有車在跑也算開放
   const shKm = !state.manual && state.adv ? state.adv.curKm : p0?.km;
@@ -1192,12 +1190,49 @@ function renderMain() {
   const sched = sec.openRoad && shRoad ? shoulderAt(shRoad, shDir, shKm) : null;
   const asLane = sec.openRoad && shRoad ? shoulderAsLane(shRoad, shDir, shKm) : null;
   const vdSh = sec.openRoad ? sec.sum.shoulder ?? null : null;
-  // 路肩只在「開放路肩路段」畫出來（例如國1南下汐止～內湖沒有開放路肩 → 只畫主線車道；內湖之後才有路肩）
-  const shState = sched ? (sched.open ? 'open' : 'closed') : !asLane && vdSh != null ? 'open' : null;
-  const sh = shState === 'open' ? vdSh : null;
-  const lanesAll = shState ? [...speeds, sh] : speeds;
+  const r1 = (v) => (v == null ? null : Math.round(v));
+  const mainSpeed = (i) => r1(lanes.find((l) => l.laneId === i)?.avgSpeed);
+  const vdLane = (i) => r1((p0?.lanes.find((l) => l.laneId === i) || p0?.extra?.find((l) => l.laneId === i))?.speed);
+
+  // ── 每條車道：{ k: M 主線／X 出口／E 匯入／A 縮減／B 往國3／S 路肩, v: 車速, closed } ＋ 車道之間的線 ──
+  let view, lines, rec;
+  const prof = sec.openRoad && shRoad ? laneProfileAt(shRoad, shDir, shKm, { n3: navToN3() }) : null;
+  if (prof) {
+    // 實地車道配置：主線用偵測器各車道平均車速，其他車道用目前位置偵測器多出來的車道
+    let mi = 0, xi = prof.kinds.filter((k) => k === 'M').length;
+    const nMain = xi;
+    view = prof.kinds.map((k) => {
+      if (k === 'M') return { k, v: mainSpeed(mi++) };
+      if (k === 'S') return sched?.open ? { k, v: vdSh ?? vdLane(xi++) } : { k, v: null, closed: true };
+      return { k, v: vdLane(xi++) };
+    });
+    lines = prof.lines;
+    // 建議只在主線車道之間比
+    const ms = view.slice(0, nMain).map((x, i) => ({ i, v: x.v })).filter((x) => x.v != null);
+    if (nMain >= 2 && ms.length >= 2) {
+      const best = ms.reduce((a, b2) => (b2.v > a.v ? b2 : a)), worst = ms.reduce((a, b2) => (b2.v < a.v ? b2 : a));
+      const diff = best.v - worst.v;
+      rec = diff >= 5 ? { laneId: best.i, diff } : { laneId: null, diff, text: '各車道車速差不多，維持目前車道即可' };
+    } else rec = ms.length ? { laneId: null, diff: 0, text: nMain < 2 ? '此路段單向只有 1 個主線車道' : '目前只有 1 個車道有偵測資料' } : null;
+  } else {
+    const thr0 = aux0 ? aux0.from : n;
+    // 路肩只在「開放路肩路段」畫出來（例如國1南下汐止～內湖沒有開放路肩 → 只畫主線車道；內湖之後才有路肩）
+    const shState = sched ? (sched.open ? 'open' : 'closed') : !asLane && vdSh != null ? 'open' : null;
+    view = Array.from({ length: n }, (_, i) => (i >= thr0 ? { k: aux0.kind === 'exit' ? 'X' : aux0.kind === 'merge' ? 'E' : 'A', v: vdLane(i) } : { k: 'M', v: mainSpeed(i) }));
+    if (shState) view.push(shState === 'open' ? { k: 'S', v: vdSh } : { k: 'S', v: null, closed: true });
+    lines = view.slice(1).map((x, i) => (x.k === 'S' ? 's' : x.k !== 'M' && view[i].k === 'M' ? 'D' : 'd'));
+    rec = sec.sum.recommend;
+  }
+  const kinds = view.map((x) => x.k);
+  const thr = kinds.filter((k) => k === 'M').length;  // 主線車道數（車道名稱用）
+  const lanesAll = view.map((x) => x.v);
+  const shState = kinds[kinds.length - 1] === 'S' ? (view[view.length - 1].closed ? 'closed' : 'open') : null;
+  // 出口／匯入標誌與匝道：第一段連續的 X（出口）或 E（匯入）
+  const xFrom = kinds.findIndex((k) => k === 'X' || k === 'E');
+  let aux = null;
+  if (xFrom >= 0) { let e = xFrom; while (kinds[e + 1] === kinds[xFrom]) e++; aux = { from: xFrom, n: e - xFrom + 1, kind: kinds[xFrom] === 'X' ? 'exit' : 'merge' }; }
   // 沿路前進時偵測點會一直換，不要因此重建動畫（會閃一下、也耗效能）
-  const key = `${spec.kind}|${spec.kind === 'tunnel' ? spec.id : spec.road}|${spec.dir}|${n}|${shState}|${aux ? `${aux.from}${aux.kind}` : ''}|${sec.openRoad}|${sec.noLaneChange}`;
+  const key = `${spec.kind}|${spec.kind === 'tunnel' ? spec.id : spec.road}|${spec.dir}|${kinds.join('')}|${lines.join('')}|${shState}|${sec.openRoad}|${sec.noLaneChange}`;
   // 從平面道路剛上來：先讓雙圓縮到右上角，再建立車道動畫
   // （其餘文字內容照常填好，只有車道動畫延後建立）
   if ((key !== state.rendererKey || !state.renderer) && wrap.classList.contains('off') && !state.rendererPending && !state.rendererGo) {
@@ -1211,7 +1246,7 @@ function renderMain() {
   if (state.rendererPending) { /* 等雙圓動畫跑完 */ }
   else if (key !== state.rendererKey || !state.renderer) {
     state.renderer?.stop();
-    state.renderer = new TunnelRenderer($('#lanesCv'), { lanes: lanesAll, shoulder: !!shState, shoulderClosed: shState === 'closed', aux, levels: level, noLaneChange: sec.noLaneChange, recommendLane: rec?.laneId ?? null, openRoad: sec.openRoad, scene, maxFps: 30 });
+    state.renderer = new TunnelRenderer($('#lanesCv'), { lanes: lanesAll, kinds, lines, shoulder: !!shState, shoulderClosed: shState === 'closed', aux, levels: level, noLaneChange: sec.noLaneChange, recommendLane: rec?.laneId ?? null, openRoad: sec.openRoad, scene, maxFps: 30 });
     syncAnim();
     state.renderer.start();
     state.rendererKey = key;
@@ -1225,27 +1260,27 @@ function renderMain() {
   else if (rec.laneId == null) { setCls(recEl, 'rec same'); setText(recEl, `➖ ${rec.text}`); }
   else { setCls(recEl, `rec ${sec.noLaneChange ? 'warn' : ''}`); setText(recEl, `✅ 建議 ${laneName(rec.laneId, thr)}（+${rec.diff}）`); }
 
-  // 建議車道：整塊亮黃色＋「⬆ 建議」，其他車道變暗 → 暗處一眼就看得到
+  // 下排車道格子：主線一條一格（建議車道整塊亮黃色），出口／匯入／往國3 等相鄰同類合成一格，路肩一格
   const recId = rec?.laneId ?? null;
   const row = $('#laneRow');
   row.classList.toggle('has-rec', recId != null);
-  const AUX_NAME = { exit: '↘ 出口', merge: '↗ 加速', aux: '輔助' };
-  // 格子超過 4 個時名稱縮短（「內側車道」→「內側」）
-  const tiles = thr + (aux ? 1 : 0) + (shState ? 1 : 0);
+  const groups = [];
+  view.forEach((x, i) => { const g = groups[groups.length - 1]; if (x.k !== 'M' && x.k !== 'S' && g && g.k === x.k) g.idx.push(i); else groups.push({ k: x.k, idx: [i] }); });
+  const tiles = groups.length;
   const ln = (i) => (tiles > 4 ? laneName(i, thr).replace('車道', '') : laneName(i, thr));
-  setHtml(row, speeds.map((s, i) => {
-    const lv = level(s);
-    if (i > thr) return '';
-    if (i === thr) {
-      // 出口／加速車道合成一格（格子太多會擠），寫幾條
-      const as = speeds.slice(thr).filter((v) => v != null);
-      const av = as.length ? Math.round(as.reduce((x, y) => x + y, 0) / as.length) : null;
-      return `<div class="lane aux ${aux.kind}"><div class="n">${AUX_NAME[aux.kind]}${aux.n > 1 ? ` ×${aux.n}` : ''}</div><div class="s">${av ?? '–'}<small> ${aux.kind === 'exit' ? '下匝道' : '匯入'}</small></div></div>`;
+  const KIND = { X: ['aux exit', '↘ 出口', '下匝道'], E: ['aux merge', '↗ 匯入', '匯入'], A: ['aux drop', '⇠ 縮減', '前方縮減'], B: ['aux n3', '國3', '往國3'] };
+  setHtml(row, groups.map((g) => {
+    const i = g.idx[0], s0 = view[i].v;
+    if (g.k === 'M') {
+      const lv = level(s0), isRec = recId === i;
+      return `<div class="lane ${isRec ? 'rec-l' : ''}" style="--c:${lv?.color || '#64748b'}"><div class="n">${isRec ? `⬆ ${ln(i)}` : ln(i)}</div><div class="s">${s0 ?? '–'}<small> ${isRec ? '建議' : lv?.label || ''}</small></div></div>`;
     }
-    const isRec = recId === i;
-    return `<div class="lane ${isRec ? 'rec-l' : ''}" style="--c:${lv?.color || '#64748b'}"><div class="n">${isRec ? `⬆ ${ln(i)}` : ln(i)}</div><div class="s">${s ?? '–'}<small> ${isRec ? '建議' : lv?.label || ''}</small></div></div>`;
-  }).join('') + (shState === 'open' ? `<div class="lane shoulder"><div class="n">${tiles > 4 ? '路肩' : '路肩開放'}</div><div class="s">${sh ?? '–'}<small> 路肩</small></div></div>`
-    : shState === 'closed' ? '<div class="lane shoulder closed"></div>' : ''));
+    if (g.k === 'S') return view[i].closed ? '<div class="lane shoulder closed"></div>' : `<div class="lane shoulder"><div class="n">${tiles > 4 ? '路肩' : '路肩開放'}</div><div class="s">${s0 ?? '–'}<small> 路肩</small></div></div>`;
+    const vs = g.idx.map((j) => view[j].v).filter((v) => v != null);
+    const av = vs.length ? Math.round(vs.reduce((a, b2) => a + b2, 0) / vs.length) : null;
+    const [cls, nm, sub] = KIND[g.k];
+    return `<div class="lane ${cls}"><div class="n">${nm}${g.idx.length > 1 ? ` ×${g.idx.length}` : ''}</div><div class="s">${av ?? '–'}<small> ${sub}</small></div></div>`;
+  }).join(''));
 
   // ── 副圖電子看板（左邊，取代原本的提醒列）：前方門架看板 ＞ 區間測速 ＞ 事故 ＞ 降速 ＞ 隧道禁止變換車道 ＞ 3 公里內的隧道
   //    有內容時取代綠色「建議」列（下排車道格子仍有黃色建議）；沒有就顯示建議列
@@ -1292,6 +1327,14 @@ function renderMain() {
     lb.hidden = false;
     $('#rec').hidden = true;
   } else lb.hidden = true;
+}
+
+// 導航路線往國 3（福爾摩沙高速公路）：汐止系統分岔處只顯示往國 3 的車道
+function navToN3() {
+  if (!state.nav || state.navOff) return false;
+  const st = state.nav.rt.steps, cur = state.navStep;
+  const i = cur ? st.indexOf(cur) : -1;
+  return st.slice(Math.max(0, i), i + 3).some((x) => /福爾摩沙|國道3號/.test(x.name || ''));
 }
 
 // 看板文字顏色：壅塞／事故 → 紅；順暢 → 綠；其他 → 琥珀色（像真的看板）

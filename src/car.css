@@ -341,3 +341,11 @@ body:not(.nomap) .cms-sign { display:none; }
 
 /* 路肩不在開放時段：整格淡紅色、不寫字 */
 .lane.shoulder.closed { background:rgba(239,68,68,.28); border-left:4px solid #f1f5f9; border-bottom-color:rgba(239,68,68,.6); min-height:48px; }
+
+/* 實地車道配置：縮減車道、往國 3 車道 */
+.lane.aux.drop { background:#3a2e0c; border-bottom-color:#f59e0b; }
+.lane.aux.drop .n { color:#fcd34d; }
+.lane.aux.n3 { background:#10294f; border-bottom-color:#3b82f6; }
+.lane.aux.n3 .n { color:#93c5fd; }
+.lane.aux.merge { background:#0c2a3a; border-bottom-color:#38bdf8; }
+.lane.aux.merge .n { color:#7dd3fc; }

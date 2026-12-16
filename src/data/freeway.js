@@ -5,6 +5,7 @@ import { XMLParser } from 'fast-xml-parser';
 import { Capacitor } from '@capacitor/core';
 import { TUNNELS } from './tunnels.js';
 import { shoulderAsLane } from './shoulders.js';
+import { laneProfileAt } from './laneprofile.js';
 
 const BASE = Capacitor.isNativePlatform()
   ? 'https://tisvcloud.freeway.gov.tw/history/motc20'
@@ -271,6 +272,18 @@ function mergePoints(list) {
   return out;
 }
 
+/** 有實地車道配置的路段：只有主線車道算一般車道（建議、語音只在主線之間比），其他車道車速另外存 */
+function profileMainLanes(p, road, g) {
+  const prof = laneProfileAt(road, g, p.km);
+  if (!prof) return;
+  const nMain = prof.kinds.filter((k) => k === 'M').length;
+  if (!(p.laneTotal > nMain)) return;
+  p.extra = p.lanes.filter((l) => l.laneId >= nMain);
+  p.lanes = p.lanes.filter((l) => l.laneId < nMain);
+  p.laneTotal = nMain;
+  p.avg = summarizeLanes([p]).avg;
+}
+
 /** 實地確認「偵測器把路肩算成車道」的路段：第 main 號車道（由 0 起算）當成路肩，不算一般車道 */
 function laneToShoulder(p, road, g) {
   const cfg = shoulderAsLane(road, g, p.km);
@@ -318,7 +331,7 @@ export function buildResult(points, cctvs, updatedAt, sections = [], cms = []) {
     const fin = (x) => (Number.isFinite(x) ? x : 1e9);
     r.dirs.S = mergePoints(r.dirs.S.sort((a, b) => fin(a.km) - fin(b.km)));
     r.dirs.N = mergePoints(r.dirs.N.sort((a, b) => fin(b.km) - fin(a.km)));
-    for (const g of ['S', 'N']) for (const p of r.dirs[g]) laneToShoulder(p, r.name, g);
+    for (const g of ['S', 'N']) for (const p of r.dirs[g]) { laneToShoulder(p, r.name, g); profileMainLanes(p, r.name, g); }
     if (r.kind === 'freeway') for (const g of ['S', 'N']) annotateAux(r.dirs[g], g, sections.filter((x) => x.road === r.name && x.dir === g));
   }
 

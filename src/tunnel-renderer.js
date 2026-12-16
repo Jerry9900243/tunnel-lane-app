@@ -282,8 +282,20 @@ export class TunnelRenderer {
 
     // 出口／加速車道（外側多出來的）：綠色淡底、地面斜箭頭＋「出口」字、遠處分岔的槽化線、上方綠色出口標誌
     const aux = this.opts.aux;
-    const isAux = (i) => aux && i >= aux.from && i < aux.from + aux.n && i !== shIdx;
-    if (aux) {
+    const K = this.opts.kinds || null; // 實地車道配置（M 主線、X 出口、E 匯入、A 縮減、B 往國3、S 路肩）
+    const isAux = (i) => (K ? K[i] !== 'M' && K[i] !== 'S' : aux && i >= aux.from && i < aux.from + aux.n && i !== shIdx);
+    if (K) {
+      // 每條特殊車道的路面標示
+      for (let i = 0; i < n; i++) {
+        const k = K[i], lx = this.laneX(i), hw = LANE_W / 2;
+        if (k === 'M' || k === 'S') continue;
+        const tint = { X: 'rgba(34,197,94,0.10)', E: 'rgba(56,189,248,0.10)', A: 'rgba(251,191,36,0.10)', B: 'rgba(59,130,246,0.14)' }[k];
+        this.quad([lx - hw + 0.2, 0.009, Z_NEAR], [lx + hw - 0.2, 0.009, Z_NEAR], [lx + hw - 0.2, 0.009, 130], [lx - hw + 0.2, 0.009, 130], tint);
+        if (k === 'X') { for (const z of [7, 19]) this.slantArrow(lx, z, 1); this.roadText('出口', lx, 13.5, 'rgba(250,250,245,0.8)'); }
+        else if (k === 'E' || k === 'A') { for (const z of [7, 19]) this.slantArrow(lx, z, -1); } // 匯入／縮減：往左併入
+        else if (k === 'B') { for (const z of [7, 22]) this.arrow(lx, z, 'rgba(245,245,240,0.85)'); this.roadText('國3', lx, 14, 'rgba(250,250,245,0.85)'); }
+      }
+    } else if (aux) {
       const xa = this.laneX(aux.from) - LANE_W / 2, xb = this.laneX(aux.from + aux.n - 1) + LANE_W / 2;
       this.quad([xa, 0.009, Z_NEAR], [xb, 0.009, Z_NEAR], [xb, 0.009, 130], [xa, 0.009, 130], 'rgba(34,197,94,0.10)');
       for (let i = aux.from; i < aux.from + aux.n; i++) {
@@ -314,6 +326,12 @@ export class TunnelRenderer {
       } else if (i === shIdx) {
         // 路肩左側線：跟真的一樣是連續白色實線（路面邊線約 15 公分，比車道虛線寬、不中斷）
         this.line(x + 0.02, lineCol, 0.17, false);
+      } else if (this.opts.lines?.[i - 1]) {
+        // 實地配置的分隔線：d 一般虛線、D 粗虛線（出口／匯入）、s 白色實線
+        const st = this.opts.lines[i - 1];
+        if (st === 's') this.line(x, lineCol, 0.15, false);
+        else if (st === 'D') this.line(x, lineCol, 0.45, true);
+        else this.line(x, lineCol, 0.12, true);
       } else if (aux && i === aux.from) {
         this.line(x, lineCol, 0.45, true); // 出口車道分隔線：粗虛線
       } else if (this.opts.noLaneChange) {
@@ -968,9 +986,11 @@ export class TunnelRenderer {
       ctx.textAlign = 'center';
       const isSh = this.opts.shoulder && i === n - 1;
       ctx.font = `700 ${small}px system-ui, sans-serif`; ctx.fillStyle = isSh ? '#fbbf24' : lv?.color || '#ccc';
-      const isAx = this.opts.aux && i >= this.opts.aux.from && i < this.opts.aux.from + this.opts.aux.n && !isSh;
-      if (isAx) ctx.fillStyle = '#86efac';
-      ctx.fillText(isSh ? '路肩開放' : isAx ? (this.opts.aux.kind === 'exit' ? '出口車道' : '加速車道') : lv?.label || '無資料', cx, y + bh - 7);
+      const kk = this.opts.kinds?.[i];
+      const isAx = kk ? kk !== 'M' && kk !== 'S' : this.opts.aux && i >= this.opts.aux.from && i < this.opts.aux.from + this.opts.aux.n && !isSh;
+      const axName = kk ? { X: '出口車道', E: '匯入車道', A: '縮減車道', B: '往國3' }[kk] : this.opts.aux?.kind === 'exit' ? '出口車道' : '加速車道';
+      if (isAx) ctx.fillStyle = kk === 'B' ? '#93c5fd' : kk === 'A' ? '#fcd34d' : '#86efac';
+      ctx.fillText(isSh ? '路肩開放' : isAx ? axName : lv?.label || '無資料', cx, y + bh - 7);
       if (rec) {
         ctx.fillStyle = '#22c55e'; roundRect(ctx, cx - 20, y - 17, 40, 17, 8); ctx.fill();
         ctx.fillStyle = '#04210f'; ctx.font = '800 11px system-ui, sans-serif'; ctx.fillText('建議', cx, y - 4.5);
