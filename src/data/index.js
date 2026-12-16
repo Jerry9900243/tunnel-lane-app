@@ -1,6 +1,6 @@
 import { getFreewayRaw, buildResult } from './freeway.js';
 import { getHighwayRaw, getTdxSettings } from './tdx.js';
-import { getDemoRaw } from './demo.js';
+import { getDemoRaw, DEMO_SECTIONS } from './demo.js';
 import { TUNNELS, SPEED_LEVELS, TRIP_TO_YILAN } from './tunnels.js';
 import { getIncidents, demoIncidents } from './incidents.js';
 
@@ -33,6 +33,7 @@ export async function getTraffic({ forceDemo = false } = {}) {
     errors.push(`國道：${fw.reason?.message || fw.reason}`);
     const demo = getDemoRaw({ includeHighway: !(hw.status === 'fulfilled' && hw.value) });
     ({ points, cctvs } = demo);
+    sections = DEMO_SECTIONS;
     mode = 'demo';
   }
   if (hw.status === 'fulfilled' && hw.value) {

@@ -912,13 +912,17 @@ function renderMain() {
   fadeShow(recEl0); fadeShow(rowEl0);
   const { lanes } = sec.sum;
   const n = sec.sum.laneCount || Math.max(2, ...lanes.map((l) => l.laneId + 1));
-  const speeds = Array.from({ length: n }, (_, i) => lanes.find((l) => l.laneId === i)?.avgSpeed ?? null);
+  // 出口／加速車道（外側多出來的車道）：車速只看目前位置那支偵測器
+  const aux = sec.openRoad ? sec.sum.aux : null;
+  const thr = aux ? aux.from : n;
+  const p0 = sec.segments?.[0];
+  const speeds = Array.from({ length: n }, (_, i) => (i >= thr ? p0?.lanes.find((l) => l.laneId === i)?.speed ?? null : lanes.find((l) => l.laneId === i)?.avgSpeed ?? null)).map((v) => (v == null ? null : Math.round(v)));
   const rec = sec.sum.recommend;
   // 路肩開放中（有車在路肩上跑）：畫成最外側一條「路肩」車道
   const sh = sec.openRoad ? sec.sum.shoulder ?? null : null;
   const lanesAll = sh != null ? [...speeds, sh] : speeds;
   // 沿路前進時偵測點會一直換，不要因此重建動畫（會閃一下、也耗效能）
-  const key = `${spec.kind}|${spec.kind === 'tunnel' ? spec.id : spec.road}|${spec.dir}|${n}|${sh != null}|${sec.openRoad}|${sec.noLaneChange}`;
+  const key = `${spec.kind}|${spec.kind === 'tunnel' ? spec.id : spec.road}|${spec.dir}|${n}|${sh != null}|${aux ? `${aux.from}${aux.kind}` : ''}|${sec.openRoad}|${sec.noLaneChange}`;
   // 從平面道路剛上來：先讓雙圓縮到右上角，再建立車道動畫
   // （其餘文字內容照常填好，只有車道動畫延後建立）
   if ((key !== state.rendererKey || !state.renderer) && wrap.classList.contains('off') && !state.rendererPending && !state.rendererGo) {
@@ -929,7 +933,7 @@ function renderMain() {
   if (state.rendererPending) { /* 等雙圓動畫跑完 */ }
   else if (key !== state.rendererKey || !state.renderer) {
     state.renderer?.stop();
-    state.renderer = new TunnelRenderer($('#lanesCv'), { lanes: lanesAll, shoulder: sh != null, levels: level, noLaneChange: sec.noLaneChange, recommendLane: rec?.laneId ?? null, openRoad: sec.openRoad, scene: sec.scene, maxFps: 30 });
+    state.renderer = new TunnelRenderer($('#lanesCv'), { lanes: lanesAll, shoulder: sh != null, aux, levels: level, noLaneChange: sec.noLaneChange, recommendLane: rec?.laneId ?? null, openRoad: sec.openRoad, scene: sec.scene, maxFps: 30 });
     syncAnim();
     state.renderer.start();
     state.rendererKey = key;
@@ -941,17 +945,28 @@ function renderMain() {
   const recEl = $('#rec');
   if (!rec) { setCls(recEl, 'rec same'); setText(recEl, '此路段目前沒有車道資料'); }
   else if (rec.laneId == null) { setCls(recEl, 'rec same'); setText(recEl, `➖ ${rec.text}`); }
-  else { setCls(recEl, `rec ${sec.noLaneChange ? 'warn' : ''}`); setText(recEl, `✅ 建議 ${laneName(rec.laneId, n)}（+${rec.diff}）`); }
+  else { setCls(recEl, `rec ${sec.noLaneChange ? 'warn' : ''}`); setText(recEl, `✅ 建議 ${laneName(rec.laneId, thr)}（+${rec.diff}）`); }
 
   // 建議車道：整塊亮黃色＋「⬆ 建議」，其他車道變暗 → 暗處一眼就看得到
   const recId = rec?.laneId ?? null;
   const row = $('#laneRow');
   row.classList.toggle('has-rec', recId != null);
+  const AUX_NAME = { exit: '↘ 出口', merge: '↗ 加速', aux: '輔助' };
+  // 格子超過 4 個時名稱縮短（「內側車道」→「內側」）
+  const tiles = thr + (aux ? 1 : 0) + (sh != null ? 1 : 0);
+  const ln = (i) => (tiles > 4 ? laneName(i, thr).replace('車道', '') : laneName(i, thr));
   setHtml(row, speeds.map((s, i) => {
     const lv = level(s);
+    if (i > thr) return '';
+    if (i === thr) {
+      // 出口／加速車道合成一格（格子太多會擠），寫幾條
+      const as = speeds.slice(thr).filter((v) => v != null);
+      const av = as.length ? Math.round(as.reduce((x, y) => x + y, 0) / as.length) : null;
+      return `<div class="lane aux ${aux.kind}"><div class="n">${AUX_NAME[aux.kind]}${aux.n > 1 ? ` ×${aux.n}` : ''}</div><div class="s">${av ?? '–'}<small> ${aux.kind === 'exit' ? '下匝道' : '匯入'}</small></div></div>`;
+    }
     const isRec = recId === i;
-    return `<div class="lane ${isRec ? 'rec-l' : ''}" style="--c:${lv?.color || '#64748b'}"><div class="n">${isRec ? `⬆ ${laneName(i, n)}` : laneName(i, n)}</div><div class="s">${s ?? '–'}<small> ${isRec ? '建議' : lv?.label || ''}</small></div></div>`;
-  }).join('') + (sh != null ? `<div class="lane shoulder"><div class="n">路肩開放</div><div class="s">${sh}<small> 路肩</small></div></div>` : ''));
+    return `<div class="lane ${isRec ? 'rec-l' : ''}" style="--c:${lv?.color || '#64748b'}"><div class="n">${isRec ? `⬆ ${ln(i)}` : ln(i)}</div><div class="s">${s ?? '–'}<small> ${isRec ? '建議' : lv?.label || ''}</small></div></div>`;
+  }).join('') + (sh != null ? `<div class="lane shoulder"><div class="n">${tiles > 4 ? '路肩' : '路肩開放'}</div><div class="s">${sh}<small> 路肩</small></div></div>` : ''));
 
   // 前方隧道提醒
   const ta = $('#tunnelAhead');

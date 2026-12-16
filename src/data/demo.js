@@ -41,6 +41,9 @@ function at(path, km) {
   return path[0];
 }
 
+// 示範用路段（交流道位置）
+export const DEMO_SECTIONS = [{ road: '國道1號', dir: 'S', from: 15, to: 22, limit: 100, name: '示範路段' }, { road: '國道1號', dir: 'S', from: 22, to: 30, limit: 100, name: '示範路段2' }];
+
 export function getDemoRaw({ includeHighway = true } = {}) {
   const t = Date.now() / 1000;
   const points = [];
@@ -53,7 +56,9 @@ export function getDemoRaw({ includeHighway = true } = {}) {
       for (let km = road.path[0][2] + 0.7; km < len; km += road.step || (road.name === '國道5號' ? 1 : 2)) {
         const hot = HOT.find((h) => h[0] === road.name && (h[1] === g || h[1] === dir) && km >= h[2] && km <= h[3]);
         const top = road.hw ? 70 : 92;
-        const base = hot ? hot[4] : Array.from({ length: road.lanes }, (_, i) => top - i * 6);
+        let base = hot ? hot[4] : Array.from({ length: road.lanes }, (_, i) => top - i * 6);
+        // 示範：國1 南下 20.7K 交流道前多 2 條出口車道
+        if (road.name === '國道1號' && g === 'S' && Math.abs(km - 20.7) < 0.05) base = [...base, 72, 66];
         const [lat, lon] = at(road.path, km);
         const off = g === 'S' ? -0.0008 : 0.0008;
         points.push({

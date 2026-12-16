@@ -225,6 +225,29 @@ function mergePoints(list) {
   return out;
 }
 
+/**
+ * 出口／加速車道：交流道附近偵測器的車道數比前後一般路段多（例如平常 4 線，出口前多 2 條往匝道的車道）
+ * → 外側多出來的那幾條標成「出口車道」（前方 2 公里內有交流道）、「加速車道」（剛過交流道）或「輔助車道」，
+ *   不列入建議，畫面上也畫成往外分岔的車道，避免照建議走外側結果直接下交流道
+ * 交流道位置：高公局路段（Section）的起訖里程
+ */
+function annotateAux(pts, g, secs) {
+  const bounds = [...new Set(secs.flatMap((s) => [s.from, s.to]))];
+  for (const p of pts) {
+    if (!Number.isFinite(p.km) || !(p.laneTotal > 2)) continue;
+    const nb = pts.filter((q) => q !== p && Number.isFinite(q.km) && Math.abs(q.km - p.km) <= 2.5 && q.laneTotal > 0).map((q) => q.laneTotal).sort((a, b) => a - b);
+    if (nb.length < 2) continue;
+    const through = Math.max(2, nb[Math.floor((nb.length - 1) / 2)]);
+    const extra = p.laneTotal - through;
+    if (extra <= 0 || extra > 3) continue;
+    const fwd = (b) => (g === 'S' ? b - p.km : p.km - b); // 交流道在前方幾公里（負 = 已經過）
+    const ahead = bounds.map(fwd).filter((d) => d >= -0.05 && d <= 2.2);
+    const behind = bounds.map(fwd).filter((d) => d < -0.05 && d >= -1.5);
+    p.through = through;
+    p.aux = { n: extra, kind: ahead.length ? 'exit' : behind.length ? 'merge' : 'aux' };
+  }
+}
+
 /** 由偵測點建立：道路（依方向排好行車順序）、隧道彙整、監視器 */
 export function buildResult(points, cctvs, updatedAt, sections = []) {
   const roads = {};
@@ -238,6 +261,7 @@ export function buildResult(points, cctvs, updatedAt, sections = []) {
     const fin = (x) => (Number.isFinite(x) ? x : 1e9);
     r.dirs.S = mergePoints(r.dirs.S.sort((a, b) => fin(a.km) - fin(b.km)));
     r.dirs.N = mergePoints(r.dirs.N.sort((a, b) => fin(b.km) - fin(a.km)));
+    if (r.kind === 'freeway') for (const g of ['S', 'N']) annotateAux(r.dirs[g], g, sections.filter((x) => x.road === r.name && x.dir === g));
   }
 
   const tunnels = {};
@@ -279,13 +303,20 @@ export function summarize(segments, laneHint = 2, noLaneChange = false) {
   // 車道數：取「目前位置最近 3 個偵測點」車道數的中位數
   // （以前取前方 5 公里內最多的那個 → 交流道附近加速車道、或一支偵測器同時量到兩層道路時，會多算成 5～6 線）
   const near = segments.slice(0, 3).map((s) => s.laneTotal || 0).filter((n) => n > 0).sort((a, b) => a - b);
-  const hint = Math.max(laneHint, near.length ? near[Math.floor((near.length - 1) / 2)] : 0);
+  // 目前位置是交流道出口／加速車道區：照實際車道數畫，外側幾條標成出口／加速車道（不列入建議）
+  const p0 = segments[0];
+  const aux = p0?.aux ? { from: p0.through, n: p0.aux.n, kind: p0.aux.kind } : null;
+  const hint = aux ? p0.laneTotal : Math.max(laneHint, near.length ? near[Math.floor((near.length - 1) / 2)] : 0);
+  const through = aux ? aux.from : hint;
   const all = summarizeLanes(segments);
   const lanes = all.lanes.filter((l) => l.laneId < hint);
-  const avg = lanes.length ? Math.round(lanes.reduce((s, l) => s + l.avgSpeed, 0) / lanes.length) : all.avg;
+  const thruLanes = lanes.filter((l) => l.laneId < through);
+  const avgOf = (ls) => (ls.length ? Math.round(ls.reduce((s, l) => s + l.avgSpeed, 0) / ls.length) : null);
+  const avg = avgOf(thruLanes) ?? avgOf(lanes) ?? all.avg;
+
   // 路肩：最近兩個偵測點有車在路肩上跑 → 目前開放（顯示為「路肩」車道；不列入建議）
   const sh = segments.slice(0, 2).map((s) => s.shoulder).find(Boolean) || null;
-  return { lanes, avg, laneCount: hint, recommend: recommend(lanes, hint), noLaneChange, shoulder: sh ? Math.round(sh.speed) : null };
+  return { lanes, avg, laneCount: hint, through, aux, recommend: recommend(thruLanes, through), noLaneChange, shoulder: sh ? Math.round(sh.speed) : null };
 }
 
 function recommend(lanes, hint) {

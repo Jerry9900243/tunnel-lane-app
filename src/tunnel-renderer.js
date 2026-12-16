@@ -274,9 +274,29 @@ export class TunnelRenderer {
       for (const z of [11, 34]) this.roadText('路肩', lx, z, 'rgba(250,250,245,0.85)');
     }
 
+    // 出口／加速車道（外側多出來的）：綠色淡底、地面斜箭頭＋「出口」字、遠處分岔的槽化線、上方綠色出口標誌
+    const aux = this.opts.aux;
+    const isAux = (i) => aux && i >= aux.from && i < aux.from + aux.n && i !== shIdx;
+    if (aux) {
+      const xa = this.laneX(aux.from) - LANE_W / 2, xb = this.laneX(aux.from + aux.n - 1) + LANE_W / 2;
+      this.quad([xa, 0.009, Z_NEAR], [xb, 0.009, Z_NEAR], [xb, 0.009, 130], [xa, 0.009, 130], 'rgba(34,197,94,0.10)');
+      for (let i = aux.from; i < aux.from + aux.n; i++) {
+        const lx = this.laneX(i);
+        for (const z of [13, 36]) this.slantArrow(lx, z, aux.kind === 'merge' ? -1 : 1);
+        if (aux.kind === 'exit') this.roadText('出口', lx, 24, 'rgba(250,250,245,0.8)');
+      }
+      // 遠處：出口車道從主線分開的三角槽化線
+      if (aux.kind === 'exit') {
+        for (let z = 110; z < 170; z += 4) {
+          const w = ((z - 110) / 60) * 2.4;
+          this.quad([xa - w / 2, 0.012, z], [xa + w / 2, 0.012, z], [xa + w / 2 + 0.3, 0.012, z + 1.2], [xa - w / 2 + 0.3, 0.012, z + 1.2], 'rgba(240,240,235,0.75)');
+        }
+      }
+    }
+
     // 車道建議 / 等級染色
     for (let i = 0; i < n; i++) {
-      if (i === shIdx) continue;
+      if (i === shIdx || isAux(i)) continue;
       const lv = this.opts.levels(this.raw[i]);
       const lx = this.laneX(i);
       if (!this.opts.camera && lv) {
@@ -294,6 +314,8 @@ export class TunnelRenderer {
         this.line(x + (i === 0 ? -0.1 : 0.1), lineCol, 0.15, false);
       } else if (i === shIdx) {
         this.line(x, lineCol, 0.2, false); // 路肩線：白色實線
+      } else if (aux && i === aux.from) {
+        this.line(x, lineCol, 0.45, true); // 出口車道分隔線：粗虛線
       } else if (this.opts.noLaneChange) {
         this.line(x - 0.12, lineCol, 0.12, false);
         this.line(x + 0.12, lineCol, 0.12, false);
@@ -308,6 +330,7 @@ export class TunnelRenderer {
       this.drawTunnelFixtures(halfRoad);
 
     }
+    if (aux) this.auxSign(aux);
 
   }
 
@@ -692,6 +715,37 @@ export class TunnelRenderer {
     ctx.restore();
   }
 
+  // 地面上的斜箭頭（dir 1 = 往右前方：出口；-1 = 往左前方：匯入主線）
+  slantArrow(x, z, dir) {
+    const d = dir * 1.1;
+    const pts = [[x - 0.22, z], [x + 0.22, z], [x + 0.22 + d * 0.35, z + 2.2], [x + 0.6 + d * 0.5, z + 2.2], [x + d * 0.9, z + 4.4], [x - 0.6 + d * 0.5, z + 2.2], [x - 0.22 + d * 0.35, z + 2.2]];
+    const { ctx } = this;
+    ctx.beginPath();
+    pts.forEach(([px, pz], k) => { const [sx, sy] = this.P(px, 0.02, pz); k ? ctx.lineTo(sx, sy) : ctx.moveTo(sx, sy); });
+    ctx.closePath(); ctx.fillStyle = 'rgba(245,245,240,0.85)'; ctx.fill();
+  }
+
+  // 出口車道上方的綠色標誌（像現場門架上的出口牌）
+  auxSign(aux) {
+    const { ctx } = this;
+    const z = 55, y0 = 5.4, y1 = 7.0;
+    const xa = this.laneX(aux.from) - LANE_W / 2 + 0.3, xb = this.laneX(aux.from + aux.n - 1) + LANE_W / 2 - 0.3;
+    // 門架柱子與橫桿
+    const [px] = this.P(xb + 0.8, 0, z);
+    this.quad([xb + 0.7, 0, z], [xb + 0.95, 0, z], [xb + 0.95, y1, z], [xb + 0.7, y1, z], 'rgba(120,125,130,0.9)');
+    this.quad([xa - 0.2, y1 - 0.15, z], [xb + 0.95, y1 - 0.15, z], [xb + 0.95, y1, z], [xa - 0.2, y1, z], 'rgba(120,125,130,0.9)');
+    const [ax, ay] = this.P(xa, y1, z), [bx, by] = this.P(xb, y0, z);
+    ctx.fillStyle = '#0b7a3b';
+    roundRect(ctx, ax, ay, bx - ax, by - ay, Math.max(2, (bx - ax) * 0.04)); ctx.fill();
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = Math.max(1, (bx - ax) * 0.02);
+    roundRect(ctx, ax + 2, ay + 2, bx - ax - 4, by - ay - 4, Math.max(2, (bx - ax) * 0.03)); ctx.stroke();
+    const label = aux.kind === 'exit' ? '出口 ↘' : aux.kind === 'merge' ? '匯入 ↖' : '輔助車道';
+    ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.font = `900 ${Math.max(8, (by - ay) * 0.55)}px system-ui, sans-serif`;
+    ctx.fillText(label, (ax + bx) / 2, (ay + by) / 2);
+    void px;
+  }
+
   // 地面上的字（例如「路肩」）：依透視壓扁
   roadText(text, x, z, color) {
     const { ctx } = this;
@@ -828,7 +882,9 @@ export class TunnelRenderer {
       ctx.textAlign = 'center';
       const isSh = this.opts.shoulder && i === n - 1;
       ctx.font = `700 ${small}px system-ui, sans-serif`; ctx.fillStyle = isSh ? '#fbbf24' : lv?.color || '#ccc';
-      ctx.fillText(isSh ? '路肩開放' : lv?.label || '無資料', cx, y + bh - 7);
+      const isAx = this.opts.aux && i >= this.opts.aux.from && i < this.opts.aux.from + this.opts.aux.n && !isSh;
+      if (isAx) ctx.fillStyle = '#86efac';
+      ctx.fillText(isSh ? '路肩開放' : isAx ? (this.opts.aux.kind === 'exit' ? '出口車道' : '加速車道') : lv?.label || '無資料', cx, y + bh - 7);
       if (rec) {
         ctx.fillStyle = '#22c55e'; roundRect(ctx, cx - 20, y - 17, 40, 17, 8); ctx.fill();
         ctx.fillStyle = '#04210f'; ctx.font = '800 11px system-ui, sans-serif'; ctx.fillText('建議', cx, y - 4.5);
