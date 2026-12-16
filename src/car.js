@@ -30,6 +30,7 @@ const REFRESH_MS = 60_000;
 const $ = (s) => document.querySelector(s);
 
 installNativeFetch();
+installEmbedFetch();
 
 const state = {
   traffic: null, lastRefresh: 0, refreshing: false,
@@ -79,6 +80,24 @@ function installNativeFetch() {
       pending.set(id, { resolve, reject });
       N.httpPost(id, u.href, JSON.stringify(headers), String(init.body ?? ''));
     });
+  };
+}
+
+// Android App 的車載模式（嵌在手機 App 裡）：網路請求交給手機 App（原生 HTTP，不受跨網域限制）
+function installEmbedFetch() {
+  if (N || !EMBED) return;
+  let P;
+  try { P = window.parent; if (!P.Capacitor?.isNativePlatform?.()) return; } catch { return; }
+  const own = window.fetch.bind(window);
+  window.fetch = (input, init = {}) => {
+    const raw = typeof input === 'string' ? input : input.url;
+    let u = new URL(raw, location.href);
+    if (u.origin === location.origin && u.pathname.startsWith('/freeway/')) u = new URL(`https://tisvcloud.freeway.gov.tw${u.pathname.slice('/freeway'.length)}${u.search}`);
+    if (u.origin === location.origin) return own(input, init);
+    const { signal, ...rest } = init; // 跨頁面的 AbortSignal 不能傳過去
+    const p = P.fetch(u.href, rest);
+    if (!signal) return p;
+    return Promise.race([p, new Promise((_, rej) => signal.addEventListener('abort', () => rej(new DOMException('timeout', 'TimeoutError'))))]);
   };
 }
 
@@ -213,6 +232,8 @@ async function init() {
     // iPhone／瀏覽器：用手機 GPS
     const startGps = () => {
       if (!navigator.geolocation || params.has('nogps') || state.gpsWatch != null) return;
+      // Android App 的車載模式：定位由手機 App 直接送過來（window.__nativeLoc）
+      try { if (EMBED && window.parent.__feedsLoc) return; } catch { /* ignore */ }
       state.gpsWatch = navigator.geolocation.watchPosition((p) => onLocation({ lat: p.coords.latitude, lon: p.coords.longitude, speed: p.coords.speed, heading: p.coords.heading, acc: p.coords.accuracy }), () => {}, { enableHighAccuracy: true, maximumAge: 0 });
     };
     if (MODE === 'car' && !params.has('nostart') && !params.has('nogps')) {

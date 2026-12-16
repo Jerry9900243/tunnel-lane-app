@@ -256,14 +256,15 @@ function renderLegend() {
 }
 
 // ── 行車模式：定位、比對道路、推播建議車道 ─────────────
-async function startTracking() {
+async function startTracking({ fine = !!document.getElementById('carFrame') } = {}) {
   await stopTracking();
   const d = getDrive();
-  if (!d.autoLocate) { renderDriveBanner(); return; }
+  if (!d.autoLocate && !fine) { renderDriveBanner(); return; }
   if (Capacitor.isNativePlatform()) {
     try {
       if (d.notify) await LocalNotifications.requestPermissions();
-      const opts = { requestPermissions: true, stale: false, distanceFilter: 60 };
+      // 車載模式：每 5 公尺更新（畫面要跟得上）；平常 60 公尺（省電）
+      const opts = { requestPermissions: true, stale: false, distanceFilter: fine ? 5 : 60 };
       if (d.background && (d.notify || d.voice)) {
         // Android 規定背景定位需顯示常駐通知
         opts.backgroundTitle = '行車車道偵測中';
@@ -325,6 +326,8 @@ setInterval(async () => {
 
 function onLocation(loc) {
   if (!Number.isFinite(loc.lat) || !Number.isFinite(loc.lon)) return;
+  // Android 車載模式：把手機定位直接交給車載畫面（不另外開一個 GPS）
+  if (window.__feedsLoc) { try { document.getElementById('carFrame')?.contentWindow?.__nativeLoc?.(loc.lat, loc.lon, loc.speed, loc.heading, loc.acc); } catch { /* ignore */ } }
   noteMovement(loc);
   if (loc.heading != null && loc.heading < 0) loc.heading = null;
   if (loc.speed != null && loc.speed < 0) loc.speed = null;
@@ -628,13 +631,31 @@ function webSpeak(text) {
   const u = new SpeechSynthesisUtterance(text); u.lang = 'zh-TW';
   speechSynthesis.speak(u);
 }
+// Android App 的車載模式語音：用手機原生語音（排隊唸，不打斷前一句）；
+// Android Auto 背景播報正在跑時（它已經在唸同樣的提醒）就不重複唸
+async function nativeSay(text) {
+  try { await TextToSpeech.speak({ text, lang: 'zh-TW', rate: 1.0, category: 'playback', queueStrategy: 1 }); } catch { /* ignore */ }
+}
 function openCarMode() {
   if (document.getElementById('carFrame')) return;
-  webSpeak('車載模式啟動');
-  keepAwake();
-  window.__speak = webSpeak;
-  window.__keepAwake = keepAwake;
-  window.__releaseAwake = releaseAwake;
+  const android = isAndroidApp();
+  if (android) {
+    nativeSay('車載模式啟動');
+    window.__speak = (t) => { if (!state.driveSvcRunning) nativeSay(t); };
+    window.__keepAwake = () => LaneAuto.keepScreenOn({ on: true }).catch(() => {});
+    window.__releaseAwake = () => LaneAuto.keepScreenOn({ on: false }).catch(() => {});
+    window.__keepAwake();
+    window.__feedsLoc = true;
+    const poll = async () => { try { state.driveSvcRunning = !!(await LaneAuto.getStatus()).running; } catch { /* ignore */ } };
+    poll(); state.driveSvcPoll = setInterval(poll, 15_000);
+    startTracking({ fine: true });
+  } else {
+    webSpeak('車載模式啟動');
+    keepAwake();
+    window.__speak = webSpeak;
+    window.__keepAwake = keepAwake;
+    window.__releaseAwake = releaseAwake;
+  }
   const f = document.createElement('iframe');
   f.id = 'carFrame';
   f.src = './car.html?mode=car&embed=1';
@@ -646,17 +667,23 @@ function openCarMode() {
 window.__closeCarMode = () => {
   document.getElementById('carFrame')?.remove();
   document.documentElement.style.overflow = '';
-  releaseAwake();
-  speechSynthesis?.cancel?.();
+  if (isAndroidApp()) {
+    window.__releaseAwake?.();
+    window.__feedsLoc = false;
+    clearInterval(state.driveSvcPoll);
+    TextToSpeech.stop().catch(() => {});
+    startTracking({ fine: false }); // 定位回到平常的省電頻率
+  } else {
+    releaseAwake();
+    speechSynthesis?.cancel?.();
+  }
   localStorage.removeItem('engine-alive'); // 手機頁的提醒馬上恢復
 };
 
 function initSettings() {
-  // 車載模式：iPhone／網頁版把手機當車機用（Android App 有 Android Auto，不顯示）
-  if (!isAndroidApp()) {
-    $('#carModeBtn').hidden = false;
-    $('#carModeBtn').addEventListener('click', openCarMode);
-  }
+  // 車載模式：把手機當車機用（iPhone／網頁版；Android 也可以——例如車機螢幕要放 Google 地圖時）
+  $('#carModeBtn').hidden = false;
+  $('#carModeBtn').addEventListener('click', openCarMode);
   initAuto();
   initIncidents();
   initLaneLog();

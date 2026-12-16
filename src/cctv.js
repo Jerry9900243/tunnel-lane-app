@@ -19,7 +19,10 @@ export function camsNear(tr, road, dir, km, radius = 1) {
 }
 
 // 網頁版（iPhone 主畫面）：高公局的 http 監視器要經網站的 /cctv 中繼，不然 https 頁面會擋
+// Android App 的車載模式：App 允許 http 圖片，直接載入（沒有 /cctv 中繼）
+const ANDROID_EMBED = (() => { try { return !N && window.parent !== window && !!window.parent.Capacitor?.isNativePlatform?.(); } catch { return false; } })();
 function webUrl(u) {
+  if (ANDROID_EMBED) return u;
   try { if (/(^|\.)freeway\.gov\.tw$/.test(new URL(u).hostname)) return `./cctv?url=${encodeURIComponent(u)}`; } catch { /* ignore */ }
   return u;
 }
@@ -43,7 +46,7 @@ function rawSnap(url) {
   // 瀏覽器預覽：直接當成圖片載入（無法讀像素時視為可用）
   return new Promise((resolve) => {
     const img = new Image();
-    img.crossOrigin = 'anonymous';
+    if (!ANDROID_EMBED) img.crossOrigin = 'anonymous'; // Android 嵌入：不能讀像素，但圖片照樣顯示
     const t = setTimeout(() => { img.src = ''; resolve(null); }, 5000);
     img.onload = () => {
       clearTimeout(t);
