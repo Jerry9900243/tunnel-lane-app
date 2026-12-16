@@ -39,6 +39,16 @@ import androidx.car.app.hardware.common.CarValue;
 import androidx.car.app.hardware.common.OnCarDataAvailableListener;
 import androidx.car.app.hardware.info.CarInfo;
 import androidx.car.app.hardware.info.Speed;
+import androidx.car.app.hardware.info.CarSensors;
+import androidx.car.app.hardware.info.Compass;
+import androidx.car.app.hardware.info.CarHardwareLocation;
+import androidx.car.app.hardware.info.EnergyLevel;
+import androidx.car.app.hardware.info.EnergyProfile;
+import androidx.car.app.hardware.info.Mileage;
+import androidx.car.app.hardware.info.Model;
+import org.json.JSONObject;
+import java.util.List;
+import java.util.concurrent.Executor;
 import androidx.core.content.ContextCompat;
 
 import tw.tunnellane.app.LaneEngine;
@@ -185,6 +195,7 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
                 applyArea();
                 cmdQueryVoice();
                 startCarSpeed();
+                main.postDelayed(this::runCarInfoTest, 3000);
             });
             // 網頁繪圖程序被回收 → 用目前的畫布整個重建
             engine.setOnGone(() -> {
@@ -364,6 +375,119 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
         if (engine == null) return;
         String n = note.replace("\\", "").replace("'", "").replace("\n", " ").replace("\r", " ");
         engine.eval("window.__carSpeed&&window.__carSpeed(" + v + "," + status + ",'" + n + "')");
+    }
+
+    // ── 車輛資訊測試：Android Auto 開放的每一項都試一次，看這台車給哪些（結果顯示在手機 ⚙ 設定）──
+    private boolean infoTestRunning;
+
+    private static String cv(CarValue<?> v) {
+        if (v == null) return "✗ 沒有資料";
+        switch (v.getStatus()) {
+            case CarValue.STATUS_SUCCESS: return v.getValue() == null ? "✗ 沒有資料" : "✓";
+            case CarValue.STATUS_UNIMPLEMENTED: return "✗ 車子沒提供";
+            case CarValue.STATUS_UNAVAILABLE: return "✗ 暫時沒有";
+            default: return "✗ 狀態未知";
+        }
+    }
+    private static boolean ok(CarValue<?> v) { return v != null && v.getStatus() == CarValue.STATUS_SUCCESS && v.getValue() != null; }
+    private static String fuelName(int t) {
+        switch (t) {
+            case 1: return "無鉛汽油"; case 2: return "含鉛汽油"; case 3: case 4: return "柴油"; case 5: return "生質柴油";
+            case 6: return "E85"; case 7: return "LPG"; case 8: return "CNG"; case 9: return "LNG"; case 10: return "電";
+            case 11: return "氫"; default: return "其他(" + t + ")";
+        }
+    }
+
+    private void put(JSONObject r, String key, String val) {
+        try { if (!r.has(key)) r.put(key, val); } catch (Exception ignored) { }
+    }
+    private void putErr(JSONObject r, String key, Exception e) {
+        put(r, key, e instanceof SecurityException ? "✗ 沒有權限（手機 ⚙ 設定允許「車輛資訊」）" : "✗ 錯誤：" + e.getClass().getSimpleName());
+    }
+
+    private void runCarInfoTest() {
+        if (infoTestRunning || engine == null) return;
+        int api = getCarContext().getCarAppApiLevel();
+        JSONObject r = new JSONObject();
+        put(r, "api", "車機 Android Auto API " + api);
+        if (api < 3) { sendInfoTest(r); return; }
+        infoTestRunning = true;
+        Executor ex = ContextCompat.getMainExecutor(getCarContext());
+        CarInfo ci; CarSensors cs;
+        try {
+            CarHardwareManager hw = getCarContext().getCarService(CarHardwareManager.class);
+            ci = hw.getCarInfo(); cs = hw.getCarSensors();
+        } catch (Exception e) { putErr(r, "error", e); infoTestRunning = false; sendInfoTest(r); return; }
+
+        try {
+            ci.fetchModel(ex, m -> {
+                String v = ok(m.getManufacturer()) || ok(m.getName()) || ok(m.getYear())
+                        ? "✓ " + (ok(m.getManufacturer()) ? m.getManufacturer().getValue() : "") + " " + (ok(m.getName()) ? m.getName().getValue() : "") + " " + (ok(m.getYear()) ? m.getYear().getValue() : "")
+                        : cv(m.getName());
+                put(r, "model", v.trim());
+            });
+        } catch (Exception e) { putErr(r, "model", e); }
+
+        try {
+            ci.fetchEnergyProfile(ex, p -> {
+                CarValue<List<Integer>> f = p.getFuelTypes();
+                if (ok(f)) { StringBuilder sb = new StringBuilder("✓ "); for (Integer t : f.getValue()) sb.append(fuelName(t)).append(' '); put(r, "fuel_type", sb.toString().trim()); }
+                else put(r, "fuel_type", cv(f));
+            });
+        } catch (Exception e) { putErr(r, "fuel_type", e); }
+
+        try {
+            final OnCarDataAvailableListener<EnergyLevel>[] h = new OnCarDataAvailableListener[1];
+            h[0] = lv -> {
+                put(r, "fuel", ok(lv.getFuelPercent()) ? "✓ " + Math.round(lv.getFuelPercent().getValue()) + "%" : cv(lv.getFuelPercent()));
+                put(r, "range", ok(lv.getRangeRemainingMeters()) ? "✓ " + Math.round(lv.getRangeRemainingMeters().getValue() / 1000) + " 公里" : cv(lv.getRangeRemainingMeters()));
+                put(r, "low_fuel", ok(lv.getEnergyIsLow()) ? "✓ " + (lv.getEnergyIsLow().getValue() ? "油量低" : "油量正常") : cv(lv.getEnergyIsLow()));
+                try { ci.removeEnergyLevelListener(h[0]); } catch (Exception ignored) { }
+            };
+            ci.addEnergyLevelListener(ex, h[0]);
+        } catch (Exception e) { putErr(r, "fuel", e); }
+
+        try {
+            final OnCarDataAvailableListener<Mileage>[] h = new OnCarDataAvailableListener[1];
+            h[0] = mi -> {
+                put(r, "odometer", ok(mi.getOdometerMeters()) ? "✓ " + Math.round(mi.getOdometerMeters().getValue() / 1000) + " 公里" : cv(mi.getOdometerMeters()));
+                try { ci.removeMileageListener(h[0]); } catch (Exception ignored) { }
+            };
+            ci.addMileageListener(ex, h[0]);
+        } catch (Exception e) { putErr(r, "odometer", e); }
+
+        try {
+            final OnCarDataAvailableListener<Compass>[] h = new OnCarDataAvailableListener[1];
+            h[0] = c -> {
+                CarValue<List<Float>> o = c.getOrientations();
+                put(r, "compass", ok(o) && !o.getValue().isEmpty() ? "✓ 方位 " + Math.round(o.getValue().get(0)) + "°" : cv(o));
+                try { cs.removeCompassListener(h[0]); } catch (Exception ignored) { }
+            };
+            cs.addCompassListener(CarSensors.UPDATE_RATE_NORMAL, ex, h[0]);
+        } catch (Exception e) { putErr(r, "compass", e); }
+
+        try {
+            final OnCarDataAvailableListener<CarHardwareLocation>[] h = new OnCarDataAvailableListener[1];
+            h[0] = l -> {
+                CarValue<android.location.Location> v = l.getLocation();
+                put(r, "car_gps", ok(v) ? "✓ 誤差 " + Math.round(v.getValue().getAccuracy()) + " 公尺" : cv(v));
+                try { cs.removeCarHardwareLocationListener(h[0]); } catch (Exception ignored) { }
+            };
+            cs.addCarHardwareLocationListener(CarSensors.UPDATE_RATE_NORMAL, ex, h[0]);
+        } catch (Exception e) { putErr(r, "car_gps", e); }
+
+        // 12 秒後整理結果（沒回應的項目標「沒有回應」）
+        main.postDelayed(() -> {
+            for (String k : new String[]{"model", "fuel_type", "fuel", "range", "low_fuel", "odometer", "compass", "car_gps"}) put(r, k, "✗ 車子沒有回應");
+            put(r, "speed", carSpeedGot ? "✓ 車速（已在使用）" : "✗ 沒有車速");
+            infoTestRunning = false;
+            sendInfoTest(r);
+        }, 12_000);
+    }
+
+    private void sendInfoTest(JSONObject r) {
+        if (engine == null) return;
+        engine.eval("window.__carInfoTest&&window.__carInfoTest(" + r.toString() + ")");
     }
 
     private void stopCarSpeed() {

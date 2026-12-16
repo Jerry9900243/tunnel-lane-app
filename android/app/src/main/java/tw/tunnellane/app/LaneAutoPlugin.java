@@ -25,6 +25,7 @@ import tw.tunnellane.app.auto.DriveService;
 @CapacitorPlugin(name = "LaneAuto")
 public class LaneAutoPlugin extends Plugin {
     static final String CAR_SPEED = "com.google.android.gms.permission.CAR_SPEED";
+    static final String[] CAR_PERMS = { CAR_SPEED, "com.google.android.gms.permission.CAR_FUEL", "com.google.android.gms.permission.CAR_MILEAGE" };
     private boolean permDefined(String p) {
         try { getContext().getPackageManager().getPermissionInfo(p, 0); return true; } catch (Exception e) { return false; }
     }
@@ -46,7 +47,9 @@ public class LaneAutoPlugin extends Plugin {
         r.put("battery", pm != null && pm.isIgnoringBatteryOptimizations(c.getPackageName()));
         r.put("running", DriveService.running);
         // Android Auto 讀車速要「車輛資訊」權限（由 Google Play 服務定義；手機上沒有這個權限時視為不需要）
-        r.put("carSpeed", granted(CAR_SPEED) || !permDefined(CAR_SPEED));
+        boolean car = true;
+        for (String p : CAR_PERMS) if (permDefined(p) && !granted(p)) car = false;
+        r.put("carSpeed", car);
         call.resolve(r);
     }
 
@@ -74,7 +77,7 @@ public class LaneAutoPlugin extends Plugin {
                 perms = Build.VERSION.SDK_INT >= 33 ? new String[]{Manifest.permission.POST_NOTIFICATIONS} : new String[0];
                 break;
             case "carSpeed":
-                perms = new String[]{CAR_SPEED};
+                perms = CAR_PERMS;
                 break;
             case "battery":
                 Intent i = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getContext().getPackageName()));

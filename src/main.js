@@ -492,7 +492,7 @@ async function renderAutoStatus() {
     ['bluetooth', st.bluetooth, '附近裝置／藍牙（偵測接上車子）'],
     ['notify', st.notify, '通知權限'],
     ['battery', st.battery, '電池「不受限制」（避免被系統關掉）'],
-    ...(st.carSpeed === undefined ? [] : [['carSpeed', st.carSpeed, '車輛資訊（讀取車子的車速，隧道裡也準）']]),
+    ...(st.carSpeed === undefined ? [] : [['carSpeed', st.carSpeed, '車輛資訊（車速、油量、里程；隧道裡也準）']]),
   ];
   $('#aaList').innerHTML = items.map(([k, ok, label]) =>
     `<div class="aa-item ${ok ? 'ok' : ''}"><span>${ok ? '✅' : '⚠️'} ${label}</span>${ok ? '' : `<button data-perm="${k}">${k === 'bgLocation' || k === 'battery' ? '去設定' : '允許'}</button>`}</div>`).join('');
@@ -584,7 +584,16 @@ function initNavPlaces() {
 }
 
 // 車道數／限速行車紀錄（車機畫面或背景語音記錄，存在同一個 App 的 localStorage）
+const CAR_INFO_NAMES = { speed: '車速', odometer: '總里程', fuel: '油量', range: '剩餘續航', low_fuel: '低油量警示', fuel_type: '燃料種類', model: '車型', compass: '指南針', car_gps: '車子的 GPS', api: '車機版本', error: '錯誤' };
 function renderCarSpeedTest() {
+  const box = $('#carInfoTest');
+  if (box) {
+    try {
+      const r = JSON.parse(localStorage.getItem('car-info-test') || 'null');
+      box.innerHTML = r ? `<div class="sub">🚗 車輛資訊測試（${esc(r.at)}）</div>` + Object.entries(r.items).map(([k, v]) => `<div class="ci-row"><span>${esc(CAR_INFO_NAMES[k] || k)}</span><span class="${String(v).startsWith('✓') ? 'ok' : 'no'}">${esc(v)}</span></div>`).join('')
+        : '<div class="sub">🚗 車輛資訊測試：尚未測試（連上 Android Auto 開啟車機畫面，約 15 秒後自動完成）</div>';
+    } catch { /* ignore */ }
+  }
   const el = $('#carSpdTest');
   if (!el) return;
   try {

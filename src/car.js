@@ -186,6 +186,18 @@ window.__carSpeed = (v, status, note) => {
   }
   if (ok && MODE === 'car') updateBadge(state.badgeSmall ?? !!state.match);
 };
+// 車輛資訊測試結果（原生端每次開車機畫面測一次）：存起來給手機 ⚙ 設定看；跟上次不同時才提示
+window.__carInfoTest = (r) => {
+  try {
+    const prev = JSON.parse(localStorage.getItem('car-info-test') || 'null');
+    const items = { ...r };
+    localStorage.setItem('car-info-test', JSON.stringify({ at: new Date().toLocaleString('zh-TW', { hour12: false }), items }));
+    const okN = Object.values(items).filter((v) => String(v).startsWith('✓')).length;
+    if (JSON.stringify(prev?.items && Object.keys(prev.items).sort().map((k) => String(prev.items[k]).slice(0, 1))) !== JSON.stringify(Object.keys(items).sort().map((k) => String(items[k]).slice(0, 1)))) {
+      showAlert({ title: '🚗 車輛資訊測試完成', body: `這台車提供 ${okN} 項資料，詳細結果在手機 App ⚙ 設定 → Android Auto` });
+    }
+  } catch { /* ignore */ }
+};
 const carSpeedFresh = () => state.carSpd && performance.now() - state.carSpd.t < 2500;
 
 // ── 初始化 ─────────────────────────────────────────
