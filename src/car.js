@@ -1192,7 +1192,8 @@ function renderMain() {
   const sched = sec.openRoad && shRoad ? shoulderAt(shRoad, shDir, shKm) : null;
   const asLane = sec.openRoad && shRoad ? shoulderAsLane(shRoad, shDir, shKm) : null;
   const vdSh = sec.openRoad ? sec.sum.shoulder ?? null : null;
-  const shState = sched ? (sched.open ? 'open' : 'closed') : asLane ? (vdSh != null ? 'open' : 'closed') : vdSh != null ? 'open' : null;
+  // 路肩只在「開放路肩路段」畫出來（例如國1南下汐止～內湖沒有開放路肩 → 只畫主線車道；內湖之後才有路肩）
+  const shState = sched ? (sched.open ? 'open' : 'closed') : !asLane && vdSh != null ? 'open' : null;
   const sh = shState === 'open' ? vdSh : null;
   const lanesAll = shState ? [...speeds, sh] : speeds;
   // 沿路前進時偵測點會一直換，不要因此重建動畫（會閃一下、也耗效能）
