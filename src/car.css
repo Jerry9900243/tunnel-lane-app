@@ -288,7 +288,6 @@ body.nav-on .gps-weak { top:calc(var(--it) + 86px); }
   display:flex; flex-direction:column; align-items:flex-end; gap:4px;
   opacity:0; transform:translateX(14px); transition:opacity .7s ease, transform .7s ease; pointer-events:none; }
 .cms-sign.show { opacity:1; transform:none; }
-body.nomap .cms-sign { display:none; }
 .cms-dist { padding:2px 7px; border-radius:6px; background:#0f172ae6; color:#cbd5e1; font-size:clamp(10px, 2.6vh, 12px); font-weight:700; white-space:nowrap; }
 .cms-board { position:relative; display:flex; flex-direction:row-reverse; align-items:flex-start; gap:clamp(3px, 1vh, 6px);
   padding:clamp(7px, 1.8vh, 10px) clamp(6px, 1.4vh, 9px); border-radius:6px; border:3px solid #6b7280;
@@ -304,3 +303,18 @@ body.nomap .cms-sign { display:none; }
 .cms-post { display:flex; flex-direction:column; align-items:center; }
 .cms-legs { display:flex; justify-content:center; height:14px; }
 .cms-legs i { width:7px; background:linear-gradient(#6b7280, #374151); }
+
+/* 有看板文字時：LED 慢慢呼吸（變亮、變暗） */
+.cms-sign.lit .cms-board div { animation: ledBreath 2.6s ease-in-out infinite; }
+@keyframes ledBreath { 0%, 100% { opacity:.78; filter:brightness(.88); } 50% { opacity:1; filter:brightness(1.3); } }
+
+/* iPhone 車載模式（右側是路況條）：路況條右邊固定留一欄給直立看板，一直都在；沒有看板資訊時是熄燈的點陣板 */
+body.nomap { --cmsw: clamp(66px, 11vw, 96px); }
+body.nomap .strip-body { margin-right: calc(var(--cmsw) + 20px); }
+body.nomap .cms-sign { right:calc(var(--ir) + 10px); top:calc(var(--it) + var(--shh, 56px) + 8px); bottom:calc(var(--ib) + 10px); width:var(--cmsw);
+  align-items:stretch; opacity:1; transform:none; }
+body.nomap .cms-dist { text-align:center; white-space:normal; line-height:1.2; }
+body.nomap .cms-post { flex:1; min-height:0; align-items:stretch; }
+body.nomap .cms-legs { align-self:center; }
+body.nomap .cms-board { flex:1; min-height:0; width:100%; box-sizing:border-box; overflow:hidden; justify-content:center; }
+.cms-sign:not(.lit) .cms-board { opacity:.75; }

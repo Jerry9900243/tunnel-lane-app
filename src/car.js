@@ -318,7 +318,7 @@ function renderCms(loc) {
   if (!el) return;
   const m = state.match, list = state.traffic?.cms;
   let best = null;
-  if (m?.dirKnown && list?.length) {
+  if (loc && m?.dirKnown && list?.length) {
     const km = estimateKm(m.road.dirs[m.dir], loc) ?? m.point.km;
     for (const c of list) {
       if (c.road !== m.road.name || c.dir !== m.dir || !Number.isFinite(c.km)) continue;
@@ -327,21 +327,29 @@ function renderCms(loc) {
       if (!best || d < best.d) best = { c, d };
     }
   }
-  if (!best) { el.classList.remove('show'); state.cmsShown = null; return; }
+  if (!best) {
+    state.cmsShown = null;
+    el.classList.remove('lit');
+    // iPhone（路況條）：看板一直在，沒資訊時熄燈；Android 地圖：淡出
+    if (NOMAP) { el.classList.add('show'); setHtml($('#cmsText'), ''); setText($('#cmsDist'), m?.dirKnown ? '前方無看板' : '門架看板'); }
+    else el.classList.remove('show');
+    return;
+  }
   const key = `${best.c.id}|${best.c.lines.join('|')}`;
   if (state.cmsShown !== key) {
     state.cmsShown = key;
     // 字的顏色：壅塞／事故 → 紅；順暢 → 綠；其他 → 琥珀色（像真的看板）
     // 直立看板：每一行一直欄、每個字一格（太長的行截到 9 個字）；英數連在一起的當成一格（例如 120、2K）
-    const maxCh = Math.max(5, Math.min(9, Math.floor((innerHeight * 0.5) / 21)));
+    const boardH = NOMAP ? $('#cmsText').clientHeight - 16 : innerHeight * 0.5;
+    const maxCh = Math.max(4, Math.min(NOMAP ? 14 : 9, Math.floor(boardH / 21)));
     setHtml($('#cmsText'), best.c.lines.slice(0, 4).map((t) => {
       const cells = t.replace(/\s+/g, '').replace(/[-－–—~～]/g, '｜').match(/[A-Za-z0-9.+\-]+|./gu) || [];
       const shown = cells.length > maxCh ? [...cells.slice(0, maxCh - 1), '…'] : cells;
       return `<div class="${/壅塞|事故|封閉|車禍|故障|施工|慢|回堵/.test(t) ? 'red' : /順暢/.test(t) ? 'green' : ''}">${shown.map((ch) => `<span>${esc(ch)}</span>`).join('')}</div>`;
     }).join(''));
   }
-  setText($('#cmsDist'), best.d < 0.15 ? '門架看板' : `前方 ${fmtAhead(best.d)} 門架看板`);
-  el.classList.add('show');
+  setText($('#cmsDist'), best.d < 0.15 ? '門架看板' : NOMAP ? `前方 ${fmtAhead(best.d)}` : `前方 ${fmtAhead(best.d)} 門架看板`);
+  el.classList.add('show', 'lit');
 }
 
 function officialLimit(loc) {
@@ -415,6 +423,7 @@ const dirName = (d) => {
 function initStrip() {
   document.body.classList.add('nomap');
   $('#strip').hidden = false;
+  requestAnimationFrame(() => renderCms(null)); // 直立看板一開始就在（熄燈）
 }
 
 function initLeafletMap() {
