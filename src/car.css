@@ -444,3 +444,19 @@ body.compact .nb-tx b { font-size:17px; }
 body.compact .nb-tx span { font-size:12px; }
 body.compact .nb-side { flex-direction:row; align-items:center; gap:5px; font-size:10px; line-height:1.15; }
 body.compact .nb-side button { height:28px; padding:0 7px; font-size:12px; }
+
+/* 導航列（全螢幕，地圖上方）：跟左邊標題列一樣高、貼齊地圖頂端；
+   🔇／✕ 放在最左邊，右側留空給 Android Auto 自己的「喇叭／定位」按鈕，不會被擋到 */
+body:not(.compact):not(.nomap) .nav-bar { left:calc(var(--il) + var(--pw)); right:var(--ir); top:var(--it); height:var(--hh, 58px); box-sizing:border-box;
+  border-radius:0; padding:3px min(130px, 22%) 3px 8px; gap:6px; align-items:center; background:#0e7a46; box-shadow:none; }
+body:not(.compact):not(.nomap) .nav-bar.off-route { background:#9a3412; }
+body:not(.compact):not(.nomap) .nb-ic { font-size:24px; width:1em; flex-shrink:0; }
+body:not(.compact):not(.nomap) .nb-tx { flex:1 1 auto; min-width:0; }
+body:not(.compact):not(.nomap) .nb-tx b { font-size:18px; white-space:nowrap; }
+body:not(.compact):not(.nomap) .nb-tx span { font-size:12px; }
+body:not(.compact):not(.nomap) .nb-side { display:contents; }
+body:not(.compact):not(.nomap) .nb-side button { height:30px; padding:0 6px; font-size:12px; flex-shrink:0; }
+body:not(.compact):not(.nomap) #navStop { order:-3; }
+body:not(.compact):not(.nomap) #navVoiceBtn { order:-2; }
+body:not(.compact):not(.nomap) #nfInfo { order:3; white-space:pre-line; font-size:10px; font-weight:700; line-height:1.2; text-align:right; flex-shrink:0; }
+body.nav-on:not(.compact) .alert, body.nav-on:not(.compact) .gps-weak { top:calc(var(--it) + var(--hh, 58px) + 8px); }

@@ -659,6 +659,9 @@ function initUi() {
     requestAnimationFrame(() => { const hd = document.querySelector('.hdr'); if (hd) rs.setProperty('--hh', `${hd.offsetHeight}px`); placeBadge(); state.clu?.layout(); state.renderer?.resize(); });
   };
   state.checkCompact = compact;
+  // 標題列高度（導航列跟它一樣高）
+  const setHh = () => { const hd = document.querySelector('.hdr'); if (hd?.offsetHeight) document.documentElement.style.setProperty('--hh', `${hd.offsetHeight}px`); };
+  setHh(); window.addEventListener('resize', () => requestAnimationFrame(setHh));
   compact();
   window.addEventListener('resize', () => { compact(); placeBadge(); state.clu?.layout(); });
   window.addEventListener('carrotate', () => { placeBadge(); state.clu?.layout(); state.renderer?.resize(); state.gl?.resize(); state.mapKey = ''; renderMap(); if (state.follow) followView(true); });
