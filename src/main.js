@@ -74,6 +74,7 @@ async function init() {
     else if (!sheet.classList.contains('collapsed') && sheet.scrollTop <= 0 && dy > 45) setSheet(true);
   }, { passive: true });
   window.__setSheet = setSheet;
+  $('#speakBtn').addEventListener('click', speak);
   $('#locateBtn').addEventListener('click', locateMe);
   initSettings();
   initNotifications();
@@ -897,6 +898,19 @@ function closeModal(m) {
   m.hidden = true;
   if (m.id === 'tunnelModal') { state.sectionRenderer?.stop(); state.sectionRenderer = null; state.openSpec = null; }
   if (m.id === 'camModal') { clearInterval(state.camSnapTimer); state.camSnapTimer = null; state.camRenderer?.stop(); state.camRenderer = null; state.openCam = null; $('#cmView').innerHTML = ''; }
+}
+
+// ── 語音播報（給乘客 / 免手持） ─────────────────────
+async function speak() {
+  const ids = state.dir === 'S' ? config.tripToYilan : [...config.tripToYilan].reverse();
+  const parts = ids.map((id) => {
+    const t = tunnelById(id); const d = state.traffic?.tunnels?.[id]?.[state.dir];
+    if (!d?.lanes?.length) return `${t.name}沒有資料`;
+    const lv = level(d.avg);
+    const rec = d.recommend?.laneId == null ? '各車道差不多' : `建議走${laneName(d.recommend.laneId, d.laneCount)}`;
+    return `${t.name}，${lv?.label}，平均${d.avg}公里，${rec}`;
+  });
+  sayText(`${state.dir === 'S' ? '往宜蘭' : '往台北'}隧道路況。${parts.join('。')}。`, true);
 }
 
 async function sayText(text, alertOnError = false) {
