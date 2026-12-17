@@ -1,6 +1,6 @@
 {
   "appId": "tw.tunnellane.app",
-  "appName": "隧道車道",
+  "appName": "Time Master",
   "webDir": "dist",
   "android": {
     "allowMixedContent": true,

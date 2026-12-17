@@ -1,6 +1,6 @@
 {
-  "name": "北部隧道即時車道",
-  "short_name": "隧道車道",
+  "name": "Time Master",
+  "short_name": "Time Master",
   "start_url": "/",
   "display": "standalone",
   "orientation": "portrait",
