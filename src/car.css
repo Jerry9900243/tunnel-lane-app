@@ -397,3 +397,9 @@ body:not(.nomap) .cms-sign { display:none; }
 .clu.noanim, .clu.noanim * { transition:none !important; }
 .led-board { position:relative; z-index:6; }
 .clu-batt[hidden] { display:none; }
+
+/* 車道往哪裡（汐五高架五股分岔等）：格子上方標籤顏色 */
+.lane.dest .n { font-weight:800; }
+.lane.dest-g .n { color:#fde68a; }
+.lane.dest-e .n { color:#93c5fd; }
+.lane.dest-k .n { color:#86efac; }

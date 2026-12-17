@@ -5,8 +5,22 @@
 //   車道：M 主線、X 出口車道（往匝道）、E 匯入車道（匝道上來）、A 縮減車道（前方消失）、B 往國 3 的車道、S 路肩（依開放時段）
 //   線：d 一般虛線、D 粗虛線（出口／匯入車道的分隔線）、s 白色實線
 //   n3：往國 3 時改用的配置（導航路線往福爾摩沙高速公路時）
+//   dest：各車道往哪裡（例如「平面」「高架」「快速」），畫在路面上、下排格子也顯示
+//   unsure：還分不出在平面還是高架時改用的配置（兩層剛分開、還沒判斷出來）
+//   ground／elev：分岔後往平面國 1／往五楊高架的配置（可以是一串子路段）
+//   guide：門架指示看板（每塊：涵蓋的車道 from～to、上方小字、主字、箭頭）
 
 const P = (from, to, lanes, lines, extra = {}) => ({ from, to, lanes, lines, ...extra });
+const TO_XIWU = [null, null, null, '高架', '高架'];
+// 汐止：平面 3 車道（左）＋往汐五高架 2 車道（右），還分不出在哪一層時用
+const XIWU_SPLIT = P(12.9, 14.0, 'MMMMM', 'ddsd', { dest: TO_XIWU });
+// 五股：往平面國 1（左 2）、往 64／65 快速道路（第 3）、往五楊高架（右 2）
+const WUGU5 = ['平面', '平面', '快速', '高架', '高架'];
+const WUGU_GUIDE = [
+  { from: 0, to: 1, top: '平面', main: '林口', arrow: '↑' },
+  { from: 2, to: 2, top: '平面 65｜64', main: '新莊｜五股', arrow: '↓' },
+  { from: 3, to: 4, top: '高架', main: '桃園機場・中壢', arrow: '↓ ↓' },
+];
 
 export const LANE_PROFILES = [
   {
@@ -61,8 +75,10 @@ export const LANE_PROFILES = [
       P(9.6, 9.9, 'MMXE', 'dDs'),                 // 第 3 車道變出口，新增第 4 車道（圖 5）
       P(9.9, 11.6, 'MM', 'd'),                    // 2 車道（圖 6）
       P(11.6, 11.8, 'MMM', 'dd'),                 // 匝道上來變 3 車道（圖 7）
-      P(11.8, 12.8, 'MMMEE', 'ddDd'),             // 下方再上來 2 車道，共 5 車道（圖 8）
-      P(12.8, 15.3, 'MMM', 'dd'),                 // 3 車道（圖 9）
+      P(11.8, 12.6, 'MMMMM', 'ddDd', { dest: TO_XIWU }),   // 下方再上來 2 車道共 5 車道，右 2 往汐五高架（圖 8）
+      P(12.6, 12.9, 'MMMMM', 'ddsd', { dest: TO_XIWU }),   // 平面 3＋往高架 2，中間實線分隔（汐五圖 1）
+      P(12.9, 14.0, 'MMM', 'dd', { unsure: XIWU_SPLIT }),  // 平面 3 車道（還分不出在平面或高架時顯示 5 車道）
+      P(14.0, 15.3, 'MMM', 'dd'),                 // 3 車道（圖 9）
       P(15.3, 16.2, 'MMME', 'ddD'),               // 匝道上來變 4 車道（圖 10）
       P(16.2, 16.7, 'MMX', 'dD'),                 // 第 4 車道下去；第 3 車道往南京東路（圖 11）
       P(16.7, 18.2, 'MM', 'd'),                   // 2 車道（圖 12）
@@ -74,6 +90,33 @@ export const LANE_PROFILES = [
       P(26.4, 26.7, 'MMMMX', 'dddD'),             // 第 5 車道下三重（圖 16）
       P(26.7, 31.6, 'MMMM', 'ddd'),               // 4 車道
       P(31.6, 31.8, 'MMM', 'dd'),                 // 變回 3 車道（圖 17）
+    ],
+  },
+  {
+    road: '國道1號汐止五股高架道路', dir: 'S', // 汐五高架南下：汐止 → 堤頂 → 內湖 → 五股
+    segs: [
+      P(12.9, 14.0, 'MM', 'd', { unsure: XIWU_SPLIT }),   // 上高架 2 車道（還分不出在哪一層時顯示 5 車道）
+      P(14.0, 18.1, 'MM', 'd'),
+      P(18.1, 18.5, 'MMX', 'dD'),                 // 右側第 3 車道下堤頂大道（圖 2）
+      P(18.5, 19.2, 'MM', 'd'),                   // 回到 2 車道（圖 3）
+      P(19.2, 19.5, 'MMME', 'sdD'),               // 內湖上來 2 車道共 4 車道；內側車道不能往右切（圖 4）
+      P(19.5, 20.2, 'MMA', 'sd'),                 // 4 → 3 車道，內側仍不能右切（圖 5）
+      P(20.2, 26.0, 'MM', 'd'),                   // 2 車道，內側可以右切（圖 6）
+      P(26.0, 26.2, 'MMME', 'ddD'),               // 右側上來 2 車道共 4 車道（圖 7）
+      P(26.2, 27.6, 'MMM', 'dd'),                 // 3 車道（圖 8）
+      P(27.6, 30.1, 'MMM', 'dD', { dest: ['平面', '平面', '高架'] }),                 // 左 2 下平面國 1、第 3 往高架（圖 9）
+      P(30.1, 31.3, 'MMMM', 'dDd', { dest: ['平面', '平面', '快速', '高架'] }),      // 右側多 1 車道：第 3 往 64／65、第 4 往五楊（圖 10）
+      P(31.3, 31.5, 'MMMMM', 'dDdd', { dest: WUGU5, guide: WUGU_GUIDE }),           // 共 5 車道＋31.5K 門架看板（圖 11、12）
+      // 31.5K 分岔：往平面先 3 車道、往五楊高架 2 車道；分不出來就顯示 5 車道（圖 14）
+      P(31.5, 32.7, 'MMMMM', 'dDdd', {
+        dest: WUGU5,
+        ground: [
+          P(31.5, 32.0, 'MMM', 'dD', { dest: ['平面', '平面', '快速'] }),          // 圖 13
+          P(32.0, 32.4, 'MMM', 'ds', { dest: ['平面', '平面', '快速'] }),          // 第 3 車道左線改實線（圖 15）
+          P(32.4, 32.7, 'MMX', 'dD', { dest: ['平面', '平面', null] }),            // 左 2 往國 1、右 1 出口（圖 16）
+        ],
+        elev: P(31.5, 32.7, 'MM', 'd', { dest: ['高架', '高架'] }),
+      }),
     ],
   },
 ];
@@ -88,6 +131,10 @@ export function laneProfileAt(road, dir, km, opt = {}) {
   if (!p) return null;
   const seg = p.segs.find((s) => km <= Math.max(s.from, s.to) + 0.02 && km > Math.min(s.from, s.to) - 0.02);
   if (!seg) return null;
-  const use = opt.n3 && seg.n3 ? seg.n3 : seg;
-  return { kinds: [...use.lanes], lines: [...use.lines], seg: use };
+  let use = seg;
+  if (opt.n3 && seg.n3) use = seg.n3;
+  else if (opt.branch && seg[opt.branch]) use = seg[opt.branch];
+  else if (opt.unsure && seg.unsure) use = seg.unsure;
+  if (Array.isArray(use)) use = use.find((s) => km <= s.to + 0.02 && km > s.from - 0.02) || use[use.length - 1];
+  return { kinds: [...use.lanes], lines: [...use.lines], dest: use.dest || null, guide: use.guide || null, seg: use };
 }

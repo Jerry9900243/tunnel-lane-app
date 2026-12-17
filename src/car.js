@@ -1209,13 +1209,13 @@ function renderMain() {
 
   // ── 每條車道：{ k: M 主線／X 出口／E 匯入／A 縮減／B 往國3／S 路肩, v: 車速, closed } ＋ 車道之間的線 ──
   let view, lines, rec;
-  const prof = sec.openRoad && shRoad ? laneProfileAt(shRoad, shDir, shKm, { n3: navToN3() }) : null;
+  const prof = sec.openRoad && shRoad ? profileHere(shRoad, shDir, shKm) : null;
   if (prof) {
     // 實地車道配置：主線用偵測器各車道平均車速，其他車道用目前位置偵測器多出來的車道
     let mi = 0, xi = prof.kinds.filter((k) => k === 'M').length;
     const nMain = xi;
-    view = prof.kinds.map((k) => {
-      if (k === 'M') return { k, v: mainSpeed(mi++) };
+    view = prof.kinds.map((k, i) => {
+      if (k === 'M') return { k, v: mainSpeed(mi++), d: prof.dest?.[i] || null };
       if (k === 'S') return sched?.open ? { k, v: vdSh ?? vdLane(xi++) } : { k, v: null, closed: true };
       return { k, v: vdLane(xi++) };
     });
@@ -1245,7 +1245,9 @@ function renderMain() {
   let aux = null;
   if (xFrom >= 0) { let e = xFrom; while (kinds[e + 1] === kinds[xFrom]) e++; aux = { from: xFrom, n: e - xFrom + 1, kind: kinds[xFrom] === 'X' ? 'exit' : 'merge' }; }
   // 沿路前進時偵測點會一直換，不要因此重建動畫（會閃一下、也耗效能）
-  const key = `${spec.kind}|${spec.kind === 'tunnel' ? spec.id : spec.road}|${spec.dir}|${kinds.join('')}|${lines.join('')}|${shState}|${sec.openRoad}|${sec.noLaneChange}`;
+  const dest = view.some((x) => x.d) ? view.map((x) => x.d || null) : null;
+  const guide = prof?.guide || null;
+  const key = `${spec.kind}|${spec.kind === 'tunnel' ? spec.id : spec.road}|${spec.dir}|${kinds.join('')}|${lines.join('')}|${shState}|${sec.openRoad}|${sec.noLaneChange}|${dest ? dest.join(',') : ''}|${guide ? 'g' : ''}`;
   // 從平面道路剛上來：先讓雙圓縮到右上角，再建立車道動畫
   // （其餘文字內容照常填好，只有車道動畫延後建立）
   if ((key !== state.rendererKey || !state.renderer) && wrap.classList.contains('off') && !state.rendererPending && !state.rendererGo) {
@@ -1259,7 +1261,7 @@ function renderMain() {
   if (state.rendererPending) { /* 等雙圓動畫跑完 */ }
   else if (key !== state.rendererKey || !state.renderer) {
     state.renderer?.stop();
-    state.renderer = new TunnelRenderer($('#lanesCv'), { lanes: lanesAll, kinds, lines, shoulder: !!shState, shoulderClosed: shState === 'closed', aux, levels: level, noLaneChange: sec.noLaneChange, recommendLane: rec?.laneId ?? null, openRoad: sec.openRoad, scene, maxFps: 30 });
+    state.renderer = new TunnelRenderer($('#lanesCv'), { lanes: lanesAll, kinds, lines, dest, guide, shoulder: !!shState, shoulderClosed: shState === 'closed', aux, levels: level, noLaneChange: sec.noLaneChange, recommendLane: rec?.laneId ?? null, openRoad: sec.openRoad, scene, maxFps: 30 });
     syncAnim();
     state.renderer.start();
     state.rendererKey = key;
@@ -1286,7 +1288,8 @@ function renderMain() {
     const i = g.idx[0], s0 = view[i].v;
     if (g.k === 'M') {
       const lv = level(s0), isRec = recId === i;
-      return `<div class="lane ${isRec ? 'rec-l' : ''}" style="--c:${lv?.color || '#64748b'}"><div class="n">${isRec ? `⬆ ${ln(i)}` : ln(i)}</div><div class="s">${s0 ?? '–'}<small> ${isRec ? '建議' : lv?.label || ''}</small></div></div>`;
+      const nm = view[i].d ? (tiles > 4 ? DEST_SHORT[view[i].d] || view[i].d : DEST_NAME[view[i].d] || view[i].d) : ln(i);
+      return `<div class="lane ${isRec ? 'rec-l' : ''} ${view[i].d ? `dest dest-${DEST_CLS[view[i].d] || 'x'}` : ''}" style="--c:${lv?.color || '#64748b'}"><div class="n">${isRec ? `⬆ ${nm}` : nm}</div><div class="s">${s0 ?? '–'}<small> ${isRec ? '建議' : lv?.label || ''}</small></div></div>`;
     }
     if (g.k === 'S') return view[i].closed ? '<div class="lane shoulder closed"></div>' : `<div class="lane shoulder"><div class="n">${tiles > 4 ? '路肩' : '路肩開放'}</div><div class="s">${s0 ?? '–'}<small> 路肩</small></div></div>`;
     const vs = g.idx.map((j) => view[j].v).filter((v) => v != null);
@@ -1343,6 +1346,35 @@ function renderMain() {
 }
 
 // 導航路線往國 3（福爾摩沙高速公路）：汐止系統分岔處只顯示往國 3 的車道
+// 車道往哪裡（下排格子的名稱）
+const DEST_NAME = { 平面: '往平面國1', 高架: '往高架', 快速: '往64・65' };
+const DEST_SHORT = { 平面: '平面', 高架: '高架', 快速: '64・65' };
+const DEST_CLS = { 平面: 'g', 高架: 'e', 快速: 'k' };
+const XIWU = '國道1號汐止五股高架道路';
+
+// 目前位置的實地車道配置（含：往國 3、平面／高架還分不出來、五股分岔往平面或往五楊）
+function profileHere(road, dir, km) {
+  if (road === XIWU) state.xiwuAt = Date.now();
+  const li = state.levelInfo;
+  const unsure = !!(li?.ambiguous && li.src === 'nearest');
+  const branch = navXiwuBranch();
+  // 從汐五高架下來往平面國 1 的匝道（GPS 已經對到平面國 1）：沿用汐五高架的「往平面」配置
+  if (road === '國道1號' && dir === 'S' && km > 31.5 && km <= 32.7 && Date.now() - (state.xiwuAt || 0) < 180e3) {
+    return laneProfileAt(XIWU, 'S', km, { branch: 'ground' });
+  }
+  return laneProfileAt(road, dir, km, { n3: navToN3(), unsure, branch });
+}
+// 導航路線決定五股分岔走哪邊：往五楊高架 → elev；往平面國 1／64／65 → ground；沒導航 → null（顯示 5 車道）
+function navXiwuBranch() {
+  if (!state.nav || state.navOff) return null;
+  const st = state.nav.rt.steps, cur = state.navStep;
+  const i = cur ? st.indexOf(cur) : -1;
+  const next = st.slice(Math.max(0, i), i + 4).map((x) => x.name || '').join('｜');
+  if (/五股楊梅|五楊/.test(next)) return 'elev';
+  if (/中山高速公路|國道1號|64|65|快速/.test(next)) return 'ground';
+  return null;
+}
+
 function navToN3() {
   if (!state.nav || state.navOff) return false;
   const st = state.nav.rt.steps, cur = state.navStep;
