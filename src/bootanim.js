@@ -3,8 +3,10 @@
 // - 直式、橫式都置中，大小依螢幕短邊縮放
 const KEY = 'boot-anim-shown';
 
+/** 回傳 true＝有播（給呼叫端同步播開機音、動畫結束後再唸語音） */
+export const BOOT_MS = 4000;
 export function playBootAnim() {
-  try { if (sessionStorage.getItem(KEY)) return; sessionStorage.setItem(KEY, '1'); } catch { /* 不能記就照播 */ }
+  try { if (sessionStorage.getItem(KEY)) return false; sessionStorage.setItem(KEY, '1'); } catch { /* 不能記就照播 */ }
   const cv = document.createElement('canvas');
   cv.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;z-index:99999;pointer-events:none;background:#02040a';
   document.body.appendChild(cv);
@@ -99,4 +101,5 @@ export function playBootAnim() {
     if (t < T) requestAnimationFrame(frame); else cv.remove();
   }
   requestAnimationFrame(frame);
+  return true;
 }

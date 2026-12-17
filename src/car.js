@@ -15,7 +15,7 @@ import { laneProfileAt } from './data/laneprofile.js';
 import { fetchRoute, fetchRoutes, liveEstimate, mainRoadName, Navigator, getPlaces, PLACE_NAMES, saveActive, loadActive, fmtDist, navRoadFor } from './nav.js';
 import { openNavSearch, takeNavRequest, getRecent, requestNav } from './navsearch.js';
 import { TripRecorder } from './trips.js';
-import { playBootAnim } from './bootanim.js';
+import { playBootAnim, BOOT_MS } from './bootanim.js';
 import { cameraAhead, beep } from './cameras.js';
 import { SpeedLimits } from './speedlimit.js';
 import { Cluster, outsideTemp, watchBattery, currentWeather } from './cluster.js';
@@ -2112,5 +2112,9 @@ function renderTunnelList() {
 }
 
 // Android Auto 車機畫面：連上時播一次載入動畫（手機車載模式、背景語音不播）
-if (N && MODE === 'car' && !EMBED) playBootAnim();
+if (N && MODE === 'car' && !EMBED && playBootAnim()) {
+  // 開機音跟動畫同時開始；主畫面完全出現後才唸「車載模式已啟動」
+  try { N.playBootSound?.(); } catch { /* ignore */ }
+  setTimeout(() => speak('車載模式已啟動'), BOOT_MS + 300);
+}
 init();

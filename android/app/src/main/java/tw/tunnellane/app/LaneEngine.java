@@ -321,6 +321,10 @@ public class LaneEngine {
 
     // ── JS 介面 ──
     private class Bridge {
+        /** 開機音（跟載入動畫同步，約 4 秒）：用媒體音訊播（立體聲、低音完整），經 Android Auto 從車上音響出來 */
+        @JavascriptInterface
+        public void playBootSound() { main.post(LaneEngine.this::playBootSound); }
+
         /** 提示音（叮咚）＋接著唸一句（例如測速照相提醒） */
         @JavascriptInterface
         public void chimeSay(String text) { chimeThenSay(false, text == null || text.isEmpty() ? null : text); }
@@ -478,6 +482,30 @@ public class LaneEngine {
     }
 
     private static final int CHIME_SR = 44100;
+
+    public void playBootSound() {
+        if (destroyed) return;
+        try {
+            android.media.MediaPlayer mp = new android.media.MediaPlayer();
+            mp.setAudioAttributes(new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build());
+            try (android.content.res.AssetFileDescriptor fd = app.getAssets().openFd("public/boot.mp3")) {
+                mp.setDataSource(fd.getFileDescriptor(), fd.getStartOffset(), fd.getLength());
+            } catch (IOException e) {
+                // 檔案被壓縮、無法直接開：先複製到暫存再播
+                java.io.File f = new java.io.File(app.getCacheDir(), "boot.mp3");
+                try (InputStream in = app.getAssets().open("public/boot.mp3"); OutputStream out = new java.io.FileOutputStream(f)) {
+                    byte[] b = new byte[8192]; int k; while ((k = in.read(b)) > 0) out.write(b, 0, k);
+                }
+                mp.setDataSource(f.getAbsolutePath());
+            }
+            mp.setOnCompletionListener(p -> { try { p.release(); } catch (Exception ignored) { } if (!tts.isSpeaking()) abandonFocus(); });
+            mp.setOnErrorListener((p, w, x) -> { try { p.release(); } catch (Exception ignored) { } return true; });
+            mp.setOnPreparedListener(p -> { requestFocus(); p.start(); });
+            mp.prepareAsync();
+        } catch (Exception e) { Log.w(TAG, "開機音播放失敗", e); }
+    }
 
     private void playPcm(short[] pcm, int ms) {
         try {

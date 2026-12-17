@@ -197,11 +197,11 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
             display = dm.createVirtualDisplay("lane-car", width, height, dpi, surface, 0);
             presentation = new Presentation(getCarContext(), display.getDisplay(), android.R.style.Theme_DeviceDefault_NoActionBar);
             if (presentation.getWindow() != null) presentation.getWindow().setBackgroundDrawable(new ColorDrawable(0xFF0B1220));
+            bootAt = SystemClock.elapsedRealtime();
             engine = new LaneEngine(presentation.getContext(), "car");
             engine.setAlerts((title, body) -> CarToast.makeText(getCarContext(), title, CarToast.LENGTH_LONG).show());
             engine.setOnReady(() -> {
-                // 連上 Android Auto：開機音＋「車載模式已啟動」（每次連線只播一次）
-                if (!bootAnnounced) { bootAnnounced = true; engine.chimeThenSay(true, "車載模式已啟動"); }
+                // 開機音、載入動畫與「車載模式已啟動」改由畫面（car.js）控制，三者同步
                 applyArea();
                 cmdQueryVoice();
                 pushDark();
@@ -669,7 +669,8 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
     // ── 車子的 GPS（Android Auto 車機提供）：持續送給所有引擎；第一次拿到時語音「GPS已啟動」──
     private OnCarDataAvailableListener<CarHardwareLocation> carLocListener;
     private CarSensors carSensors;
-    private boolean carGpsAnnounced, bootAnnounced;
+    private boolean carGpsAnnounced;
+    private long bootAt;
 
     private void startCarGps() {
         if (carLocListener != null || getCarContext().getCarAppApiLevel() < 3) return;
@@ -679,7 +680,12 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
                 CarValue<android.location.Location> v = l.getLocation();
                 if (!ok(v)) return;
                 LaneEngine.carLocation(v.getValue());
-                if (!carGpsAnnounced && engine != null) { carGpsAnnounced = true; engine.chimeThenSay(false, "GPS已啟動"); }
+                if (!carGpsAnnounced && engine != null) {
+                    carGpsAnnounced = true;
+                    // 開機音＋載入動畫＋「車載模式已啟動」約 5 秒：GPS 太早接上就排在後面，不疊在一起
+                    long wait = Math.max(0, bootAt + 6000 - SystemClock.elapsedRealtime());
+                    main.postDelayed(() -> { if (engine != null) engine.chimeThenSay(false, "GPS已啟動"); }, wait);
+                }
             };
             carSensors.addCarHardwareLocationListener(CarSensors.UPDATE_RATE_FASTEST, ContextCompat.getMainExecutor(getCarContext()), carLocListener);
         } catch (Exception e) { carLocListener = null; Log.w(TAG, "車上 GPS 讀不到", e); }

@@ -1035,5 +1035,8 @@ async function sayText(text, alertOnError = false) {
 }
 
 // 開啟 App 的載入動畫（只在冷啟動播一次）
-playBootAnim();
+if (playBootAnim()) {
+  // 手機 App 開啟：開機音跟動畫同步（iPhone 網頁版沒點過畫面不能出聲，就只有動畫）
+  try { const a = new Audio('./boot.mp3'); a.volume = 1; a.play().catch(() => {}); } catch { /* ignore */ }
+}
 init();
