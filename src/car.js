@@ -268,7 +268,6 @@ async function init() {
   }
   await refresh();
   if (!state.idlePaused && !state.refreshT) state.refreshT = setInterval(refresh, REFRESH_MS);
-  if (MODE === 'bg' && N && state.voice) N.speak('車道語音播報已啟動');
 }
 
 async function refresh() {

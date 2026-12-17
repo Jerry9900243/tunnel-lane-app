@@ -189,6 +189,8 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
             engine = new LaneEngine(presentation.getContext(), "car");
             engine.setAlerts((title, body) -> CarToast.makeText(getCarContext(), title, CarToast.LENGTH_LONG).show());
             engine.setOnReady(() -> {
+                // 連上 Android Auto：開機音＋「車載模式已啟動」（每次連線只播一次）
+                if (!bootAnnounced) { bootAnnounced = true; engine.chimeThenSay(true, "車載模式已啟動"); }
                 applyArea();
                 cmdQueryVoice();
                 startCarSpeed();
@@ -481,7 +483,7 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
     // ── 車子的 GPS（Android Auto 車機提供）：持續送給所有引擎；第一次拿到時語音「GPS已啟動」──
     private OnCarDataAvailableListener<CarHardwareLocation> carLocListener;
     private CarSensors carSensors;
-    private boolean carGpsAnnounced;
+    private boolean carGpsAnnounced, bootAnnounced;
 
     private void startCarGps() {
         if (carLocListener != null || getCarContext().getCarAppApiLevel() < 3) return;
@@ -491,7 +493,7 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
                 CarValue<android.location.Location> v = l.getLocation();
                 if (!ok(v)) return;
                 LaneEngine.carLocation(v.getValue());
-                if (!carGpsAnnounced && engine != null) { carGpsAnnounced = true; engine.say("GPS已啟動"); }
+                if (!carGpsAnnounced && engine != null) { carGpsAnnounced = true; engine.chimeThenSay(false, "GPS已啟動"); }
             };
             carSensors.addCarHardwareLocationListener(CarSensors.UPDATE_RATE_FASTEST, ContextCompat.getMainExecutor(getCarContext()), carLocListener);
         } catch (Exception e) { carLocListener = null; Log.w(TAG, "車上 GPS 讀不到", e); }

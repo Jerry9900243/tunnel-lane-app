@@ -9,6 +9,8 @@ import android.location.LocationListener;
 import android.location.LocationManager;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
+import android.media.AudioFormat;
+import android.media.AudioTrack;
 import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Build;
@@ -445,6 +447,92 @@ public class LaneEngine {
 
     /** 給車機畫面用：直接唸一句（例如「GPS已啟動」） */
     public void say(String text) { main.post(() -> speak(text)); }
+
+    // ── 提示音＋語音：連上 Android Auto 的開機音、取得車上 GPS 的提示音（App 自己合成的音，不是錄音檔）──
+    private long chimeBusyUntil;
+    /** boot = true：開機音（上升掃頻＋三個鐘聲）；false：短提示音（叮咚）。播完接著唸 text */
+    public void chimeThenSay(boolean boot, String text) {
+        main.post(() -> {
+            if (destroyed) return;
+            long now = SystemClock.uptimeMillis();
+            long wait = Math.max(0, chimeBusyUntil - now);       // 前一段還在播：排在後面，不會疊在一起
+            short[] pcm = boot ? bootChime() : promptChime();
+            int ms = pcm.length * 1000 / CHIME_SR;
+            chimeBusyUntil = now + wait + ms + 150 + (text == null ? 0 : text.length() * 280L);
+            main.postDelayed(() -> {
+                if (destroyed) return;
+                playPcm(pcm, ms);
+                if (text != null) main.postDelayed(() -> speak(text), ms + 120);
+            }, wait);
+        });
+    }
+
+    private static final int CHIME_SR = 44100;
+
+    private void playPcm(short[] pcm, int ms) {
+        try {
+            requestFocus();
+            AudioTrack t = new AudioTrack.Builder()
+                    .setAudioAttributes(new AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+                    .setAudioFormat(new AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(CHIME_SR).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+                    .setTransferMode(AudioTrack.MODE_STATIC)
+                    .setBufferSizeInBytes(pcm.length * 2).build();
+            t.write(pcm, 0, pcm.length);
+            t.play();
+            main.postDelayed(() -> { try { t.release(); } catch (Exception ignored) { } if (!tts.isSpeaking()) abandonFocus(); }, ms + 400);
+        } catch (Exception e) { Log.w(TAG, "提示音播放失敗", e); }
+    }
+
+    /** 鐘聲：基音＋泛音，快速起音、指數衰減 */
+    private static void bell(float[] buf, double start, double f, double dur, double amp) {
+        int s0 = (int) (start * CHIME_SR), n = (int) (dur * CHIME_SR);
+        for (int i = 0; i < n && s0 + i < buf.length; i++) {
+            double t = i / (double) CHIME_SR;
+            double env = Math.min(1, t / 0.008) * Math.exp(-t * 4.2 / dur);
+            double v = Math.sin(2 * Math.PI * f * t) + 0.35 * Math.sin(2 * Math.PI * f * 2 * t) * Math.exp(-t * 6) + 0.12 * Math.sin(2 * Math.PI * f * 3.01 * t) * Math.exp(-t * 9);
+            buf[s0 + i] += (float) (amp * env * v);
+        }
+    }
+
+    private static short[] toPcm(float[] buf) {
+        float peak = 0.0001f;
+        for (float v : buf) peak = Math.max(peak, Math.abs(v));
+        short[] out = new short[buf.length];
+        float k = 0.8f / peak * 32767f;
+        for (int i = 0; i < buf.length; i++) out[i] = (short) Math.max(-32767, Math.min(32767, buf[i] * k));
+        return out;
+    }
+
+    /** 開機音：0.3 秒上升掃頻（像雷達開機），接著三個上升鐘聲與最後的和弦，約 1.9 秒 */
+    private static short[] bootChime() {
+        float[] b = new float[(int) (1.95 * CHIME_SR)];
+        double ph = 0;
+        int sweepN = (int) (0.32 * CHIME_SR);
+        for (int i = 0; i < sweepN; i++) {
+            double t = i / (double) CHIME_SR, x = t / 0.32;
+            double f = 520 * Math.pow(3, x);                       // 520 → 1560 Hz
+            ph += 2 * Math.PI * f / CHIME_SR;
+            double env = Math.min(1, t / 0.02) * (1 - 0.6 * x);
+            b[i] += (float) (0.32 * env * (Math.sin(ph) + 0.25 * Math.sin(2 * ph)));
+        }
+        bell(b, 0.34, 659.3, 0.55, 0.55);    // E5
+        bell(b, 0.50, 987.8, 0.55, 0.55);    // B5
+        bell(b, 0.66, 1318.5, 1.0, 0.6);     // E6
+        bell(b, 0.86, 1975.5, 1.05, 0.28);   // B6（和弦）
+        bell(b, 0.86, 1661.2, 1.05, 0.22);   // G#6
+        return toPcm(b);
+    }
+
+    /** 短提示音：叮咚（G5 → C6），約 0.6 秒 */
+    private static short[] promptChime() {
+        float[] b = new float[(int) (0.62 * CHIME_SR)];
+        bell(b, 0.0, 784.0, 0.3, 0.6);
+        bell(b, 0.14, 1046.5, 0.48, 0.6);
+        return toPcm(b);
+    }
 
     private void speak(String text) {
         if (destroyed || text == null || text.isEmpty()) return;
