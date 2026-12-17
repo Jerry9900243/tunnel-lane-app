@@ -609,9 +609,6 @@ function initUi() {
   $('#voiceBtn').addEventListener('click', toggleVoice);
   $('#autoKey')?.addEventListener('click', toggleLeftAuto);
   $('#modeKey')?.addEventListener('click', switchLeftMode);
-  // ⚑ 回報只給 Android（開發者自己記錄用；iPhone 朋友不需要）
-  const rb = $('#reportBtn');
-  if (rb) { if (/Android/i.test(navigator.userAgent) || N) rb.addEventListener('click', reportHere); else rb.remove(); }
   $('#backAuto').addEventListener('click', () => { state.manual = null; setFollow(true); setTab('main'); });
   $('#followBtn').addEventListener('click', () => { setFollow(true); });
   $('#dirBtn').addEventListener('click', () => { state.dir = state.dir === 'S' ? 'N' : 'S'; $('#dirBtn').textContent = dirName(state.dir); renderMap(); renderPanel(); });
@@ -933,26 +930,6 @@ function setTab(tab) {
   state.tab = tab;
   document.querySelectorAll('.tabs [data-tab]').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
   renderPanel();
-}
-
-// ⚑ 一鍵回報「這裡畫得不對」：記下當時的位置、里程、車道配置、高架／平面判斷，回家在手機 ⚙ 設定一次複製
-function reportHere() {
-  const m = state.match, li = state.levelInfo, km = state.adv?.curKm ?? m?.point?.km;
-  const kinds = state.rendererKey ? state.rendererKey.split('|')[3] : '';
-  const r = {
-    t: new Date().toLocaleString('zh-TW', { hour12: false }),
-    road: m?.road?.name || '', dir: m?.dir || '', km: Number.isFinite(km) ? +km.toFixed(2) : null,
-    layer: li ? `${li.layer === 'elevated' ? '高架' : '平面'}（${li.src}）` : '', lanes: kinds,
-    lat: state.loc ? +state.loc.lat.toFixed(5) : null, lon: state.loc ? +state.loc.lon.toFixed(5) : null,
-    kmh: Math.round((carSpeedFresh() ? state.carSpd.v : state.loc?.speed ?? 0) * 3.6), lim: state.limit ?? null,
-  };
-  let list = [];
-  try { list = JSON.parse(localStorage.getItem('lane-reports') || '[]'); } catch { /* ignore */ }
-  list.unshift(r);
-  localStorage.setItem('lane-reports', JSON.stringify(list.slice(0, 100)));
-  const where = r.road ? `${r.road.replace('國道', '國').replace('號', '')} ${r.dir === 'S' ? '南下' : '北上'} ${r.km ?? ''}K` : '目前位置';
-  showAlert({ title: '⚑ 已記下這裡', body: `${where}・回家在手機 App ⚙ 設定 →「回報紀錄」複製給開發者` });
-  speak('已記錄');
 }
 
 function toggleVoice() {

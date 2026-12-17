@@ -629,7 +629,7 @@ function renderTrips() {
 }
 
 // ── 備份與還原：存成 JSON 檔，用手機的分享選單存到雲端（Google 雲端硬碟／iCloud／LINE…）──
-const BACKUP_KEYS = ['nav-places', 'nav-recent', 'trips', 'lane-reports', 'layer-habit', 'lane-log', 'drive-settings', 'car-voice', 'car-view', 'car-north', 'car-sharp'];
+const BACKUP_KEYS = ['nav-places', 'nav-recent', 'trips', 'layer-habit', 'lane-log', 'drive-settings', 'car-voice', 'car-view', 'car-north', 'car-sharp'];
 async function backupSave() {
   const data = { app: '國道即時車道', v: 1, at: new Date().toISOString(), items: {} };
   for (const k of BACKUP_KEYS) { const v = localStorage.getItem(k); if (v != null) data.items[k] = v; }
@@ -698,20 +698,6 @@ function initLaneLog() {
     setTimeout(() => { $('#laneLogCopy').textContent = '複製紀錄'; }, 2000);
   });
   $('#laneLogClear').addEventListener('click', () => { localStorage.removeItem('lane-log'); status(); });
-  // ⚑ 回報紀錄（只有 Android 有 ⚑ 按鈕，iPhone 不顯示這一區）
-  if (!/Android/i.test(navigator.userAgent)) $('#reportSec')?.remove();
-  if (!$('#reportSec')) return;
-  const readRep = () => { try { return JSON.parse(localStorage.getItem('lane-reports') || '[]'); } catch { return []; } };
-  const repStatus = () => { const n = readRep().length; $('#reportStatus').textContent = n ? `目前有 ${n} 筆回報（最新 ${readRep()[0].t}）` : '目前沒有回報'; };
-  repStatus();
-  $('#settingsBtn').addEventListener('click', repStatus);
-  $('#reportCopy').addEventListener('click', async () => {
-    const list = readRep();
-    const text = `⚑ 回報紀錄（${list.length} 筆）\n` + list.map((r) => `${r.t}｜${r.road ? `${r.road.replace('國道', '國').replace('號', '')} ${r.dir === 'S' ? '南下' : '北上'} ${r.km}K` : '不在國道上'}｜車道 ${r.lanes || '—'}｜${r.layer || '—'}｜${r.kmh} km/h｜限速 ${r.lim ?? '無'}｜${r.lat},${r.lon}`).join('\n');
-    try { await navigator.clipboard.writeText(text); $('#reportCopy').textContent = '✅ 已複製'; } catch { $('#reportCopy').textContent = '❌ 無法複製'; }
-    setTimeout(() => { $('#reportCopy').textContent = '複製回報'; }, 2000);
-  });
-  $('#reportClear').addEventListener('click', () => { localStorage.removeItem('lane-reports'); repStatus(); });
 }
 
 // ── 車載模式（iPhone／網頁版）──

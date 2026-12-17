@@ -424,7 +424,6 @@ body:not(.nomap) .cms-sign { display:none; }
 @keyframes navLane { 50% { outline-color:#dbeafe; } }
 
 /* ⚑ 回報按鈕：比分頁按鈕窄 */
-.tabs button.report { flex:0 0 auto; width:48px; font-size:20px; color:#fca5a5; }
 .tabs button.voice { flex:0 0 auto; width:56px; }
 
 /* 導航語音開關 */
