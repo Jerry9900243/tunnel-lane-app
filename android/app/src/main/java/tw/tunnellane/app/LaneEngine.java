@@ -650,8 +650,11 @@ public class LaneEngine {
     private void pushCar(Location l) {
         if (destroyed || l == null) return;
         long now = SystemClock.elapsedRealtime();
-        lastCarAt = now;
         carAcc = l.hasAccuracy() ? l.getAccuracy() : 10f;
+        // 車上 GPS 誤差大（例如剛發動、地下室，實測曾到 285 公尺）而手機 GPS 比較準：這筆不用，改用手機的
+        boolean phoneBetter = now - lastGpsAt < 3000 && phoneAcc + 5 < carAcc;
+        if (carAcc > 30 && phoneBetter) return;
+        lastCarAt = now;
         deliver(l, now);
     }
 

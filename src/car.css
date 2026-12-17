@@ -426,3 +426,7 @@ body:not(.nomap) .cms-sign { display:none; }
 /* ⚑ 回報按鈕：比分頁按鈕窄 */
 .tabs button.report { flex:0 0 auto; width:48px; font-size:20px; color:#fca5a5; }
 .tabs button.voice { flex:0 0 auto; width:56px; }
+
+/* 導航語音開關 */
+.nv-btn { min-width:44px; }
+.nv-btn.off { background:#7f1d1d !important; color:#fecaca !important; }

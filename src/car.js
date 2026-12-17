@@ -410,14 +410,7 @@ function renderCms(loc) {
       if (!best || d < best.d) best = { c, d };
     }
   }
-  // 前方 1 公里內：語音唸一次看板內容（同一面看板、同樣文字只唸一次）
-  if (best && best.d <= 1) {
-    const sayKey = `${best.c.id}|${best.c.lines.join('|')}`;
-    if (state.cmsSaid !== sayKey) {
-      state.cmsSaid = sayKey;
-      if (state.voice) speak(`前方看板：${best.c.lines.join('，').replace(/[→➔>]/g, '到').replace(/(\S)[-－~～](\S)/g, '$1到$2')}`);
-    }
-  }
+  // 看板只顯示在左邊電子看板，不語音播報（播報太多）
   state.cmsBest = best;
   // Android Auto 地圖：不放直立看板（內容顯示在左邊電子看板）
   if (!NOMAP) { el.classList.remove('show'); return; }
@@ -1086,7 +1079,11 @@ function updateCarMarker() {
 // ── 導航（家 ↔ 公司）────────────────────────────────
 function initNav() {
   document.querySelectorAll('#navStart [data-go]').forEach((b) => b.addEventListener('click', () => startNav(b.dataset.go)));
-  $('#navStop').addEventListener('click', () => { stopNav(); speak('已結束導航'); });
+  $('#navStop').addEventListener('click', () => { stopNav(); navSpeak('已結束導航'); });
+  // 導航語音開關（只關導航的語音：轉彎、出口、走哪條車道…；路況提醒照常）
+  state.navVoice = localStorage.getItem('nav-voice') !== '0';
+  renderNavVoice();
+  $('#navVoiceBtn')?.addEventListener('click', () => { state.navVoice = !state.navVoice; localStorage.setItem('nav-voice', state.navVoice ? '1' : '0'); renderNavVoice(); if (state.navVoice) speak('導航語音開啟'); });
   // 手機 App 設定地點後（同一個 App 共用儲存空間）馬上出現按鈕
   window.addEventListener('storage', (e) => { if (e.key === 'nav-places' || e.key === 'nav-recent') renderNavStart(); if (e.key === 'nav-request') checkNavRequest(); });
   setInterval(renderNavStart, 15_000);
@@ -1137,7 +1134,7 @@ async function startNav(key, { resume = false } = {}) {
   if (!state.loc) { showAlert({ title: '還沒定位到目前位置', body: '等 GPS 定位好再按一次' }); return; }
   if (state.navBusy) return;
   state.navBusy = true; renderNavStart();
-  if (!resume) speak(`規劃到${name}的路線`);
+  if (!resume) navSpeak(`規劃到${name}的路線`);
   try {
     const { rt, note } = await pickRoute({ lat: state.loc.lat, lon: state.loc.lon }, dest);
     state.nav = new Navigator(rt, dest, key);
@@ -1148,11 +1145,11 @@ async function startNav(key, { resume = false } = {}) {
     drawRoute();
     setFollow(true);
     const min = Math.max(1, Math.round(rt.duration / 60));
-    speak(`${resume ? '繼續' : '開始'}導航到${name}，全程約 ${fmtDist(rt.total)}，大約 ${min} 分鐘${note ? `。${note}` : ''}`);
+    navSpeak(`${resume ? '繼續' : '開始'}導航到${name}，全程約 ${fmtDist(rt.total)}，大約 ${min} 分鐘${note ? `。${note}` : ''}`);
     navTick(state.loc);
   } catch (e) {
     showAlert({ title: '路線規劃失敗', body: `${e.message || e}（請確認網路）` });
-    speak('路線規劃失敗');
+    navSpeak('路線規劃失敗');
   } finally { state.navBusy = false; renderNavStart(); }
 }
 
@@ -1174,6 +1171,16 @@ async function pickRoute(from, to) {
   return { rt: best, note };
 }
 
+// 導航語音：總語音開著、而且導航語音開關也開著才唸
+function navSpeak(text) { if (state.voice && state.navVoice !== false) speak(text); }
+function renderNavVoice() {
+  const b = $('#navVoiceBtn');
+  if (!b) return;
+  b.textContent = state.navVoice ? '🔊' : '🔇';
+  b.classList.toggle('off', !state.navVoice);
+  b.title = state.navVoice ? '導航語音：開（點一下關掉）' : '導航語音：關（點一下打開）';
+}
+
 function stopNav() {
   state.navExit = null;
   state.nav = null; state.navResume = null; state.navStep = null; state.navOff = false;
@@ -1193,14 +1200,14 @@ async function navTick(loc) {
   const nav = state.nav;
   const r = nav.update(loc);
   state.navStep = r.cur || null; state.navOff = !!r.off;
-  if (r.arrived) { speak(`已抵達${state.navName || PLACE_NAMES[nav.destKey] || '目的地'}`); stopNav(); return; }
+  if (r.arrived) { navSpeak(`已抵達${state.navName || PLACE_NAMES[nav.destKey] || '目的地'}`); stopNav(); return; }
   if (r.off && !state.navBusy && Date.now() - (state.navRerouteAt || 0) > 15_000) {
     state.navRerouteAt = Date.now();
     state.navBusy = true;
     renderNavBar({ ...r, rerouting: true });
     try {
       const { rt } = await pickRoute({ lat: loc.lat, lon: loc.lon }, nav.dest);
-      if (state.nav === nav) { state.nav = new Navigator(rt, nav.dest, nav.destKey); drawRoute(); speak('已重新規劃路線'); }
+      if (state.nav === nav) { state.nav = new Navigator(rt, nav.dest, nav.destKey); drawRoute(); navSpeak('已重新規劃路線'); }
     } catch { /* 下次再試 */ } finally { state.navBusy = false; }
     return;
   }
@@ -1217,7 +1224,7 @@ async function navTick(loc) {
       if (state.voice && !r.say) r.say = `前方${fmtDist(r.dist)}要下交流道${to ? `，往${to}` : ''}，請先換到${left ? '內側' : '外側'}車道`;
     }
   } else state.navExit = null;
-  if (r.say && state.voice) speak(r.say);
+  if (r.say) navSpeak(r.say);
   renderNavBar(r);
 }
 
@@ -1415,7 +1422,7 @@ function renderMain() {
   if (lnav) {
     rec = { laneId: lnav.idxs[Math.floor((lnav.idxs.length - 1) / 2)], diff: 0, laneNav: true, idxs: lnav.idxs, text: lnav.text };
     const key = `${shRoad}|${shDir}|${prof?.seg?.from}`;
-    if (state.laneNavSaid !== key) { state.laneNavSaid = key; if (state.voice) speak(lnav.text); }
+    if (state.laneNavSaid !== key) { state.laneNavSaid = key; navSpeak(lnav.text); }
   }
   const lanesAll = view.map((x) => x.v);
   const shState = kinds[kinds.length - 1] === 'S' ? (view[view.length - 1].closed ? 'closed' : 'open') : null;
