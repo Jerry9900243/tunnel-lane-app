@@ -627,7 +627,58 @@ function renderTrips() {
   box.innerHTML = `<div class="sub">共 ${st.total} 趟</div><div class="ts-h">星期幾比較塞（平均速度越低越塞）</div>${table(st.weekday)}<div class="ts-h">哪個時段比較塞</div>${table(st.slots)}${spots}<div class="ts-h">最近幾趟</div>${recent}`;
 }
 
+// ── 備份與還原：存成 JSON 檔，用手機的分享選單存到雲端（Google 雲端硬碟／iCloud／LINE…）──
+const BACKUP_KEYS = ['nav-places', 'nav-recent', 'trips', 'lane-reports', 'layer-habit', 'lane-log', 'drive-settings', 'car-voice', 'car-view', 'car-north', 'car-sharp'];
+async function backupSave() {
+  const data = { app: '國道即時車道', v: 1, at: new Date().toISOString(), items: {} };
+  for (const k of BACKUP_KEYS) { const v = localStorage.getItem(k); if (v != null) data.items[k] = v; }
+  const name = `國道即時車道備份-${new Date().toISOString().slice(0, 10)}.json`;
+  const text = JSON.stringify(data);
+  const file = new File([text], name, { type: 'application/json' });
+  // Android／iOS App：先寫到 App 的暫存資料夾，再叫出系統分享選單（可以選 Google 雲端硬碟、LINE…）
+  if (Capacitor.isNativePlatform()) {
+    try {
+      const { Filesystem, Directory, Encoding } = await import('@capacitor/filesystem');
+      const { Share } = await import('@capacitor/share');
+      const w = await Filesystem.writeFile({ path: name, data: text, directory: Directory.Cache, encoding: Encoding.UTF8 });
+      await Share.share({ title: name, files: [w.uri], dialogTitle: '把備份存到雲端' });
+      $('#bkStatus').textContent = `✅ 已產生備份（${Object.keys(data.items).length} 項）`;
+    } catch (e) { if (!/cancel/i.test(e?.message || '')) $('#bkStatus').textContent = `❌ 備份失敗：${e?.message || e}`; }
+    return;
+  }
+  try {
+    if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file], title: name }); $('#bkStatus').textContent = `✅ 已產生備份（${Object.keys(data.items).length} 項）`; return; }
+  } catch (e) { if (e?.name === 'AbortError') return; }
+  // 不能分享檔案（例如 Android App 內）：分享文字，或直接下載
+  try {
+    if (navigator.share) { await navigator.share({ title: name, text }); $('#bkStatus').textContent = '✅ 已分享備份內容（還原時貼上或存成 .json 檔）'; return; }
+  } catch (e) { if (e?.name === 'AbortError') return; }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  $('#bkStatus').textContent = `✅ 已下載備份檔 ${name}`;
+}
+function backupLoad(text) {
+  let data;
+  try { data = JSON.parse(text); } catch { $('#bkStatus').textContent = '❌ 不是正確的備份檔'; return; }
+  if (!data?.items || data.app !== '國道即時車道') { $('#bkStatus').textContent = '❌ 不是這個 App 的備份檔'; return; }
+  let n = 0;
+  for (const [k, v] of Object.entries(data.items)) { if (BACKUP_KEYS.includes(k) && typeof v === 'string') { localStorage.setItem(k, v); n++; } }
+  $('#bkStatus').textContent = `✅ 已還原 ${n} 項（備份時間 ${new Date(data.at).toLocaleString('zh-TW', { hour12: false })}）`;
+  renderTrips();
+}
+
 function initLaneLog() {
+  $('#bkSave').addEventListener('click', backupSave);
+  $('#bkLoad').addEventListener('click', () => {
+    // Android App 內有些手機選不到檔案：也接受直接貼上備份內容
+    $('#bkFile').click();
+  });
+  $('#bkFile').addEventListener('change', async (e) => {
+    const f = e.target.files?.[0];
+    if (f) backupLoad(await f.text());
+    e.target.value = '';
+  });
   renderTrips();
   $('#settingsBtn').addEventListener('click', renderTrips);
   $('#tripClear').addEventListener('click', () => { if (confirm('確定清除所有行車紀錄？')) { clearTrips(); renderTrips(); } });
@@ -646,6 +697,18 @@ function initLaneLog() {
     setTimeout(() => { $('#laneLogCopy').textContent = '複製紀錄'; }, 2000);
   });
   $('#laneLogClear').addEventListener('click', () => { localStorage.removeItem('lane-log'); status(); });
+  // ⚑ 回報紀錄
+  const readRep = () => { try { return JSON.parse(localStorage.getItem('lane-reports') || '[]'); } catch { return []; } };
+  const repStatus = () => { const n = readRep().length; $('#reportStatus').textContent = n ? `目前有 ${n} 筆回報（最新 ${readRep()[0].t}）` : '目前沒有回報'; };
+  repStatus();
+  $('#settingsBtn').addEventListener('click', repStatus);
+  $('#reportCopy').addEventListener('click', async () => {
+    const list = readRep();
+    const text = `⚑ 回報紀錄（${list.length} 筆）\n` + list.map((r) => `${r.t}｜${r.road ? `${r.road.replace('國道', '國').replace('號', '')} ${r.dir === 'S' ? '南下' : '北上'} ${r.km}K` : '不在國道上'}｜車道 ${r.lanes || '—'}｜${r.layer || '—'}｜${r.kmh} km/h｜限速 ${r.lim ?? '無'}｜${r.lat},${r.lon}`).join('\n');
+    try { await navigator.clipboard.writeText(text); $('#reportCopy').textContent = '✅ 已複製'; } catch { $('#reportCopy').textContent = '❌ 無法複製'; }
+    setTimeout(() => { $('#reportCopy').textContent = '複製回報'; }, 2000);
+  });
+  $('#reportClear').addEventListener('click', () => { localStorage.removeItem('lane-reports'); repStatus(); });
 }
 
 // ── 車載模式（iPhone／網頁版）──

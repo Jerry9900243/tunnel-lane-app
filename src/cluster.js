@@ -240,7 +240,15 @@ export function watchBattery(onUpdate) {
 }
 
 // ── 外面溫度：用手機位置查氣象（Open-Meteo，免金鑰），位置只取到小數 2 位（約 1 公里），每 10 分鐘更新 ──
-const temp = { c: null, at: 0, lat: null, lon: null, busy: false };
+const temp = { c: null, wx: null, at: 0, lat: null, lon: null, busy: false };
+// 天氣代碼（WMO）→ 晴 sun／陰 cloud／雨 rain：0–1 晴、2–3 與霧 陰、毛毛雨／雨／陣雨／雷雨（或現在有降雨量）雨
+function wxOf(code, rain) {
+  if (rain > 0.05 || (code >= 51 && code <= 67) || (code >= 80 && code <= 82) || code >= 95) return 'rain';
+  if (code <= 1) return 'sun';
+  return 'cloud';
+}
+/** 目前天氣（車道動畫的天空用）；還沒查到回傳 null */
+export function currentWeather() { return temp.wx; }
 export function outsideTemp(loc, onUpdate) {
   if (!loc || temp.busy) return temp.c;
   const now = Date.now();
@@ -248,10 +256,12 @@ export function outsideTemp(loc, onUpdate) {
   if (now - temp.at < (moved ? 60e3 : 600e3)) return temp.c;
   temp.busy = true; temp.at = now;
   const la = loc.lat.toFixed(2), lo = loc.lon.toFixed(2);
-  fetch(`https://api.open-meteo.com/v1/forecast?latitude=${la}&longitude=${lo}&current=temperature_2m`)
+  fetch(`https://api.open-meteo.com/v1/forecast?latitude=${la}&longitude=${lo}&current=temperature_2m,weather_code,precipitation`)
     .then((r) => (r.ok ? r.json() : null))
     .then((j) => {
       const c = j?.current?.temperature_2m;
+      const wc = j?.current?.weather_code, rain = j?.current?.precipitation;
+      if (Number.isFinite(wc)) temp.wx = wxOf(wc, rain);
       if (Number.isFinite(c)) { temp.c = c; temp.lat = loc.lat; temp.lon = loc.lon; onUpdate?.(c); }
     })
     .catch(() => {})

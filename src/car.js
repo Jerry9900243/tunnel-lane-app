@@ -15,8 +15,9 @@ import { laneProfileAt } from './data/laneprofile.js';
 import { fetchRoute, fetchRoutes, liveEstimate, mainRoadName, Navigator, getPlaces, PLACE_NAMES, saveActive, loadActive, fmtDist, navRoadFor } from './nav.js';
 import { openNavSearch, takeNavRequest, getRecent, requestNav } from './navsearch.js';
 import { TripRecorder } from './trips.js';
+import { cameraAhead, beep } from './cameras.js';
 import { SpeedLimits } from './speedlimit.js';
-import { Cluster, outsideTemp, watchBattery } from './cluster.js';
+import { Cluster, outsideTemp, watchBattery, currentWeather } from './cluster.js';
 import { isHazard } from './data/incidents.js';
 import { camsNear, liveSnapshot, liveSrc } from './cctv.js';
 import { initWebCarMode, initIdlePause } from './carweb.js';
@@ -175,7 +176,11 @@ window.__nativeLoc = (lat, lon, speed, heading, acc) => onLocation({ lat, lon, s
 // Android 氣壓計：相對高度（公尺），用來判斷是否爬上高架
 window.__nativeBaro = (alt) => levels.noteAlt(alt);
 // 示範模式測試用：模擬導航快到出口
-if (params.has('demo')) window.__demoNavExit = (o) => { state.navExit = o; renderPanel(); };
+if (params.has('demo')) {
+  window.__demoNavExit = (o) => { state.navExit = o; renderPanel(); };
+  // 模擬導航路線接下來經過的路名（測車道級導航）
+  window.__demoNavRoads = (names) => { state.nav = names ? { rt: { steps: names.map((n) => ({ name: n })) }, spoken: new Set(), update: () => ({ next: { type: 'continue', icon: '⬆', text: '直行' }, dist: 5000, remain: 0, remainDur: 0 }) } : null; state.navStep = null; state.laneNavSaid = null; renderPanel(); };
+}
 window.__nativeDiag = (d) => { state.diag = d; if (MODE === 'car' && !state.loc) renderPanel(); };
 
 function diagHtml() {
@@ -332,7 +337,23 @@ function applyLocation(loc) {
     const v = carSpeedFresh() ? state.carSpd.v * 3.6 : loc.speed != null ? loc.speed * 3.6 : null;
     state.trip.feed(loc, v, state.match);
   }
-  if (MODE === 'car') { updateCarMarker(); renderPanel(); navTick(loc); renderCms(loc); }
+  if (MODE === 'car') { checkCamera(loc); updateCarMarker(); renderPanel(); navTick(loc); renderCms(loc); }
+}
+
+// ── 固定測速照相：前方 600 公尺（慢速 300 公尺）提示音＋語音；看板顯示到經過為止 ──
+function checkCamera(loc) {
+  const kmh = carSpeedFresh() ? state.carSpd.v * 3.6 : loc.speed != null ? loc.speed * 3.6 : 0;
+  const c = kmh > 15 ? cameraAhead(loc, 800) : null;
+  state.camAhead = c && c.dist <= (kmh > 70 ? 700 : 400) ? { ...c, kmh } : null;
+  if (!state.camAhead) return;
+  state.camSaid ||= new Map();
+  const at = state.camSaid.get(c.id) || 0;
+  if (Date.now() - at < 10 * 60e3 || c.dist > (kmh > 70 ? 600 : 300)) return;
+  state.camSaid.set(c.id, Date.now());
+  if (!state.voice) return;
+  const text = `前方${fmtDist(Math.max(50, Math.round(c.dist / 50) * 50))}測速照相${c.lim ? `，限速${c.lim}` : ''}`;
+  if (N?.chimeSay) N.chimeSay(text);
+  else { beep(); setTimeout(() => speak(text), 450); }
 }
 
 // ── 前方門架資訊看板：前方 3 公里內、同方向的看板有字就淡入；經過後淡出 ──
@@ -549,6 +570,7 @@ function initUi() {
   // 「前方」連點 5 下 → YouTube
   document.querySelector('.tabs [data-tab=main]').addEventListener('click', () => { if (!N) tapMain(1); });
   $('#voiceBtn').addEventListener('click', toggleVoice);
+  $('#reportBtn')?.addEventListener('click', reportHere);
   $('#backAuto').addEventListener('click', () => { state.manual = null; setFollow(true); setTab('main'); });
   $('#followBtn').addEventListener('click', () => { setFollow(true); });
   $('#dirBtn').addEventListener('click', () => { state.dir = state.dir === 'S' ? 'N' : 'S'; $('#dirBtn').textContent = dirName(state.dir); renderMap(); renderPanel(); });
@@ -815,6 +837,26 @@ function setTab(tab) {
   state.tab = tab;
   document.querySelectorAll('.tabs [data-tab]').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
   renderPanel();
+}
+
+// ⚑ 一鍵回報「這裡畫得不對」：記下當時的位置、里程、車道配置、高架／平面判斷，回家在手機 ⚙ 設定一次複製
+function reportHere() {
+  const m = state.match, li = state.levelInfo, km = state.adv?.curKm ?? m?.point?.km;
+  const kinds = state.rendererKey ? state.rendererKey.split('|')[3] : '';
+  const r = {
+    t: new Date().toLocaleString('zh-TW', { hour12: false }),
+    road: m?.road?.name || '', dir: m?.dir || '', km: Number.isFinite(km) ? +km.toFixed(2) : null,
+    layer: li ? `${li.layer === 'elevated' ? '高架' : '平面'}（${li.src}）` : '', lanes: kinds,
+    lat: state.loc ? +state.loc.lat.toFixed(5) : null, lon: state.loc ? +state.loc.lon.toFixed(5) : null,
+    kmh: Math.round((carSpeedFresh() ? state.carSpd.v : state.loc?.speed ?? 0) * 3.6), lim: state.limit ?? null,
+  };
+  let list = [];
+  try { list = JSON.parse(localStorage.getItem('lane-reports') || '[]'); } catch { /* ignore */ }
+  list.unshift(r);
+  localStorage.setItem('lane-reports', JSON.stringify(list.slice(0, 100)));
+  const where = r.road ? `${r.road.replace('國道', '國').replace('號', '')} ${r.dir === 'S' ? '南下' : '北上'} ${r.km ?? ''}K` : '目前位置';
+  showAlert({ title: '⚑ 已記下這裡', body: `${where}・回家在手機 App ⚙ 設定 →「回報紀錄」複製給開發者` });
+  speak('已記錄');
 }
 
 function toggleVoice() {
@@ -1317,6 +1359,13 @@ function renderMain() {
     const idx = xi0 >= 0 ? xi0 : nex.left ? 0 : Math.max(0, thr - 1);
     rec = { laneId: idx, diff: 0, exit: true, exitLane: xi0 >= 0 };
   }
+  // 車道級導航：分流路段（車道標了往平面／高架／快速）照導航路線標出要走的車道，第一次遇到時語音提醒
+  const lnav = !nex && sec.openRoad && !state.manual ? laneNavFor(view) : null;
+  if (lnav) {
+    rec = { laneId: lnav.idxs[Math.floor((lnav.idxs.length - 1) / 2)], diff: 0, laneNav: true, idxs: lnav.idxs, text: lnav.text };
+    const key = `${shRoad}|${shDir}|${prof?.seg?.from}`;
+    if (state.laneNavSaid !== key) { state.laneNavSaid = key; if (state.voice) speak(lnav.text); }
+  }
   const lanesAll = view.map((x) => x.v);
   const shState = kinds[kinds.length - 1] === 'S' ? (view[view.length - 1].closed ? 'closed' : 'open') : null;
   // 出口／匯入標誌與匝道：第一段連續的 X（出口）或 E（匯入）
@@ -1336,7 +1385,10 @@ function renderMain() {
   }
   // 模擬實景：在高架上／在高架橋下方的平面道路（自動跟隨時才知道在哪一層）
   const li = !state.manual ? state.levelInfo : null;
-  const scene = sec.openRoad && li ? { ...sec.scene, elevated: li.layer === 'elevated' || undefined, overhead: (li.layer === 'ground' && li.ambiguous) || undefined } : sec.scene;
+  const scene0 = sec.openRoad && li ? { ...sec.scene, elevated: li.layer === 'elevated' || undefined, overhead: (li.layer === 'ground' && li.ambiguous) || undefined } : sec.scene;
+  // 天氣：晴天有太陽、陰天灰雲、下雨有雨絲（依手機位置查的天氣）
+  const wx = sec.openRoad ? currentWeather() : null;
+  const scene = wx ? { ...scene0, weather: wx } : scene0;
   if (state.rendererPending) { /* 等雙圓動畫跑完 */ }
   else if (key !== state.rendererKey || !state.renderer) {
     state.renderer?.stop();
@@ -1347,11 +1399,14 @@ function renderMain() {
     // 下一個畫面再拿掉 off → 淡入
     requestAnimationFrame(() => requestAnimationFrame(() => { if (state.renderer) wrap.classList.remove('off'); }));
   } else { state.renderer.setScene(scene); state.renderer.setLanes(lanesAll, rec?.laneId ?? null); wrap.classList.remove('off'); }
+  // 事故／施工封閉的車道：畫成紅色封閉
+  if (state.renderer) state.renderer.setClosed(sec.openRoad && shRoad && !state.manual ? closedHere(shRoad, shDir, shKm, view) : []);
   updateBadge(!!state.loc);
 
   const recEl = $('#rec');
   if (!rec) { setCls(recEl, 'rec same'); setText(recEl, '此路段目前沒有車道資料'); }
   else if (rec.laneId == null) { setCls(recEl, 'rec same'); setText(recEl, `➖ ${rec.text}`); }
+  else if (rec.laneNav) { setCls(recEl, 'rec lane-nav'); setText(recEl, `🧭 ${rec.text}`); }
   else if (rec.exit) { setCls(recEl, 'rec exit'); setText(recEl, `⬇ ${fmtDist(nex.dist)}後下交流道・請靠${nex.left ? '內側' : '外側'}車道`); }
   else { setCls(recEl, `rec ${sec.noLaneChange ? 'warn' : ''}`); setText(recEl, `✅ 建議 ${laneName(rec.laneId, thr)}（+${rec.diff}）`); }
 
@@ -1369,6 +1424,7 @@ function renderMain() {
     if (g.k === 'M') {
       const lv = level(s0), isRec = recId === i;
       const nm = view[i].d ? (tiles > 4 ? DEST_SHORT[view[i].d] || view[i].d : DEST_NAME[view[i].d] || view[i].d) : ln(i);
+      if (rec?.laneNav && rec.idxs.includes(i)) return `<div class="lane nav-lane ${view[i].d ? `dest dest-${DEST_CLS[view[i].d] || 'x'}` : ''}" style="--c:${lv?.color || '#64748b'}"><div class="n">🧭 ${nm}</div><div class="s">${s0 ?? '–'}<small> 走這條</small></div></div>`;
       if (isRec && rec?.exit) return `<div class="lane rec-l my-exit" style="--c:${lv?.color || '#64748b'}"><div class="n">⬇ 靠這條下</div><div class="s">${s0 ?? '–'}<small> ${fmtDist(nex.dist)}</small></div></div>`;
       return `<div class="lane ${isRec ? 'rec-l' : ''} ${view[i].d ? `dest dest-${DEST_CLS[view[i].d] || 'x'}` : ''}" style="--c:${lv?.color || '#64748b'}"><div class="n">${isRec ? `⬆ ${nm}` : nm}</div><div class="s">${s0 ?? '–'}<small> ${isRec ? '建議' : lv?.label || ''}</small></div></div>`;
     }
@@ -1388,8 +1444,14 @@ function renderMain() {
   const L = (t, c = '') => ({ t, c });
   let led = null;
   const cb = !NOMAP && !state.manual ? state.cmsBest : null;
-  if (nex) {
+  const cam = !state.manual ? state.camAhead : null;
+  if (cam && !nex) {
+    const over = cam.lim && cam.kmh > cam.lim;
+    led = { tag: ['測速', '照相'], lines: [L(`${fmtDist(Math.max(50, Math.round(cam.dist / 50) * 50))}後 測速照相`, 'red'), L(cam.lim ? `限速 ${cam.lim}${over ? ' 請減速' : ''}` : '請注意車速', over ? 'red' : 'am')] };
+  } else if (nex) {
     led = { tag: ['下', '交流道'], lines: [L(`${fmtDist(nex.dist)}後 下交流道`, 'green'), L(`${nex.to ? `往${nex.to} ` : ''}請靠${nex.left ? '內側' : '外側'}車道`, 'am')] };
+  } else if (rec?.laneNav) {
+    led = { tag: ['導航'], lines: [L(rec.text, 'green')] };
   } else if (cb) {
     led = { tag: [cb.d < 0.15 ? '看板' : `前方`, cb.d < 0.15 ? '' : fmtAhead(cb.d), cb.d < 0.15 ? '' : '看板'].filter(Boolean), lines: cb.c.lines.slice(0, 3).map((t) => L(t, cmsColor(t))) };
   } else if (adv?.inZone || adv?.zone) {
@@ -1400,7 +1462,8 @@ function renderMain() {
   } else if (adv?.incident && (adv.incident.inside || adv.incident.dist <= 5)) {
     const { e, dist, inside } = adv.incident;
     const what = e.name || e.type || '事件';
-    led = { tag: [/施工/.test(what + e.type) ? '施工' : /事故|故障/.test(what + e.type) ? '事故' : '注意'], lines: [L(inside ? `目前在${what}路段` : `${fmtAhead(dist)}後 ${what}`, 'red'), L('請減速注意', 'am')] };
+    const bl = blockedText(e.blockage);
+    led = { tag: [/施工/.test(what + e.type) ? '施工' : /事故|故障/.test(what + e.type) ? '事故' : '注意'], lines: [L(inside ? `目前在${what}路段` : `${fmtAhead(dist)}後 ${what}`, 'red'), L(bl ? `${bl}封閉 請提早變換車道` : '請減速注意', 'am')] };
   } else if (adv?.slow && adv.slow.dist <= 3) {
     const sl = adv.slow;
     // 「內側降到 45・建議中線/外側」：最慢車道與速度差不多的好車道
@@ -1430,6 +1493,40 @@ function renderMain() {
 }
 
 // 導航路線往國 3（福爾摩沙高速公路）：汐止系統分岔處只顯示往國 3 的車道
+// ── 事故／施工封閉的車道（高公局 1968 事件的「阻斷車道代碼」）──
+// 代碼每一碼一個位置：第 1 碼內側路肩、中間依序是第 1、2、3…車道、最後一碼外側路肩；1＝封閉
+// （對應方式以高公局事件資料推定，設定頁「事件原始資料」可以對照現場確認）
+function blockedOf(code) {
+  if (!/^[01]{3,}$/.test(code || '')) return null;
+  const d = [...code].map(Number);
+  return { lanes: d.slice(1, -1).map((x, i) => (x ? i : -1)).filter((i) => i >= 0), outer: !!d[d.length - 1] };
+}
+function blockedText(code) {
+  const b = blockedOf(code);
+  if (!b) return '';
+  const parts = b.lanes.map((i) => `第${i + 1}車道`);
+  if (b.outer) parts.push('路肩');
+  return parts.join('、');
+}
+// 目前位置往前 800 公尺內封閉的車道 → 畫面上的車道索引
+function closedHere(road, dir, km, view) {
+  const tr = state.traffic;
+  if (!tr?.incidents?.length || !Number.isFinite(km)) return [];
+  const S = dir === 'S', mains = view.map((x, i) => (x.k === 'M' ? i : -1)).filter((i) => i >= 0);
+  const out = new Set();
+  for (const e of tr.incidents) {
+    if (e.ended || e.road !== road || e.group !== dir) continue;
+    const a = Math.min(e.fromKm, e.toKm ?? e.fromKm), b = Math.max(e.fromKm, e.toKm ?? e.fromKm);
+    const lo = S ? km - 0.2 : km - 0.8, hi = S ? km + 0.8 : km + 0.2;   // 封閉路段在前方 800 公尺內才畫（更遠的由看板先提醒）
+    if (b < lo || a > hi) continue;
+    const bl = blockedOf(e.blockage);
+    if (!bl) continue;
+    for (const i of bl.lanes) if (mains[i] != null) out.add(mains[i]);
+    if (bl.outer && view[view.length - 1]?.k === 'S') out.add(view.length - 1);
+  }
+  return [...out];
+}
+
 // 車道往哪裡（下排格子的名稱）
 const DEST_NAME = { 平面: '往平面國1', 高架: '往高架', 快速: '往64・65' };
 const DEST_SHORT = { 平面: '平面', 高架: '高架', 快速: '64・65' };
@@ -1457,6 +1554,28 @@ function navXiwuBranch() {
   if (/五股楊梅|五楊/.test(next)) return 'elev';
   if (/中山高速公路|國道1號|64|65|快速/.test(next)) return 'ground';
   return null;
+}
+
+// 導航接下來要去哪一層／哪條路 → 分流路段該走哪幾條車道
+// view：目前的車道（含 d＝往哪裡）；回傳 { idxs, text } 或 null
+const DEST_SAY = { 平面: '平面國1', 高架: '高架', 快速: '64、65快速道路' };
+function laneNavFor(view) {
+  if (!state.nav || state.navOff || !view.some((x) => x.d)) return null;
+  const st = state.nav.rt.steps, cur = state.navStep;
+  const i = cur ? st.indexOf(cur) : -1;
+  const next = st.slice(i + 1, i + 5).map((x) => x.name || '').join('｜');
+  let want = null;
+  if (/五股楊梅|汐止五股|高架/.test(next)) want = '高架';
+  else if (/台64|台65|64|65|快速/.test(next)) want = '快速';
+  else if (/中山高速公路/.test(next)) want = '平面';
+  if (!want) return null;
+  let idxs = view.map((x, j) => (x.k === 'M' && x.d === want ? j : -1)).filter((j) => j >= 0);
+  // 沒標的車道＝直行原本這條路（例如平面國 1 上，右 2 條往高架、其他是平面）
+  if (!idxs.length && want === '平面') idxs = view.map((x, j) => (x.k === 'M' && !x.d ? j : -1)).filter((j) => j >= 0);
+  const mains = view.filter((x) => x.k === 'M').length;
+  if (!idxs.length || idxs.length >= mains) return null;
+  const side = idxs[0] === 0 ? '左邊' : idxs[idxs.length - 1] >= mains - 1 ? '右邊' : '中間';
+  return { idxs, text: `往${DEST_SAY[want]}請走${side}${idxs.length > 1 ? ` ${idxs.length} 條` : '那條'}車道` };
 }
 
 function navToN3() {

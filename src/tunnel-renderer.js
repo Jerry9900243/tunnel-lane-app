@@ -172,9 +172,32 @@ export class TunnelRenderer {
     // 封閉車道紅色 ✕（浮在車子上方、閃爍）
     if (!this.opts.camera) this.drawLaneSignals(t);
 
+    // 下雨：雨絲＋路面反光
+    if (this.opts.openRoad && this.scene?.weather === 'rain') this.drawRain(t);
+
     // 近處車道速度標籤
     if (!this.opts.camera) this.drawLaneLabels();
     else this.drawCameraOverlay(t);
+  }
+
+  // 雨絲：斜斜往下的細線（位置隨時間移動），路面加一層淡淡的濕亮反光
+  drawRain(t) {
+    const { ctx, W, H } = this;
+    if (!this.rainDrops) {
+      this.rainDrops = Array.from({ length: 90 }, (_, i) => ({ x: (i * 97.13) % 1, y: (i * 53.71) % 1, l: 0.04 + ((i * 7) % 10) / 160, v: 0.9 + ((i * 13) % 10) / 20 }));
+    }
+    const g = ctx.createLinearGradient(0, this.hy, 0, H);
+    g.addColorStop(0, 'rgba(180,200,220,0.10)'); g.addColorStop(1, 'rgba(180,200,220,0.02)');
+    ctx.fillStyle = g; ctx.fillRect(0, this.hy, W, H - this.hy);
+    ctx.strokeStyle = this.night ? 'rgba(190,205,225,0.35)' : 'rgba(225,235,245,0.55)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    const tt = t / 1000;
+    for (const d of this.rainDrops) {
+      const y = ((d.y + tt * d.v) % 1) * H, x = ((d.x + tt * 0.08) % 1) * W, len = d.l * H;
+      ctx.moveTo(x, y); ctx.lineTo(x - len * 0.18, y + len);
+    }
+    ctx.stroke();
   }
 
   ensureStatic() {
@@ -434,11 +457,30 @@ export class TunnelRenderer {
     const S = this.roadStyle, night = this.night;
     const rnd = prng(S.seed);
     // 天空
+    // 天氣（sun 晴、cloud 陰、rain 雨；沒有天氣資料照舊）
+    const wx = this.scene?.weather || null;
     const sky = ctx.createLinearGradient(0, 0, 0, this.hy);
-    if (night) { sky.addColorStop(0, '#05070f'); sky.addColorStop(1, S.far === 'city' ? '#2a2a3a' : '#1b2338'); }
+    if (night) { sky.addColorStop(0, wx === 'rain' || wx === 'cloud' ? '#0b0d12' : '#05070f'); sky.addColorStop(1, S.far === 'city' ? '#2a2a3a' : '#1b2338'); }
+    else if (wx === 'rain') { sky.addColorStop(0, '#56616c'); sky.addColorStop(1, '#9aa4ad'); }
+    else if (wx === 'cloud') { sky.addColorStop(0, '#7f8b97'); sky.addColorStop(1, '#c4ccd3'); }
     else { sky.addColorStop(0, '#5b9bd5'); sky.addColorStop(1, S.far === 'coast' ? '#e3eef5' : '#cfe3f1'); }
     ctx.fillStyle = sky; ctx.fillRect(0, 0, W, this.hy + 1);
-    if (!night && S.far !== 'city') {
+    if (!night && wx === 'sun') {
+      // 太陽：外圈光暈
+      const sx = W * 0.16, sy = this.hy * 0.3, r = Math.max(10, H * 0.045);   // 左上（右上被時速圈擋住）
+      const g = ctx.createRadialGradient(sx, sy, r * 0.4, sx, sy, r * 4);
+      g.addColorStop(0, 'rgba(255,244,200,0.95)'); g.addColorStop(0.25, 'rgba(255,236,170,0.45)'); g.addColorStop(1, 'rgba(255,236,170,0)');
+      ctx.fillStyle = g; ctx.fillRect(sx - r * 4, sy - r * 4, r * 8, r * 8);
+      ctx.fillStyle = '#fff6d6'; ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI * 2); ctx.fill();
+    }
+    if (!night && (wx === 'cloud' || wx === 'rain')) {
+      // 陰天／雨天：一層層灰色雲
+      for (let k = 0; k < 9; k++) {
+        const cx = rnd() * W, cy = this.hy * (0.05 + rnd() * 0.55), w = W * (0.12 + rnd() * 0.16);
+        ctx.fillStyle = wx === 'rain' ? `rgba(70,78,88,${0.35 + rnd() * 0.3})` : `rgba(150,158,168,${0.35 + rnd() * 0.3})`;
+        for (let j = 0; j < 5; j++) { ctx.beginPath(); ctx.ellipse(cx + (j - 2) * w * 0.3, cy + (j % 2) * w * 0.05, w * 0.3, w * 0.12, 0, 0, Math.PI * 2); ctx.fill(); }
+      }
+    } else if (!night && S.far !== 'city') {
       // 幾朵雲
       ctx.fillStyle = 'rgba(255,255,255,0.75)';
       for (let k = 0; k < 4; k++) {

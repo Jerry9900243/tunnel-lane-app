@@ -218,6 +218,34 @@ export class LevelTracker {
     return { rise, grade: rise / dist, drop, dropGrade: dDist >= 80 ? drop / dDist : 0 };
   }
 
+  // ── 習慣：記住你在每個重疊路段（每 2 公里一格）通常走哪一層，分不出來時先猜這層 ──
+  // 存在手機（localStorage「layer-habit」）；同一格 10 分鐘內只算一次
+  habitKey(pair, dir, km) { return `${pair.key}|${dir}|${Math.floor(km / 2)}`; }
+  readHabit() { try { return JSON.parse(localStorage.getItem('layer-habit') || '{}') || {}; } catch { return {}; } }
+  learn(pair, dir, km, road) {
+    if (!Number.isFinite(km) || typeof localStorage === 'undefined') return;
+    const k = this.habitKey(pair, dir, km), now = Date.now();
+    this.learnAt ||= new Map();
+    if (now - (this.learnAt.get(k) || 0) < 10 * 60e3) return;
+    this.learnAt.set(k, now);
+    const h = this.readHabit(), e = h[k] || { g: 0, e: 0 };
+    if (road === pair.elevated) e.e++; else e.g++;
+    // 慢慢淡忘舊習慣（最多記 20 次）
+    if (e.g + e.e > 20) { e.g *= 0.9; e.e *= 0.9; }
+    h[k] = e;
+    try { localStorage.setItem('layer-habit', JSON.stringify(h)); } catch { /* ignore */ }
+  }
+  habit(pair, dir, km) {
+    if (!Number.isFinite(km) || typeof localStorage === 'undefined') return null;
+    const h = this.readHabit();
+    let g = 0, e = 0;
+    for (const d of [-1, 0, 1]) { const x = h[this.habitKey(pair, dir, km + d * 2)]; if (x) { g += x.g * (d ? 0.5 : 1); e += x.e * (d ? 0.5 : 1); } }
+    if (g + e < 2) return null;
+    if (e / (g + e) >= 0.7) return pair.elevated;
+    if (g / (g + e) >= 0.7) return pair.ground;
+    return null;
+  }
+
   setManual(pairKey, roadName) { this.state.set(pairKey, { road: roadName, src: 'manual', at: Date.now() }); }
 
   /** 回傳 { m, info }；info = { pair, ambiguous, layer, src } 或 null */
@@ -258,6 +286,7 @@ export class LevelTracker {
     if (!ambiguous) {
       // 兩層分得開：照 GPS；手動選擇也在這裡解除（已離開重疊段）
       this.state.set(pair.key, { road: m.road.name, src: 'geo', at: Date.now() });
+      this.learn(pair, m.dir, m.point?.km, m.road.name);
       this.spd = null;
       if (m.road.name === pair.ground) this.noteGroundRef();
       return { m, info: { pair, ambiguous: false, near, otherDist, layer: layerOf(m.road.name), src: 'geo' } };
@@ -289,10 +318,13 @@ export class LevelTracker {
     // 還沒有任何判斷：氣壓計（最近 90 秒爬升 12 公尺以上 → 高架）
     if (!choice) {
       const c = this.climb();
+      const hb = this.habit(pair, m.dir, m.point?.km);
       if (c && c.rise > 12 && c.grade > 0.04) { choice = pair.elevated; src = 'baro'; }
       else if (this.spd?.n >= 5) { choice = this.spd.road; src = 'speed'; }
+      else if (hb) { choice = hb; src = 'habit'; }   // 你平常在這裡走哪一層
       else { choice = m.road.name; src = 'nearest'; }
     }
+    if (src !== 'nearest' && src !== 'habit') this.learn(pair, m.dir, m.point?.km, choice);
     this.state.set(pair.key, { road: choice, src, at: Date.now() });
     const chosen = cand[choice] || m;
     return { m: chosen, info: { pair, ambiguous: true, near, otherDist, layer: choice === pair.elevated ? 'elevated' : 'ground', src } };

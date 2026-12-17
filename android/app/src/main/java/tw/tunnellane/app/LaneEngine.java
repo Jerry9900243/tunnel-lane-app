@@ -318,6 +318,10 @@ public class LaneEngine {
 
     // ── JS 介面 ──
     private class Bridge {
+        /** 提示音（叮咚）＋接著唸一句（例如測速照相提醒） */
+        @JavascriptInterface
+        public void chimeSay(String text) { chimeThenSay(false, text == null || text.isEmpty() ? null : text); }
+
         /** 手機電量（0～100；讀不到回 -1），給車機儀表右下顯示 */
         @JavascriptInterface
         public int battery() {

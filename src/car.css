@@ -417,3 +417,12 @@ body:not(.nomap) .cms-sign { display:none; }
 .tt-row .tt-n { flex:1; color:#cbd5e1; font-weight:700; }
 .tt-row b { color:#fff; font-size:1.15em; }
 .tt-row small { color:var(--c); font-weight:700; min-width:4.5em; text-align:right; }
+/* 車道級導航 */
+.rec.lane-nav { background:#0c2d5a; color:#dbeafe; border-color:#3b82f6; font-weight:800; }
+.lane.nav-lane { outline:3px solid #60a5fa; outline-offset:-3px; animation: navLane 1.2s ease-in-out infinite; }
+.lane.nav-lane .n { color:#bfdbfe !important; font-weight:900; }
+@keyframes navLane { 50% { outline-color:#dbeafe; } }
+
+/* ⚑ 回報按鈕：比分頁按鈕窄 */
+.tabs button.report { flex:0 0 auto; width:48px; font-size:20px; color:#fca5a5; }
+.tabs button.voice { flex:0 0 auto; width:56px; }

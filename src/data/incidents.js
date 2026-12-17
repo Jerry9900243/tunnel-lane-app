@@ -1,6 +1,6 @@
 // 高公局 1968 即時路況事件（每分鐘更新）：事故、施工、散落物、故障車…
 // 只拿來做「前方事件提醒」與「事件原始資料」清單；阻斷車道代碼（inc_blockage）的每一碼代表哪個車道
-// 尚未確認，所以先不畫到車道上（避免畫錯車道）。
+// 以「第 1 碼內側路肩、中間依序第 1、2…車道、最後一碼外側路肩」推定，畫在車道動畫上（設定頁的事件原始資料可以對照確認）。
 import { XMLParser } from 'fast-xml-parser';
 import { Capacitor } from '@capacitor/core';
 
@@ -83,6 +83,7 @@ export async function getIncidents({ force = false } = {}) {
 export function demoIncidents() {
   return [
     { id: 'demo-1', type: '交通事故', name: '事故', road: '國道5號', dirId: '3', dir: 'S', dirLabel: '南向', group: 'S', fromKm: 12.3, toKm: 12.3, location: '', interchange: '', blockage: '01000000', blockageRaw: '01000000', severity: '1', time: '', stepTime: '', ended: false, demo: true },
+    { id: 'demo-3', type: '施工維護', name: '施工', road: '國道1號', dirId: '3', dir: 'S', dirLabel: '南向', group: 'S', fromKm: 16.0, toKm: 16.4, location: '', interchange: '', blockage: '00100000', blockageRaw: '00100000', severity: '2', time: '', stepTime: '', ended: false, demo: true },
     { id: 'demo-2', type: '施工維護', name: '施工', road: '國道3號', dirId: '3', dir: 'S', dirLabel: '南向', group: 'S', fromKm: 62.3, toKm: 63.7, location: '', interchange: '', blockage: '00000001', blockageRaw: '00000001', severity: '2', time: '', stepTime: '', ended: false, demo: true },
   ];
 }

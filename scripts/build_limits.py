@@ -6,6 +6,7 @@
 輸出：
   <out>/index.json        版本、格子大小、有資料的格子清單
   <out>/<y>_<x>.json      每 0.1 度一格：有標限速的道路（格式跟 App 的 speedlimit.js 一樣）
+  <out>/cameras.json      固定測速照相（highway=speed_camera）：位置、限速、拍攝方向
 標準輸出：涵蓋率報告（Markdown，給 GitHub 工作摘要）
 
 用法：python build_limits.py taiwan-latest.osm.pbf public/limits
@@ -36,6 +37,21 @@ def parse_limit(v):
     if m.group(2):
         n = round(n * 1.609)
     return n if 10 <= n <= 130 else None
+
+
+CARDINAL = {'N': 0, 'NNE': 22, 'NE': 45, 'ENE': 67, 'E': 90, 'ESE': 112, 'SE': 135, 'SSE': 157, 'S': 180, 'SSW': 202, 'SW': 225, 'WSW': 247, 'W': 270, 'WNW': 292, 'NW': 315, 'NNW': 337}
+
+
+def parse_dir(v):
+    if not v:
+        return None
+    v = str(v).strip().upper()
+    if v in CARDINAL:
+        return CARDINAL[v]
+    try:
+        return round(float(v)) % 360
+    except ValueError:
+        return None
 
 
 def dist_m(a, b):
@@ -78,6 +94,20 @@ class H(osmium.SimpleHandler):
         self.tagged = defaultdict(float)  # 有標限速的長度
         self.count = defaultdict(int)
         self.count_tagged = defaultdict(int)
+        self.cameras = []
+
+    def node(self, n):
+        # 固定測速照相：位置、限速（maxspeed）、拍攝方向（direction：角度或 N/NE…）
+        if n.tags.get('highway') != 'speed_camera' or not n.location.valid():
+            return
+        rec = {'lat': round(n.location.lat, 6), 'lon': round(n.location.lon, 6)}
+        lim = parse_limit(n.tags.get('maxspeed'))
+        if lim:
+            rec['lim'] = lim
+        d = parse_dir(n.tags.get('direction') or n.tags.get('camera:direction'))
+        if d is not None:
+            rec['d'] = d
+        self.cameras.append(rec)
 
     def way(self, w):
         hw = w.tags.get('highway')
@@ -138,13 +168,16 @@ def main():
         with open(os.path.join(out, f'{k}.json'), 'w') as fh:
             fh.write(data)
     stamp = os.environ.get('OSM_DATE', '')
+    with open(os.path.join(out, 'cameras.json'), 'w') as fh:
+        json.dump({'date': stamp, 'source': '© OpenStreetMap 貢獻者（ODbL）', 'cameras': h.cameras}, fh, ensure_ascii=False, separators=(',', ':'))
     with open(os.path.join(out, 'index.json'), 'w') as fh:
-        json.dump({'v': 1, 'date': stamp, 'cell': CELL, 'cells': sorted(cells), 'ways': len(h.ways),
+        json.dump({'v': 1, 'date': stamp, 'cell': CELL, 'cells': sorted(c for c in cells), 'ways': len(h.ways),
                    'source': '© OpenStreetMap 貢獻者（ODbL）'}, fh, ensure_ascii=False)
 
     # ── 涵蓋率報告 ──
     print('## 開放街圖台灣道路限速涵蓋率\n')
     print(f'資料日期：{stamp or "（未知）"}　有限速的道路：{len(h.ways):,} 條　格子：{len(cells)} 個　檔案總大小：{size / 1e6:.1f} MB\n')
+    print(f'固定測速照相：{len(h.cameras):,} 支（有標限速 {sum(1 for c in h.cameras if "lim" in c):,}、有標方向 {sum(1 for c in h.cameras if "d" in c):,}）\n')
     print('| 道路種類 | 有標限速的長度 | 總長度 | 涵蓋率（長度） | 條數（有／全部） |')
     print('|---|---:|---:|---:|---:|')
     for c in ROAD:
