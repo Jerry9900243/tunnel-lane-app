@@ -12,7 +12,7 @@ import { matchRoad, matchOnRoad, aheadAdvice, Notifier, looksDriving, distKm, Ro
 import { sectionLimit } from './data/freeway.js';
 import { shoulderAt, shoulderAsLane } from './data/shoulders.js';
 import { laneProfileAt } from './data/laneprofile.js';
-import { fetchRoute, Navigator, getPlaces, PLACE_NAMES, saveActive, loadActive, fmtDist, navRoadFor } from './nav.js';
+import { fetchRoute, fetchRoutes, liveEstimate, mainRoadName, Navigator, getPlaces, PLACE_NAMES, saveActive, loadActive, fmtDist, navRoadFor } from './nav.js';
 import { openNavSearch, takeNavRequest, getRecent, requestNav } from './navsearch.js';
 import { TripRecorder } from './trips.js';
 import { SpeedLimits } from './speedlimit.js';
@@ -1046,7 +1046,7 @@ async function startNav(key, { resume = false } = {}) {
   state.navBusy = true; renderNavStart();
   if (!resume) speak(`規劃到${name}的路線`);
   try {
-    const rt = await fetchRoute({ lat: state.loc.lat, lon: state.loc.lon }, dest);
+    const { rt, note } = await pickRoute({ lat: state.loc.lat, lon: state.loc.lon }, dest);
     state.nav = new Navigator(rt, dest, key);
     state.navName = name;
     state.navLast = null;
@@ -1055,12 +1055,30 @@ async function startNav(key, { resume = false } = {}) {
     drawRoute();
     setFollow(true);
     const min = Math.max(1, Math.round(rt.duration / 60));
-    speak(`${resume ? '繼續' : '開始'}導航到${name}，全程約 ${fmtDist(rt.total)}，大約 ${min} 分鐘`);
+    speak(`${resume ? '繼續' : '開始'}導航到${name}，全程約 ${fmtDist(rt.total)}，大約 ${min} 分鐘${note ? `。${note}` : ''}`);
     navTick(state.loc);
   } catch (e) {
     showAlert({ title: '路線規劃失敗', body: `${e.message || e}（請確認網路）` });
     speak('路線規劃失敗');
   } finally { state.navBusy = false; renderNavStart(); }
+}
+
+// 聰明選路：拿幾條路線，用國道／快速公路的即時車速重新估時間，選最快的
+// 回傳 { rt, note }；note＝跟另一條比快多少（差 2 分鐘以上才說）
+async function pickRoute(from, to) {
+  let list;
+  try { list = await fetchRoutes(from, to); } catch { list = [await fetchRoute(from, to)]; }
+  const roads = state.traffic?.roads;
+  for (const r of list) { liveEstimate(r, roads); r.duration = r.liveDur || r.duration; }
+  const sorted = [...list].sort((a, b) => a.duration - b.duration);
+  const best = sorted[0];
+  let note = '';
+  if (sorted.length > 1) {
+    const second = sorted[1], save = Math.round((second.duration - best.duration) / 60);
+    const nb = mainRoadName(best), ns = mainRoadName(second);
+    if (save >= 2 && nb && nb !== ns) note = `依目前路況走${nb}，比走${ns}快約 ${save} 分鐘`;
+  }
+  return { rt: best, note };
 }
 
 function stopNav() {
@@ -1088,7 +1106,7 @@ async function navTick(loc) {
     state.navBusy = true;
     renderNavBar({ ...r, rerouting: true });
     try {
-      const rt = await fetchRoute({ lat: loc.lat, lon: loc.lon }, nav.dest);
+      const { rt } = await pickRoute({ lat: loc.lat, lon: loc.lon }, nav.dest);
       if (state.nav === nav) { state.nav = new Navigator(rt, nav.dest, nav.destKey); drawRoute(); speak('已重新規劃路線'); }
     } catch { /* 下次再試 */ } finally { state.navBusy = false; }
     return;
