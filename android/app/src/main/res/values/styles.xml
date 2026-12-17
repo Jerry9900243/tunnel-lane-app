@@ -16,7 +16,13 @@
     </style>
 
 
+    <!-- 啟動畫面：純黑、不顯示原本的 Logo，直接接開機動畫 -->
     <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
-        <item name="android:background">@drawable/splash</item>
+        <item name="android:background">#02040a</item>
+        <item name="android:windowBackground">#02040a</item>
+        <item name="windowSplashScreenBackground">#02040a</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_blank</item>
+        <item name="windowSplashScreenAnimationDuration">0</item>
+        <item name="postSplashScreenTheme">@style/AppTheme.NoActionBar</item>
     </style>
 </resources>

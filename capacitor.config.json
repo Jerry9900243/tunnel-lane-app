@@ -17,5 +17,6 @@
       "smallIcon": "ic_stat_lane",
       "iconColor": "#22c55e"
     }
-  }
+  },
+  "backgroundColor": "#02040a"
 }
