@@ -1476,7 +1476,10 @@ function setGaugeTarget(kmh, jump, sampleT) {
 }
 function gaugeTarget(t) {
   if (gauge.v <= 0.5) return 0;
-  const ahead = Math.min((t - gauge.at) / 1000 + GAUGE_LEAD, GAUGE_AHEAD);   // 最多往前推 GAUGE_AHEAD 秒
+  const age = (t - gauge.at) / 1000;
+  // 最多往前推 GAUGE_AHEAD 秒；超過 1.2 秒沒有新車速（車子沒再送）就不再相信趨勢，0.8 秒內退回最後一筆
+  const fade = age <= 1.2 ? 1 : Math.max(0, 1 - (age - 1.2) / 0.8);
+  const ahead = Math.min(age + GAUGE_LEAD, GAUGE_AHEAD) * fade;
   return Math.max(0, gauge.v + gauge.slope * ahead);
 }
 function gaugeStep(t) {
@@ -1502,7 +1505,7 @@ function gaugeStep(t) {
   gauge.brk += (want - gauge.brk) * Math.min(1, dt * (want > gauge.brk ? 7 : 2.5));
   drawGauge();
   const age = (t - gauge.at) / 1000;
-  const moving = Math.abs(d) > 0.02 || gauge.brk > 0.005 || Math.abs(gauge.disp - gauge.shown) > 0.6 || (Math.abs(gauge.slope) > 0.3 && age < 2);
+  const moving = Math.abs(d) > 0.02 || gauge.brk > 0.005 || Math.abs(gauge.disp - gauge.shown) > 0.6 || (Math.abs(gauge.slope) > 0.3 && age < 2.2);
   if (moving && !document.hidden) gauge.raf = requestAnimationFrame(gaugeStep);
 }
 function drawGauge() {
