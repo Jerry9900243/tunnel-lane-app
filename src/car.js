@@ -656,7 +656,7 @@ function initUi() {
     state.compactKey = key;
     rs.setProperty('--il', `${ins.l}px`); rs.setProperty('--it', `${ins.t}px`); rs.setProperty('--ir', `${ins.r}px`); rs.setProperty('--ib', `${ins.b}px`);
     document.body.classList.toggle('compact', on);
-    requestAnimationFrame(() => { placeBadge(); state.clu?.layout(); state.renderer?.resize(); });
+    requestAnimationFrame(() => { const hd = document.querySelector('.hdr'); if (hd) rs.setProperty('--hh', `${hd.offsetHeight}px`); placeBadge(); state.clu?.layout(); state.renderer?.resize(); });
   };
   state.checkCompact = compact;
   compact();

@@ -435,4 +435,12 @@ body:not(.nomap) .cms-sign { display:none; }
 body.compact { --pw: calc(100vw - var(--il) - var(--ir)); }
 body.compact #map, body.compact .map-btns, body.compact .cms-sign, body.compact .strip, body.compact .nav-start { display:none !important; }
 body.compact .nav-bar, body.compact .alert, body.compact .cam-pop, body.compact .cam-view { left:calc(var(--il) + 8px) !important; right:calc(var(--ir) + 8px) !important; }
-body.compact .nav-bar { top:calc(var(--it) + 4px); }
+/* 分割畫面：導航列剛好蓋在左上「尚未行駛在國道」那一列（同樣大小），不擋到儀表 */
+body.compact .nav-bar { left:var(--il) !important; right:auto !important; width:var(--pw); top:var(--it); height:var(--hh, 58px); box-sizing:border-box;
+  border-radius:0; padding:3px 8px; gap:6px; align-items:center; background:#0e7a46; box-shadow:none; }
+body.compact .nav-bar.off-route { background:#9a3412; }
+body.compact .nb-ic { font-size:26px; }
+body.compact .nb-tx b { font-size:17px; }
+body.compact .nb-tx span { font-size:12px; }
+body.compact .nb-side { flex-direction:row; align-items:center; gap:5px; font-size:10px; line-height:1.15; }
+body.compact .nb-side button { height:28px; padding:0 7px; font-size:12px; }
