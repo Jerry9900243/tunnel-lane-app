@@ -602,6 +602,8 @@ function renderCarSpeedTest() {
   try {
     const r = JSON.parse(localStorage.getItem('car-speed-test') || 'null');
     if (r) el.textContent = `🚗 車輛車速測試（${r.at}）：${r.ok ? '✅ ' : '❌ '}${r.note}`;
+    const q = JSON.parse(localStorage.getItem('car-speed-src') || 'null');
+    if (q) el.textContent += `\n車速種類：${q.src === 'disp' ? '儀表顯示車速（跟儀表板一致）' : '原始車速（實際速度，通常比儀表板低一點）'}${q.hz ? `・車子每秒送約 ${q.hz} 次` : ''}（${q.at}）`;
   } catch { /* ignore */ }
 }
 

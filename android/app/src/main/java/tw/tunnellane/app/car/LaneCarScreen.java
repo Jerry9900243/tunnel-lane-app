@@ -317,8 +317,21 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
     private static final String CAR_SPEED_PERM = "com.google.android.gms.permission.CAR_SPEED";
     private CarInfo carInfo;
     private OnCarDataAvailableListener<Speed> speedListener;
-    private boolean carSpeedGot, carSpeedAsked;
-    private long carSpeedLastSent;
+    private boolean carSpeedGot, carSpeedAsked, carSpeedFlushQueued;
+    private long carSpeedLastSent, carSpeedRateAt;
+    private int carSpeedCount;
+    private float carSpeedHz;
+    private String carSpeedSrc = "";
+    private Float carSpeedPending;
+
+    private void flushCarSpeed() {
+        carSpeedFlushQueued = false;
+        Float v = carSpeedPending;
+        if (v == null) return;
+        carSpeedPending = null;
+        carSpeedLastSent = SystemClock.elapsedRealtime();
+        sendCarSpeed(v, 1, carSpeedSrc + "|" + String.format(java.util.Locale.US, "%.1f", carSpeedHz));
+    }
 
     private void startCarSpeed() {
         if (carInfo != null) return;
@@ -345,9 +358,21 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
                 long now = SystemClock.elapsedRealtime();
                 if (st == CarValue.STATUS_SUCCESS && val != null) {
                     carSpeedGot = true;
-                    if (now - carSpeedLastSent < 100) return; // 最多每秒 10 次（時速錶滑順）
+                    // 統計車子每秒送幾次（給手機 ⚙ 設定顯示）
+                    carSpeedCount++;
+                    if (carSpeedRateAt == 0) carSpeedRateAt = now;
+                    if (now - carSpeedRateAt >= 5000) { carSpeedHz = carSpeedCount * 1000f / (now - carSpeedRateAt); carSpeedCount = 0; carSpeedRateAt = now; }
+                    carSpeedSrc = v == disp ? "disp" : "raw";
+                    carSpeedPending = val;
+                    // 最多每秒 10 次；被擋下來的「最後一筆」0.1 秒後補送（之前直接丟掉 → 停下來時可能卡在舊數字）
+                    long wait = 100 - (now - carSpeedLastSent);
+                    if (wait > 0) {
+                        if (!carSpeedFlushQueued) { carSpeedFlushQueued = true; main.postDelayed(this::flushCarSpeed, wait); }
+                        return;
+                    }
                     carSpeedLastSent = now;
-                    sendCarSpeed(val, 1, "");
+                    carSpeedPending = null;
+                    sendCarSpeed(val, 1, carSpeedSrc + "|" + String.format(java.util.Locale.US, "%.1f", carSpeedHz));
                 } else if (now - carSpeedLastSent > 3000) {
                     carSpeedLastSent = now;
                     sendCarSpeed(-1f, st, st == CarValue.STATUS_UNIMPLEMENTED ? "這台車沒有提供車速" : st == CarValue.STATUS_UNAVAILABLE ? "車速暫時無法取得" : "車速狀態未知");

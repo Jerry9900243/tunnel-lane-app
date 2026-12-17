@@ -197,7 +197,15 @@ function diagHtml() {
 const CAR_SPD_MSG = { 2: '這台車沒有提供車速給 Android Auto', 3: '車速暫時無法取得', 0: '車速狀態未知', '-1': '車機的 Android Auto 版本太舊', '-2': '還沒允許「車輛資訊」權限（手機 App ⚙ 設定 → Android Auto → 按「允許」，再重新開車機畫面）', '-3': '讀取車速失敗', '-4': '車子沒有回應車速' };
 window.__carSpeed = (v, status, note) => {
   const ok = status === 1 && v >= 0;
-  if (ok) state.carSpd = { v, t: performance.now() };
+  if (ok) {
+    state.carSpd = { v, t: performance.now() };
+    // 車速來源（儀表顯示車速／原始車速）與更新頻率：每 10 秒記一次給手機 ⚙ 設定看
+    const [src, hz] = String(note || '').split('|');
+    if (src && performance.now() - (state.carSpdSrcAt || 0) > 10000) {
+      state.carSpdSrcAt = performance.now();
+      try { localStorage.setItem('car-speed-src', JSON.stringify({ src, hz: Number(hz) || 0, at: new Date().toLocaleString('zh-TW', { hour12: false }) })); } catch { /* ignore */ }
+    }
+  }
   const prev = state.carSpdStatus;
   state.carSpdStatus = ok ? 1 : status;
   // 測試結果：只在狀態改變時提示＋記錄（手機 App ⚙ 設定看得到）
