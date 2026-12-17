@@ -127,8 +127,9 @@ window.__car = {
   // 車機那邊（例如改用 Google 地圖導航）要求停止導航
   stopNav() { if (state.nav) stopNav(); },
   // 車機上未被系統按鈕遮住的區域（CSS px）
-  // 車機的系統按鈕會浮在地圖上方；版面不跟著縮（否則點一下畫面整個變小）
-  area() {},
+  // 平常：車機的系統按鈕會浮在地圖上方，版面不跟著縮（否則點一下畫面整個變小）
+  // 分割畫面（車機下方拼圖按鈕）：畫布大小不變，但只有左邊一塊看得到 → 改成只顯示左邊路況、撐滿看得到的那塊
+  area(l, t, r, b) { state.area = { l, t, r, b }; state.checkCompact?.(); },
   // 拖曳事件很密：累積起來，每一個畫面只移動一次地圖
   scroll(dx, dy) {
     if (!state.map && !state.gl) return;
@@ -642,7 +643,22 @@ function initUi() {
   setInterval(renderGpsWeak, 2000);
   if ($('#viewMain')) { state.clu = new Cluster($('#viewMain')); watchBattery((p) => state.clu.setBattery(p)); }
   // Android Auto 分割畫面（車機下方拼圖按鈕）：區塊變窄 → 只顯示左邊路況，不顯示地圖
-  const compact = () => { if (!N || NOMAP) return; const on = innerWidth < innerHeight * 1.5; if (document.body.classList.contains('compact') !== on) { document.body.classList.toggle('compact', on); requestAnimationFrame(() => { placeBadge(); state.clu?.layout(); state.renderer?.resize(); }); } };
+  const compact = () => {
+    if (!N || NOMAP) return;
+    const a = state.area || { l: 0, t: 0, r: 0, b: 0 };
+    const w = innerWidth - a.l - a.r, h = innerHeight - a.t - a.b;
+    const on = w < h * 1.5 || innerWidth < innerHeight * 1.5;
+    const rs = document.documentElement.style;
+    // 分割畫面：版面貼齊看得到的區域；一般畫面維持原本（不跟著系統按鈕縮）
+    const ins = on ? a : { l: 0, t: 0, r: 0, b: 0 };
+    const key = `${on}|${ins.l}|${ins.t}|${ins.r}|${ins.b}`;
+    if (state.compactKey === key) return;
+    state.compactKey = key;
+    rs.setProperty('--il', `${ins.l}px`); rs.setProperty('--it', `${ins.t}px`); rs.setProperty('--ir', `${ins.r}px`); rs.setProperty('--ib', `${ins.b}px`);
+    document.body.classList.toggle('compact', on);
+    requestAnimationFrame(() => { placeBadge(); state.clu?.layout(); state.renderer?.resize(); });
+  };
+  state.checkCompact = compact;
   compact();
   window.addEventListener('resize', () => { compact(); placeBadge(); state.clu?.layout(); });
   window.addEventListener('carrotate', () => { placeBadge(); state.clu?.layout(); state.renderer?.resize(); state.gl?.resize(); state.mapKey = ''; renderMap(); if (state.follow) followView(true); });
