@@ -570,7 +570,9 @@ function initUi() {
   // 「前方」連點 5 下 → YouTube
   document.querySelector('.tabs [data-tab=main]').addEventListener('click', () => { if (!N) tapMain(1); });
   $('#voiceBtn').addEventListener('click', toggleVoice);
-  $('#reportBtn')?.addEventListener('click', reportHere);
+  // ⚑ 回報只給 Android（開發者自己記錄用；iPhone 朋友不需要）
+  const rb = $('#reportBtn');
+  if (rb) { if (/Android/i.test(navigator.userAgent) || N) rb.addEventListener('click', reportHere); else rb.remove(); }
   $('#backAuto').addEventListener('click', () => { state.manual = null; setFollow(true); setTab('main'); });
   $('#followBtn').addEventListener('click', () => { setFollow(true); });
   $('#dirBtn').addEventListener('click', () => { state.dir = state.dir === 'S' ? 'N' : 'S'; $('#dirBtn').textContent = dirName(state.dir); renderMap(); renderPanel(); });

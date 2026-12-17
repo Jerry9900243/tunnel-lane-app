@@ -697,7 +697,9 @@ function initLaneLog() {
     setTimeout(() => { $('#laneLogCopy').textContent = '複製紀錄'; }, 2000);
   });
   $('#laneLogClear').addEventListener('click', () => { localStorage.removeItem('lane-log'); status(); });
-  // ⚑ 回報紀錄
+  // ⚑ 回報紀錄（只有 Android 有 ⚑ 按鈕，iPhone 不顯示這一區）
+  if (!/Android/i.test(navigator.userAgent)) $('#reportSec')?.remove();
+  if (!$('#reportSec')) return;
   const readRep = () => { try { return JSON.parse(localStorage.getItem('lane-reports') || '[]'); } catch { return []; } };
   const repStatus = () => { const n = readRep().length; $('#reportStatus').textContent = n ? `目前有 ${n} 筆回報（最新 ${readRep()[0].t}）` : '目前沒有回報'; };
   repStatus();
