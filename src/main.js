@@ -631,9 +631,9 @@ function renderTrips() {
 // ── 備份與還原：存成 JSON 檔，用手機的分享選單存到雲端（Google 雲端硬碟／iCloud／LINE…）──
 const BACKUP_KEYS = ['nav-places', 'nav-recent', 'trips', 'layer-habit', 'lane-log', 'drive-settings', 'car-voice', 'car-view', 'car-north', 'car-sharp'];
 async function backupSave() {
-  const data = { app: '國道即時車道', v: 1, at: new Date().toISOString(), items: {} };
+  const data = { app: 'Time Master', v: 1, at: new Date().toISOString(), items: {} };
   for (const k of BACKUP_KEYS) { const v = localStorage.getItem(k); if (v != null) data.items[k] = v; }
-  const name = `國道即時車道備份-${new Date().toISOString().slice(0, 10)}.json`;
+  const name = `TimeMaster備份-${new Date().toISOString().slice(0, 10)}.json`;
   const text = JSON.stringify(data);
   const file = new File([text], name, { type: 'application/json' });
   // Android／iOS App：先寫到 App 的暫存資料夾，再叫出系統分享選單（可以選 Google 雲端硬碟、LINE…）
@@ -662,7 +662,7 @@ async function backupSave() {
 function backupLoad(text) {
   let data;
   try { data = JSON.parse(text); } catch { $('#bkStatus').textContent = '❌ 不是正確的備份檔'; return; }
-  if (!data?.items || data.app !== '國道即時車道') { $('#bkStatus').textContent = '❌ 不是這個 App 的備份檔'; return; }
+  if (!data?.items || !['Time Master', '國道即時車道'].includes(data.app)) { $('#bkStatus').textContent = '❌ 不是這個 App 的備份檔'; return; }
   let n = 0;
   for (const [k, v] of Object.entries(data.items)) { if (BACKUP_KEYS.includes(k) && typeof v === 'string') { localStorage.setItem(k, v); n++; } }
   $('#bkStatus').textContent = `✅ 已還原 ${n} 項（備份時間 ${new Date(data.at).toLocaleString('zh-TW', { hour12: false })}）`;
