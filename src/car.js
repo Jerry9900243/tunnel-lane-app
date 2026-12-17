@@ -124,6 +124,8 @@ function setText(el, t) { if (el.textContent !== t) el.textContent = t; }
 
 // ── 給原生端呼叫的介面 ───────────────────────────────
 window.__car = {
+  // 車機那邊（例如改用 Google 地圖導航）要求停止導航
+  stopNav() { if (state.nav) stopNav(); },
   // 車機上未被系統按鈕遮住的區域（CSS px）
   // 車機的系統按鈕會浮在地圖上方；版面不跟著縮（否則點一下畫面整個變小）
   area() {},
@@ -639,7 +641,10 @@ function initUi() {
   else initNav();
   setInterval(renderGpsWeak, 2000);
   if ($('#viewMain')) { state.clu = new Cluster($('#viewMain')); watchBattery((p) => state.clu.setBattery(p)); }
-  window.addEventListener('resize', () => { placeBadge(); state.clu?.layout(); });
+  // Android Auto 分割畫面（車機下方拼圖按鈕）：區塊變窄 → 只顯示左邊路況，不顯示地圖
+  const compact = () => { if (!N || NOMAP) return; const on = innerWidth < innerHeight * 1.5; if (document.body.classList.contains('compact') !== on) { document.body.classList.toggle('compact', on); requestAnimationFrame(() => { placeBadge(); state.clu?.layout(); state.renderer?.resize(); }); } };
+  compact();
+  window.addEventListener('resize', () => { compact(); placeBadge(); state.clu?.layout(); });
   window.addEventListener('carrotate', () => { placeBadge(); state.clu?.layout(); state.renderer?.resize(); state.gl?.resize(); state.mapKey = ''; renderMap(); if (state.follow) followView(true); });
   renderNorth();
   renderVoice();
@@ -1182,6 +1187,7 @@ function renderNavVoice() {
 }
 
 function stopNav() {
+  try { N?.navTrip?.(JSON.stringify({ active: false })); } catch { /* ignore */ }
   state.navExit = null;
   state.nav = null; state.navResume = null; state.navStep = null; state.navOff = false;
   saveActive(null);
@@ -1226,6 +1232,11 @@ async function navTick(loc) {
   } else state.navExit = null;
   if (r.say) navSpeak(r.say);
   renderNavBar(r);
+  // 儀表板／抬頭顯示器：下一個動作、距離、剩餘距離與時間（Android Auto，車子支援才會顯示）
+  if (N?.navTrip && !r.off) {
+    const nx2 = r.next || {};
+    try { N.navTrip(JSON.stringify({ active: true, type: nx2.type || '', mod: nx2.mod || '', exit: nx2.exit || 0, dist: r.dist || 0, text: nx2.text || '', road: nx2.name || '', remain: r.remain || 0, remainDur: r.remainDur || 0, dest: state.navName || '目的地' })); } catch { /* ignore */ }
+  }
 }
 
 function renderNavBar(r) {

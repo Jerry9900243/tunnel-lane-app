@@ -430,3 +430,9 @@ body:not(.nomap) .cms-sign { display:none; }
 /* 導航語音開關 */
 .nv-btn { min-width:44px; }
 .nv-btn.off { background:#7f1d1d !important; color:#fecaca !important; }
+
+/* Android Auto 分割畫面：區塊窄時只顯示左邊（路況／儀表），地圖與地圖按鈕隱藏；導航列、提醒改蓋在左邊上方 */
+body.compact { --pw: calc(100vw - var(--il) - var(--ir)); }
+body.compact #map, body.compact .map-btns, body.compact .cms-sign, body.compact .strip, body.compact .nav-start { display:none !important; }
+body.compact .nav-bar, body.compact .alert, body.compact .cam-pop, body.compact .cam-view { left:calc(var(--il) + 8px) !important; right:calc(var(--ir) + 8px) !important; }
+body.compact .nav-bar { top:calc(var(--it) + 4px); }

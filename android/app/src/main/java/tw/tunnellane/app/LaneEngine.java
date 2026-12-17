@@ -85,6 +85,7 @@ public class LaneEngine {
     private volatile long speedAt;
     private Location prevLoc;
     private Runnable youtubeOpener;
+    private java.util.function.Consumer<String> navTripListener;
     private String locError = "";
     private final Runnable diagTick = new Runnable() {
         @Override public void run() {
@@ -145,6 +146,8 @@ public class LaneEngine {
 
     public WebView getView() { return web; }
     public void setYouTubeOpener(Runnable r) { youtubeOpener = r; }
+    /** 車機畫面：收到導航狀態（JSON）→ 送到儀表板／抬頭顯示器 */
+    public void setNavTripListener(java.util.function.Consumer<String> l) { navTripListener = l; }
 
     /** 目前車速 km/h；沒有資料（或超過 10 秒沒更新）回傳 -1 */
     public float speedKmh() {
@@ -422,6 +425,9 @@ public class LaneEngine {
 
         @JavascriptInterface
         public String mode() { return mode; }
+
+        @JavascriptInterface
+        public void navTrip(String json) { main.post(() -> { if (navTripListener != null && !destroyed) navTripListener.accept(json); }); }
 
         @JavascriptInterface
         public void openYouTube() { main.post(() -> { if (youtubeOpener != null && !destroyed) youtubeOpener.run(); }); }

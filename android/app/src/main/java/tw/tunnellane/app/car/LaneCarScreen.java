@@ -30,6 +30,15 @@ import androidx.car.app.model.ActionStrip;
 import androidx.car.app.model.CarIcon;
 import androidx.car.app.model.Template;
 import androidx.car.app.navigation.model.NavigationTemplate;
+import androidx.car.app.navigation.NavigationManager;
+import androidx.car.app.navigation.NavigationManagerCallback;
+import androidx.car.app.navigation.model.Destination;
+import androidx.car.app.navigation.model.Maneuver;
+import androidx.car.app.navigation.model.Step;
+import androidx.car.app.navigation.model.TravelEstimate;
+import androidx.car.app.navigation.model.Trip;
+import androidx.car.app.model.DateTimeWithZone;
+import androidx.car.app.model.Distance;
 import androidx.core.graphics.drawable.IconCompat;
 import androidx.lifecycle.DefaultLifecycleObserver;
 import androidx.lifecycle.LifecycleOwner;
@@ -207,6 +216,7 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
                 else release();
             });
             engine.setYouTubeOpener(this::showYouTube);
+            engine.setNavTripListener(this::onNavTrip);
             root = new FrameLayout(presentation.getContext());
             root.addView(engine.getView(), new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             presentation.setContentView(root);
@@ -544,6 +554,113 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
         } catch (Exception e) { Log.w(TAG, "車上加速度計／陀螺儀讀不到", e); }
     }
 
+    // ── 導航資訊送到儀表板／抬頭顯示器（車子支援的話，跟 Google 地圖一樣顯示轉彎箭頭與距離）──
+    private NavigationManager navManager;
+    private boolean navStarted;
+
+    private void onNavTrip(String json) {
+        try {
+            if (navManager == null) {
+                navManager = getCarContext().getCarService(NavigationManager.class);
+                navManager.setNavigationManagerCallback(new NavigationManagerCallback() {
+                    @Override public void onStopNavigation() {
+                        navStarted = false;
+                        if (engine != null) engine.eval("window.__car&&window.__car.stopNav&&window.__car.stopNav()");
+                    }
+                });
+            }
+            JSONObject o = new JSONObject(json);
+            if (!o.optBoolean("active")) {
+                if (navStarted) { navManager.navigationEnded(); navStarted = false; }
+                return;
+            }
+            if (!navStarted) { navManager.navigationStarted(); navStarted = true; }
+            String type = o.optString("type"), mod = o.optString("mod");
+            int mt = maneuverType(type, mod);
+            Maneuver.Builder mb = new Maneuver.Builder(mt).setIcon(new CarIcon.Builder(IconCompat.createWithBitmap(arrowBitmap(mt))).build());
+            if (mt == Maneuver.TYPE_ROUNDABOUT_ENTER_AND_EXIT_CCW) mb.setRoundaboutExitNumber(Math.max(1, o.optInt("exit", 1)));
+            Step.Builder sb = new Step.Builder(o.optString("text", "")).setManeuver(mb.build());
+            String road = o.optString("road", "");
+            if (!road.isEmpty()) sb.setRoad(road);
+            long now = System.currentTimeMillis();
+            double dist = o.optDouble("dist", 0), remain = o.optDouble("remain", 0);
+            long remainSec = Math.max(0, Math.round(o.optDouble("remainDur", 0)));
+            java.util.TimeZone tz = java.util.TimeZone.getDefault();
+            TravelEstimate stepEst = new TravelEstimate.Builder(dist(dist), DateTimeWithZone.create(now + remainSec * 1000, tz)).setRemainingTimeSeconds(remainSec).build();
+            TravelEstimate destEst = new TravelEstimate.Builder(dist(remain), DateTimeWithZone.create(now + remainSec * 1000, tz)).setRemainingTimeSeconds(remainSec).build();
+            Trip trip = new Trip.Builder()
+                    .addStep(sb.build(), stepEst)
+                    .addDestination(new Destination.Builder().setName(o.optString("dest", "目的地")).build(), destEst)
+                    .setLoading(false).build();
+            navManager.updateTrip(trip);
+        } catch (Exception e) { Log.w(TAG, "導航資訊送不到儀表板", e); }
+    }
+
+    private static Distance dist(double m) {
+        if (m >= 1000) return Distance.create(Math.round(m / 100) / 10.0, Distance.UNIT_KILOMETERS);
+        return Distance.create(Math.max(0, Math.round(m / 10) * 10), Distance.UNIT_METERS);
+    }
+
+    private static int maneuverType(String type, String mod) {
+        boolean left = mod.contains("left"), right = mod.contains("right");
+        switch (type) {
+            case "arrive": return Maneuver.TYPE_DESTINATION;
+            case "depart": return Maneuver.TYPE_DEPART;
+            case "off ramp": return left ? Maneuver.TYPE_OFF_RAMP_NORMAL_LEFT : Maneuver.TYPE_OFF_RAMP_NORMAL_RIGHT;
+            case "on ramp": return left ? Maneuver.TYPE_ON_RAMP_NORMAL_LEFT : Maneuver.TYPE_ON_RAMP_NORMAL_RIGHT;
+            case "fork": return left ? Maneuver.TYPE_FORK_LEFT : right ? Maneuver.TYPE_FORK_RIGHT : Maneuver.TYPE_STRAIGHT;
+            case "merge": return left ? Maneuver.TYPE_MERGE_LEFT : right ? Maneuver.TYPE_MERGE_RIGHT : Maneuver.TYPE_MERGE_SIDE_UNSPECIFIED;
+            case "roundabout": case "rotary": return Maneuver.TYPE_ROUNDABOUT_ENTER_AND_EXIT_CCW;
+            default:
+                if (mod.equals("uturn")) return Maneuver.TYPE_U_TURN_LEFT;
+                if (mod.equals("sharp left")) return Maneuver.TYPE_TURN_SHARP_LEFT;
+                if (mod.equals("sharp right")) return Maneuver.TYPE_TURN_SHARP_RIGHT;
+                if (mod.equals("slight left")) return Maneuver.TYPE_TURN_SLIGHT_LEFT;
+                if (mod.equals("slight right")) return Maneuver.TYPE_TURN_SLIGHT_RIGHT;
+                if (left) return Maneuver.TYPE_TURN_NORMAL_LEFT;
+                if (right) return Maneuver.TYPE_TURN_NORMAL_RIGHT;
+                return Maneuver.TYPE_STRAIGHT;
+        }
+    }
+
+    /** 轉彎箭頭圖示（白色，128×128）：直行、左右轉、微彎、迴轉、目的地 */
+    private static android.graphics.Bitmap arrowBitmap(int t) {
+        android.graphics.Bitmap b = android.graphics.Bitmap.createBitmap(128, 128, android.graphics.Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(b);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setColor(Color.WHITE); p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(14); p.setStrokeCap(Paint.Cap.ROUND); p.setStrokeJoin(Paint.Join.ROUND);
+        Paint f = new Paint(Paint.ANTI_ALIAS_FLAG); f.setColor(Color.WHITE); f.setStyle(Paint.Style.FILL);
+        android.graphics.Path path = new android.graphics.Path();
+        if (t == Maneuver.TYPE_DESTINATION) { c.drawCircle(64, 52, 26, p); path.moveTo(64, 78); path.lineTo(64, 118); c.drawPath(path, p); return b; }
+        float ang;   // 箭頭最後指的角度（0＝往上，負＝往左）
+        switch (t) {
+            case Maneuver.TYPE_TURN_NORMAL_LEFT: case Maneuver.TYPE_OFF_RAMP_NORMAL_LEFT: case Maneuver.TYPE_ON_RAMP_NORMAL_LEFT: ang = -90; break;
+            case Maneuver.TYPE_TURN_NORMAL_RIGHT: case Maneuver.TYPE_OFF_RAMP_NORMAL_RIGHT: case Maneuver.TYPE_ON_RAMP_NORMAL_RIGHT: ang = 90; break;
+            case Maneuver.TYPE_TURN_SLIGHT_LEFT: case Maneuver.TYPE_FORK_LEFT: case Maneuver.TYPE_MERGE_LEFT: ang = -45; break;
+            case Maneuver.TYPE_TURN_SLIGHT_RIGHT: case Maneuver.TYPE_FORK_RIGHT: case Maneuver.TYPE_MERGE_RIGHT: ang = 45; break;
+            case Maneuver.TYPE_TURN_SHARP_LEFT: ang = -135; break;
+            case Maneuver.TYPE_TURN_SHARP_RIGHT: ang = 135; break;
+            case Maneuver.TYPE_U_TURN_LEFT: ang = 180; break;
+            default: ang = 0;
+        }
+        if (ang == 180) {
+            path.moveTo(84, 118); path.lineTo(84, 50); path.arcTo(new android.graphics.RectF(44, 30, 84, 70), 0, -180, false); path.lineTo(44, 80);
+            c.drawPath(path, p);
+            android.graphics.Path h = new android.graphics.Path(); h.moveTo(24, 74); h.lineTo(64, 74); h.lineTo(44, 102); h.close(); c.drawPath(h, f);
+            return b;
+        }
+        // 從下方中間往上，到中心後轉向 ang
+        double r = Math.toRadians(ang);
+        float ex = (float) (64 + Math.sin(r) * 44), ey = (float) (60 - Math.cos(r) * 44);
+        path.moveTo(64, 120); path.lineTo(64, 60); path.lineTo(ex, ey);
+        c.drawPath(path, p);
+        float hx = (float) Math.sin(r), hy = (float) -Math.cos(r), px = -hy, py = hx;
+        android.graphics.Path h = new android.graphics.Path();
+        h.moveTo(ex + hx * 18, ey + hy * 18); h.lineTo(ex + px * 18, ey + py * 18); h.lineTo(ex - px * 18, ey - py * 18); h.close();
+        c.drawPath(h, f);
+        return b;
+    }
+
     private void sendInfoTest(JSONObject r) {
         if (engine == null) return;
         engine.eval("window.__carInfoTest&&window.__carInfoTest(" + r.toString() + ")");
@@ -582,6 +699,8 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
     }
 
     private void release() {
+        try { if (navManager != null && navStarted) navManager.navigationEnded(); } catch (Exception ignored) { }
+        navStarted = false;
         stopCarSpeed();
         boolean wasActive = engine != null;
         main.removeCallbacks(speedTick);
