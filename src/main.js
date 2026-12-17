@@ -33,6 +33,7 @@ const state = {
   openSpec: null, sectionRenderer: null, openCam: null, camRenderer: null, camSnapTimer: null,
 };
 
+import { openNavSearch, requestNav } from './navsearch.js';
 import { AHEAD_KM, level, laneName, esc, tunnelById, roadDirLabel, fmtKm, roadNum, tunnelDirLabel as tdl, getSection as sharedSection, mixWithMusic } from './shared.js';
 const tunnelDirLabel = (t, dir = state.dir) => tdl(t, dir);
 const getSection = (spec) => sharedSection(state.traffic, spec, state.dir);
@@ -691,6 +692,17 @@ function initSettings() {
   initIncidents();
   initLaneLog();
   initNavPlaces();
+  // 🧭 搜尋地址導航：選好地點 → 車機畫面（Android Auto／車載模式）接手導航
+  $('#navSearchBtn').addEventListener('click', () => openNavSearch({
+    near: state.pos && Date.now() - state.pos.t < 600_000 ? state.pos : null,
+    onPick: (p) => {
+      requestNav(p);
+      const t = document.createElement('div');
+      t.className = 'ns-done';
+      t.textContent = document.getElementById('carFrame') ? `🧭 開始導航到「${p.name}」` : `🧭 已送出「${p.name}」：開啟車載模式或連上 Android Auto 就會開始導航（10 分鐘內有效）`;
+      document.body.appendChild(t); setTimeout(() => t.remove(), 5000);
+    },
+  }));
   $('#settingsBtn').addEventListener('click', openSettings);
   $('#stShow').addEventListener('change', (e) => { $('#stSecret').type = e.target.checked ? 'text' : 'password'; });
   const read = () => ({ enabled: $('#stEnabled').checked, clientId: $('#stId').value.trim(), clientSecret: $('#stSecret').value.trim() });

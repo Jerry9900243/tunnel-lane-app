@@ -13,6 +13,7 @@ import { sectionLimit } from './data/freeway.js';
 import { shoulderAt, shoulderAsLane } from './data/shoulders.js';
 import { laneProfileAt } from './data/laneprofile.js';
 import { fetchRoute, Navigator, getPlaces, PLACE_NAMES, saveActive, loadActive, fmtDist, navRoadFor } from './nav.js';
+import { openNavSearch, takeNavRequest, getRecent, requestNav } from './navsearch.js';
 import { SpeedLimits } from './speedlimit.js';
 import { Cluster, outsideTemp, watchBattery } from './cluster.js';
 import { isHazard } from './data/incidents.js';
@@ -985,11 +986,27 @@ function initNav() {
   document.querySelectorAll('#navStart [data-go]').forEach((b) => b.addEventListener('click', () => startNav(b.dataset.go)));
   $('#navStop').addEventListener('click', () => { stopNav(); speak('已結束導航'); });
   // 手機 App 設定地點後（同一個 App 共用儲存空間）馬上出現按鈕
-  window.addEventListener('storage', (e) => { if (e.key === 'nav-places') renderNavStart(); });
+  window.addEventListener('storage', (e) => { if (e.key === 'nav-places' || e.key === 'nav-recent') renderNavStart(); if (e.key === 'nav-request') checkNavRequest(); });
   setInterval(renderNavStart, 15_000);
+  // 手機上搜尋地址按「導航」→ 這裡接手（每 2 秒看一次）
+  setInterval(checkNavRequest, 2000);
+  $('#navStart').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-recent],[data-search]');
+    if (!b) return;
+    if (b.dataset.search != null) openNavSearch({ near: state.loc, onPick: (p) => { requestNav(p); checkNavRequest(); } });
+    else { const p = getRecent()[+b.dataset.recent]; if (p) startNav(p); }
+  });
   // 車機重新連線（熄火再發動）：3 小時內的導航自動接著走
   state.navResume = loadActive();
   renderNavStart();
+}
+
+function checkNavRequest() {
+  if (state.navBusy || !state.loc) return;   // 還沒定位：先不拿，等定位好再開始
+  const d = takeNavRequest();
+  if (!d) return;
+  if (state.nav) stopNav();
+  startNav(d);
 }
 
 function renderNavStart() {
@@ -998,13 +1015,23 @@ function renderNavStart() {
   const pl = getPlaces();
   let any = false;
   el.querySelectorAll('[data-go]').forEach((b) => { const ok = !!pl[b.dataset.go]; b.hidden = !ok; any ||= ok; });
+  // 最近搜尋的 2 個地點；不是 Android Auto（手機車載模式）時多一顆「🔍 搜尋」可以直接打字
+  const rec = getRecent().slice(0, 2);
+  const html = rec.map((p, i) => `<button class="mbtn nav-recent" data-recent="${i}">📍 ${esc(p.name.length > 8 ? `${p.name.slice(0, 8)}…` : p.name)}</button>`).join('') + (!N ? '<button class="mbtn" data-search>🔍 搜尋</button>' : '');
+  let box = el.querySelector('.nav-more');
+  if (!box) { box = document.createElement('span'); box.className = 'nav-more'; el.appendChild(box); }
+  if (box.innerHTML !== html) box.innerHTML = html;
+  any ||= rec.length > 0 || !N;
   el.hidden = !any || !!state.nav || state.navBusy;
 }
 
+// key：'home'／'work'（設定的地點），或直接給地點 { lat, lon, name }（搜尋來的）
 async function startNav(key, { resume = false } = {}) {
-  const dest = getPlaces()[key];
+  const custom = typeof key === 'object' && key;
+  const dest = custom ? { lat: key.lat, lon: key.lon, name: key.name } : getPlaces()[key];
   if (!dest) return;
-  const name = PLACE_NAMES[key];
+  const name = custom ? key.name || '目的地' : PLACE_NAMES[key];
+  if (custom) key = 'custom';
   if (!state.loc) { showAlert({ title: '還沒定位到目前位置', body: '等 GPS 定位好再按一次' }); return; }
   if (state.navBusy) return;
   state.navBusy = true; renderNavStart();
@@ -1012,6 +1039,7 @@ async function startNav(key, { resume = false } = {}) {
   try {
     const rt = await fetchRoute({ lat: state.loc.lat, lon: state.loc.lon }, dest);
     state.nav = new Navigator(rt, dest, key);
+    state.navName = name;
     state.navLast = null;
     saveActive(state.nav);
     document.body.classList.add('nav-on');
@@ -1038,13 +1066,13 @@ function stopNav() {
 // 每筆定位：更新進度、唸轉彎提示、偏離路線就重新規劃
 async function navTick(loc) {
   if (!state.nav) {
-    if (state.navResume && !state.navBusy) { const k = state.navResume.destKey; state.navResume = null; startNav(k, { resume: true }); }
+    if (state.navResume && !state.navBusy) { const a = state.navResume; state.navResume = null; startNav(a.destKey === 'custom' ? a.dest : a.destKey, { resume: true }); }
     return;
   }
   const nav = state.nav;
   const r = nav.update(loc);
   state.navStep = r.cur || null; state.navOff = !!r.off;
-  if (r.arrived) { speak(`已抵達${PLACE_NAMES[nav.destKey]}`); stopNav(); return; }
+  if (r.arrived) { speak(`已抵達${state.navName || PLACE_NAMES[nav.destKey] || '目的地'}`); stopNav(); return; }
   if (r.off && !state.navBusy && Date.now() - (state.navRerouteAt || 0) > 15_000) {
     state.navRerouteAt = Date.now();
     state.navBusy = true;

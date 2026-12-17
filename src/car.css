@@ -403,3 +403,5 @@ body:not(.nomap) .cms-sign { display:none; }
 .lane.dest-g .n { color:#fde68a; }
 .lane.dest-e .n { color:#93c5fd; }
 .lane.dest-k .n { color:#86efac; }
+.nav-more { display:contents; }
+.nav-recent { max-width: 11em; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }

@@ -1,0 +1,14 @@
+/* 搜尋地址導航（手機頁與車機畫面共用） */
+.ns-ov { position: fixed; inset: 0; z-index: 3000; background: #000a; display: flex; align-items: flex-start; justify-content: center; padding: calc(var(--safe-top, 0px) + 12px) 10px 10px; }
+.ns-box { width: min(560px, 100%); max-height: calc(100dvh - 40px); display: flex; flex-direction: column; background: #0f172a; border: 1px solid #334155; border-radius: 14px; overflow: hidden; color: #e2e8f0; font-family: system-ui, sans-serif; }
+.ns-head { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px; border-bottom: 1px solid #1e293b; font-size: 17px; }
+.ns-x { width: 44px; height: 44px; border: 0; background: #1e293b; color: #e2e8f0; border-radius: 10px; font-size: 18px; }
+.ns-form { display: flex; gap: 8px; padding: 10px 12px; }
+.ns-in { flex: 1; min-width: 0; font-size: 17px; padding: 10px 12px; border-radius: 10px; border: 1px solid #475569; background: #020617; color: #fff; }
+.ns-go { padding: 0 16px; border: 0; border-radius: 10px; background: #2563eb; color: #fff; font-size: 16px; font-weight: 800; }
+.ns-list { overflow-y: auto; padding: 0 8px 10px; }
+.ns-sub { color: #94a3b8; font-size: 13px; padding: 8px 6px; }
+.ns-item { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; text-align: left; padding: 10px; margin: 2px 0; border: 0; border-radius: 10px; background: #1e293b; color: #f1f5f9; font-size: 16px; }
+.ns-item span { color: #94a3b8; font-size: 13px; }
+.ns-item:active { background: #334155; }
+.ns-done { position: fixed; z-index: 3100; left: 50%; top: calc(var(--safe-top, 0px) + 70px); transform: translateX(-50%); background: #065f46; color: #ecfdf5; padding: 10px 16px; border-radius: 12px; font-weight: 700; box-shadow: 0 4px 14px #0009; max-width: 92vw; }

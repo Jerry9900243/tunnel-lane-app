@@ -163,3 +163,6 @@ video { width: 100%; height: 100%; object-fit: cover; display: block; }
 .car-info-test { margin:6px 0; }
 .ci-row { display:flex; justify-content:space-between; gap:10px; padding:5px 2px; border-bottom:1px solid #1e293b; font-size:14px; }
 .ci-row .ok { color:#4ade80; text-align:right; } .ci-row .no { color:#94a3b8; text-align:right; }
+
+/* ── 搜尋地址導航 ── */
+.navsearch-btn { position: absolute; right: 112px; top: calc(var(--safe-top) + 10px); padding: 4px 10px; font-size: 20px; line-height: 1.2; font-weight: 800; background: #0f766e; border-color: #14b8a6; color: #fff; }
