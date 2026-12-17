@@ -589,7 +589,7 @@ function initNavPlaces() {
 }
 
 // 車道數／限速行車紀錄（車機畫面或背景語音記錄，存在同一個 App 的 localStorage）
-const CAR_INFO_NAMES = { speed: '車速', model: '車型', compass: '指南針', car_gps: '車子的 GPS', api: '車機版本', error: '錯誤' };
+const CAR_INFO_NAMES = { speed: '車速', model: '車型', compass: '指南針', car_gps: '車子的 GPS', accel: '車上加速度計', gyro: '車上陀螺儀', dark: '日夜模式', api: '車機版本', error: '錯誤' };
 function renderCarSpeedTest() {
   const box = $('#carInfoTest');
   if (box) {
@@ -741,6 +741,8 @@ function openCarMode() {
     poll(); state.driveSvcPoll = setInterval(poll, 15_000);
     startTracking({ fine: true });
   } else {
+    // iPhone：動作感測（煞車力道、隧道推算用）要在點擊當下取得允許
+    try { if (typeof DeviceMotionEvent?.requestPermission === 'function') DeviceMotionEvent.requestPermission().catch(() => {}); } catch { /* ignore */ }
     webSpeak('車載模式已啟動');
     keepAwake();
     window.__speak = webSpeak;

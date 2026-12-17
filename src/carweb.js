@@ -93,6 +93,7 @@ export function initWebCarMode(o) {
   ov.addEventListener('click', async () => {
     ov.hidden = true;
     // 在點擊當下唸一句，iPhone 之後的語音提醒才會出聲
+    try { if (typeof DeviceMotionEvent?.requestPermission === 'function') DeviceMotionEvent.requestPermission().catch(() => {}); } catch { /* ignore */ }
     o.speak('車載模式已啟動');
     await keepAwake();
     o.onStart();

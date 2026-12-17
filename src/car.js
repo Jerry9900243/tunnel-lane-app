@@ -233,12 +233,51 @@ window.__carInfoTest = (r) => {
     const items = { ...r };
     localStorage.setItem('car-info-test', JSON.stringify({ at: new Date().toLocaleString('zh-TW', { hour12: false }), items }));
     const okN = Object.values(items).filter((v) => String(v).startsWith('✓')).length;
-    if (JSON.stringify(prev?.items && Object.keys(prev.items).sort().map((k) => String(prev.items[k]).slice(0, 1))) !== JSON.stringify(Object.keys(items).sort().map((k) => String(items[k]).slice(0, 1)))) {
-      showAlert({ title: '🚗 車輛資訊測試完成', body: `這台車提供 ${okN} 項資料，詳細結果在手機 App ⚙ 設定 → Android Auto` });
-    }
+    // 背景測試：不在車機畫面提示，結果只存起來（手機 ⚙ 設定 → Android Auto 看得到）
+    void prev; void okN;
   } catch { /* ignore */ }
 };
 const carSpeedFresh = () => state.carSpd && performance.now() - state.carSpd.t < 2500;
+
+// ── 加速度（煞車力道用）：車上的加速度計優先，沒有就用手機的 ──
+// 取「水平方向」的加速度大小（去掉重力），再平滑；只在減速時當成煞車力道
+const motion = { m: 0, at: 0, src: '', g: null };
+function noteAccel(h, src) {
+  const now = performance.now();
+  // 車上的資料進來後，手機的就不用了
+  if (src === 'phone' && motion.src === 'car' && now - motion.at < 1500) return;
+  motion.m += (h - motion.m) * 0.35;
+  motion.at = now; motion.src = src;
+}
+window.__carAccel = (x, y, z) => { void z; noteAccel(Math.hypot(x, y), 'car'); };
+window.addEventListener('devicemotion', (e) => {
+  const ig = e.accelerationIncludingGravity;
+  if (!ig || ig.x == null) return;
+  // 重力方向：含重力的加速度做低通
+  const g = motion.g || (motion.g = { x: ig.x, y: ig.y, z: ig.z });
+  g.x += (ig.x - g.x) * 0.05; g.y += (ig.y - g.y) * 0.05; g.z += (ig.z - g.z) * 0.05;
+  const lin = e.acceleration && e.acceleration.x != null ? e.acceleration : { x: ig.x - g.x, y: ig.y - g.y, z: ig.z - g.z };
+  const gn = Math.hypot(g.x, g.y, g.z) || 1, ux = g.x / gn, uy = g.y / gn, uz = g.z / gn;
+  const along = lin.x * ux + lin.y * uy + lin.z * uz;
+  const hx = lin.x - along * ux, hy = lin.y - along * uy, hz = lin.z - along * uz;
+  noteAccel(Math.hypot(hx, hy, hz), 'phone');
+});
+const motionFresh = () => performance.now() - motion.at < 1000;
+
+// ── 轉彎角速度（隧道推算用）：車上的陀螺儀優先，沒有就用手機的；只取繞「垂直軸」的轉動（度／秒）──
+const yaw = { r: 0, at: 0, src: '' };
+window.__carGyro = (x, y, z) => { void x; void y; yaw.r = (z * 180) / Math.PI; yaw.at = performance.now(); yaw.src = 'car'; };
+window.addEventListener('deviceorientation', () => {}); // 讓部分瀏覽器開始送感測器資料
+window.addEventListener('devicemotion', (e) => {
+  const rr = e.rotationRate;
+  if (!rr || rr.alpha == null || (yaw.src === 'car' && performance.now() - yaw.at < 1500)) return;
+  const g = motion.g;
+  if (!g) return;
+  // 手機的角速度（度／秒，alpha=z、beta=x、gamma=y）投影到重力方向＝車子左右轉
+  const gn = Math.hypot(g.x, g.y, g.z) || 1;
+  yaw.r = (rr.beta * g.x + rr.gamma * g.y + rr.alpha * g.z) / gn;
+  yaw.at = performance.now(); yaw.src = 'phone';
+});
 
 // ── 初始化 ─────────────────────────────────────────
 async function init() {
@@ -680,9 +719,19 @@ function drTick() {
   const heading = b && (b[0] !== a[0] || b[1] !== a[1])
     ? (Math.atan2(Math.sin((b[1] - a[1]) * R) * Math.cos(b[0] * R), Math.cos(a[0] * R) * Math.sin(b[0] * R) - Math.sin(a[0] * R) * Math.cos(b[0] * R) * Math.cos((b[1] - a[1]) * R)) / R + 360) % 360
     : state.loc?.heading ?? null;
+  // 陀螺儀：累計車子實際轉了幾度，跟道路本身彎的角度比；差 50° 以上持續 3 秒＝已經離開主線（下匝道）→ 停止推算
+  if (performance.now() - yaw.at < 1000 && heading != null) {
+    if (DR.h0 == null) { DR.h0 = heading; DR.turn = 0; DR.off = 0; }
+    DR.turn += yaw.r * dt;
+    const roadTurn = ((heading - DR.h0 + 540) % 360) - 180;
+    // 手機轉向的正負不一定跟道路角度相同：兩種方向都比，取比較接近的
+    const diff = Math.min(Math.abs(DR.turn - roadTurn), Math.abs(-DR.turn - roadTurn));
+    DR.off = diff > 50 && state.carSpd.v > 5 ? DR.off + dt : 0;
+    if (DR.off >= 3) { stopDr(); return; }
+  }
   applyLocation({ lat: a[0], lon: a[1], speed: state.carSpd.v, heading, acc: 10, t: now, dr: true });
 }
-function stopDr() { DR.on = false; renderGpsWeak(); }
+function stopDr() { DR.on = false; DR.h0 = null; renderGpsWeak(); }
 
 function renderSharp() { const b = $('#sharpBtn'); if (b) b.textContent = state.gl ? (state.sharp ? 'Aa 標準字' : 'Aa 大字') : state.sharp ? '🔍 清晰' : '🔍 大字'; }
 
@@ -1737,12 +1786,13 @@ function gaugeStep(t) {
   else if (gauge.shown > gauge.disp + 0.6) gauge.disp += 1;
   else if (gauge.shown < gauge.disp - 0.6) gauge.disp -= 1;
   // 煞車力道：減速度 0～4.5 m/s² 對應 0～滿；放開後慢慢退
-  const dec = Math.max(0, -gauge.slope) / 3.6;
+  // 有加速度感測器：減速中就用感測器量到的加速度（踩下去馬上反應）；沒有就用車速變化推算
+  const dec = motionFresh() && gauge.slope < -0.3 ? motion.m : Math.max(0, -gauge.slope) / 3.6;
   const want = gauge.v < 1 ? 0 : Math.min(1, Math.max(0, (dec - 0.4) / 4.1));
   gauge.brk += (want - gauge.brk) * Math.min(1, dt * (want > gauge.brk ? 7 : 2.5));
   drawGauge();
   const age = (t - gauge.at) / 1000;
-  const moving = Math.abs(d) > 0.02 || gauge.brk > 0.005 || Math.abs(gauge.disp - gauge.shown) > 0.6 || (Math.abs(gauge.slope) > 0.3 && age < 2.2);
+  const moving = Math.abs(d) > 0.02 || gauge.brk > 0.005 || (motionFresh() && gauge.slope < -0.3) || Math.abs(gauge.disp - gauge.shown) > 0.6 || (Math.abs(gauge.slope) > 0.3 && age < 2.2);
   if (moving && !document.hidden) gauge.raf = requestAnimationFrame(gaugeStep);
 }
 function drawGauge() {

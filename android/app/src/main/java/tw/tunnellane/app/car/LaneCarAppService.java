@@ -1,6 +1,7 @@
 package tw.tunnellane.app.car;
 
 import android.content.Intent;
+import android.content.res.Configuration;
 
 import androidx.annotation.NonNull;
 import androidx.car.app.CarAppService;
@@ -21,10 +22,19 @@ public class LaneCarAppService extends CarAppService {
     @Override
     public Session onCreateSession() {
         return new Session() {
+            private LaneCarScreen screen;
+
             @NonNull
             @Override
             public Screen onCreateScreen(@NonNull Intent intent) {
-                return new LaneCarScreen(getCarContext());
+                screen = new LaneCarScreen(getCarContext());
+                return screen;
+            }
+
+            // 車機切換白天／夜間模式（開大燈、進隧道…）→ 車道動畫跟著換
+            @Override
+            public void onCarConfigurationChanged(@NonNull Configuration newConfiguration) {
+                if (screen != null) screen.pushDark();
             }
         };
     }

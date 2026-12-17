@@ -1118,7 +1118,11 @@ export class TunnelRenderer {
 }
 
 function p2(n) { return String(n).padStart(2, '0'); }
-function isNight() { const h = new Date().getHours(); return h < 6 || h >= 18; }
+// 夜景：Android Auto 有給車機日夜模式（跟大燈連動）就照車機；沒有就看時間
+function isNight() {
+  if (typeof window !== 'undefined' && typeof window.__carDark === 'boolean') return window.__carDark;
+  const h = new Date().getHours(); return h < 6 || h >= 18;
+}
 function prng(seed) { let x = (seed * 9301 + 49297) % 233280 || 1; return () => { x = (x * 16807) % 2147483647; return (x - 1) / 2147483646; }; }
 
 // ── 各隧道內部風格（依實際隧道的大致樣貌仿真：照明色溫、壁面、風機等）──

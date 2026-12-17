@@ -43,6 +43,8 @@ import androidx.car.app.hardware.info.CarSensors;
 import androidx.car.app.hardware.info.Compass;
 import androidx.car.app.hardware.info.CarHardwareLocation;
 import androidx.car.app.hardware.info.Model;
+import androidx.car.app.hardware.info.Accelerometer;
+import androidx.car.app.hardware.info.Gyroscope;
 import org.json.JSONObject;
 import java.util.List;
 import java.util.concurrent.Executor;
@@ -193,7 +195,9 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
                 if (!bootAnnounced) { bootAnnounced = true; engine.chimeThenSay(true, "車載模式已啟動"); }
                 applyArea();
                 cmdQueryVoice();
+                pushDark();
                 startCarSpeed();
+                startCarMotion();
                 main.postDelayed(this::runCarInfoTest, 3000);
             });
             // 網頁繪圖程序被回收 → 用目前的畫布整個重建
@@ -466,13 +470,78 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
             cs.addCarHardwareLocationListener(CarSensors.UPDATE_RATE_NORMAL, ex, h[0]);
         } catch (Exception e) { putErr(r, "car_gps", e); }
 
+        try {
+            final OnCarDataAvailableListener<Accelerometer>[] h = new OnCarDataAvailableListener[1];
+            h[0] = a -> {
+                CarValue<List<Float>> f = a.getForces();
+                put(r, "accel", ok(f) && f.getValue().size() >= 3 ? "✓ 加速度 " + fmt3(f.getValue()) : cv(f));
+                try { cs.removeAccelerometerListener(h[0]); } catch (Exception ignored) { }
+            };
+            cs.addAccelerometerListener(CarSensors.UPDATE_RATE_NORMAL, ex, h[0]);
+        } catch (Exception e) { putErr(r, "accel", e); }
+
+        try {
+            final OnCarDataAvailableListener<Gyroscope>[] h = new OnCarDataAvailableListener[1];
+            h[0] = g -> {
+                CarValue<List<Float>> f = g.getRotations();
+                put(r, "gyro", ok(f) && f.getValue().size() >= 3 ? "✓ 陀螺儀 " + fmt3(f.getValue()) : cv(f));
+                try { cs.removeGyroscopeListener(h[0]); } catch (Exception ignored) { }
+            };
+            cs.addGyroscopeListener(CarSensors.UPDATE_RATE_NORMAL, ex, h[0]);
+        } catch (Exception e) { putErr(r, "gyro", e); }
+
+        try { put(r, "dark", "✓ 日夜模式（目前" + (getCarContext().isDarkMode() ? "夜間" : "白天") + "）"); } catch (Exception e) { putErr(r, "dark", e); }
+
         // 12 秒後整理結果（沒回應的項目標「沒有回應」）
         main.postDelayed(() -> {
-            for (String k : new String[]{"model", "compass", "car_gps"}) put(r, k, "✗ 車子沒有回應");
+            for (String k : new String[]{"model", "compass", "car_gps", "accel", "gyro"}) put(r, k, "✗ 車子沒有回應");
             put(r, "speed", carSpeedGot ? "✓ 車速（已在使用）" : "✗ 沒有車速");
             infoTestRunning = false;
             sendInfoTest(r);
         }, 12_000);
+    }
+
+    private static String fmt3(List<Float> v) {
+        return String.format(java.util.Locale.US, "%.1f / %.1f / %.1f", v.get(0), v.get(1), v.get(2));
+    }
+
+    // ── 車機日夜模式（跟大燈／車內亮度連動）→ 車道動畫白天／夜景 ──
+    public void pushDark() {
+        if (engine == null) return;
+        boolean dark;
+        try { dark = getCarContext().isDarkMode(); } catch (Exception e) { return; }
+        engine.eval("window.__carDark=" + dark + ";");
+    }
+
+    // ── 車上的加速度計／陀螺儀（有提供才用；每秒最多 10 次送給畫面）──
+    private OnCarDataAvailableListener<Accelerometer> accListener;
+    private OnCarDataAvailableListener<Gyroscope> gyroListener;
+    private long accSent, gyroSent;
+
+    private void startCarMotion() {
+        if (accListener != null || getCarContext().getCarAppApiLevel() < 3) return;
+        try {
+            CarSensors cs = getCarContext().getCarService(CarHardwareManager.class).getCarSensors();
+            Executor ex = ContextCompat.getMainExecutor(getCarContext());
+            accListener = a -> {
+                CarValue<List<Float>> f = a.getForces();
+                long now = SystemClock.elapsedRealtime();
+                if (!ok(f) || f.getValue().size() < 3 || engine == null || now - accSent < 100) return;
+                accSent = now;
+                List<Float> v = f.getValue();
+                engine.eval("window.__carAccel&&window.__carAccel(" + v.get(0) + "," + v.get(1) + "," + v.get(2) + ")");
+            };
+            cs.addAccelerometerListener(CarSensors.UPDATE_RATE_FASTEST, ex, accListener);
+            gyroListener = g -> {
+                CarValue<List<Float>> f = g.getRotations();
+                long now = SystemClock.elapsedRealtime();
+                if (!ok(f) || f.getValue().size() < 3 || engine == null || now - gyroSent < 100) return;
+                gyroSent = now;
+                List<Float> v = f.getValue();
+                engine.eval("window.__carGyro&&window.__carGyro(" + v.get(0) + "," + v.get(1) + "," + v.get(2) + ")");
+            };
+            cs.addGyroscopeListener(CarSensors.UPDATE_RATE_FASTEST, ex, gyroListener);
+        } catch (Exception e) { Log.w(TAG, "車上加速度計／陀螺儀讀不到", e); }
     }
 
     private void sendInfoTest(JSONObject r) {
@@ -504,6 +573,12 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
         carLocListener = null;
         try { if (carInfo != null && speedListener != null) carInfo.removeSpeedListener(speedListener); } catch (Exception ignored) { }
         carInfo = null; speedListener = null; carSpeedLastSent = 0;
+        try {
+            CarSensors cs = getCarContext().getCarService(CarHardwareManager.class).getCarSensors();
+            if (accListener != null) cs.removeAccelerometerListener(accListener);
+            if (gyroListener != null) cs.removeGyroscopeListener(gyroListener);
+        } catch (Exception ignored) { }
+        accListener = null; gyroListener = null;
     }
 
     private void release() {
