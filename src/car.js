@@ -19,7 +19,7 @@ import { isHazard } from './data/incidents.js';
 import { camsNear, liveSnapshot, liveSrc } from './cctv.js';
 import { initWebCarMode, initIdlePause } from './carweb.js';
 import { SPEED_ZONES, zoneEnds, zoneApplies } from './data/speedzones.js';
-import { level, laneName, esc, tunnelById, roadDirLabel, getSection } from './shared.js';
+import { level, laneName, esc, tunnelById, roadDirLabel, getSection, mixWithMusic } from './shared.js';
 
 const N = window.LaneNative || null;
 const params = new URLSearchParams(location.search);
@@ -445,6 +445,7 @@ function speak(text) {
   if (N) N.speak(text);
   else if (EMBED && window.parent.__speak) window.parent.__speak(text);
   else if ('speechSynthesis' in window) {
+    mixWithMusic();
     const u = new SpeechSynthesisUtterance(text); u.lang = 'zh-TW'; speechSynthesis.speak(u);
   }
 }

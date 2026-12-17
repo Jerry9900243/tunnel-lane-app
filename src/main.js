@@ -33,7 +33,7 @@ const state = {
   openSpec: null, sectionRenderer: null, openCam: null, camRenderer: null, camSnapTimer: null,
 };
 
-import { AHEAD_KM, level, laneName, esc, tunnelById, roadDirLabel, fmtKm, roadNum, tunnelDirLabel as tdl, getSection as sharedSection } from './shared.js';
+import { AHEAD_KM, level, laneName, esc, tunnelById, roadDirLabel, fmtKm, roadNum, tunnelDirLabel as tdl, getSection as sharedSection, mixWithMusic } from './shared.js';
 const tunnelDirLabel = (t, dir = state.dir) => tdl(t, dir);
 const getSection = (spec) => sharedSection(state.traffic, spec, state.dir);
 
@@ -630,6 +630,7 @@ function initLaneLog() {
 // 車機畫面要說話時交給這個頁面唸 → 一進車載模式就自動有語音，不用再點一次
 function webSpeak(text) {
   if (!('speechSynthesis' in window)) return;
+  mixWithMusic();
   const u = new SpeechSynthesisUtterance(text); u.lang = 'zh-TW';
   speechSynthesis.speak(u);
 }
@@ -920,6 +921,7 @@ async function sayText(text, alertOnError = false) {
       await TextToSpeech.stop();
       await TextToSpeech.speak({ text, lang: 'zh-TW', rate: 1.0, category: 'playback' });
     } else {
+      mixWithMusic();
       speechSynthesis.cancel();
       const u = new SpeechSynthesisUtterance(text);
       u.lang = 'zh-TW'; u.rate = 1.05;

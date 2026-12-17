@@ -63,3 +63,9 @@ export function getSection(tr, spec, defaultDir = 'S') {
   };
 }
 
+
+// iPhone Safari：語音預設會把 Apple Music／YouTube 等音樂「暫停」而且唸完不會恢復。
+// 把網頁的音訊類型設成「短暫提示音」（transient）：語音疊在音樂上、音樂只會被壓低，不會被停掉（iOS 17 以上）
+export function mixWithMusic() {
+  try { if (navigator.audioSession && navigator.audioSession.type !== 'transient') navigator.audioSession.type = 'transient'; } catch { /* 不支援就照舊 */ }
+}
