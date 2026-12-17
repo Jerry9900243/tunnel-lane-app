@@ -844,17 +844,17 @@ export class TunnelRenderer {
     for (const g of guide) {
       const xa = this.laneX(g.from) - LANE_W / 2 + 0.25, xb = this.laneX(g.to) + LANE_W / 2 - 0.25;
       const [ax, ay] = this.P(xa, top, z), [bx, by] = this.P(xb, bot, z);
-      const w = bx - ax, h = by - ay, hh = h * (head / (top - bot)) * 1.6;
+      const w = bx - ax, h = by - ay, hh = g.top ? h * (head / (top - bot)) * 1.6 : 0;
       // 上方小字（平面／高架）：淺褐色條
-      ctx.fillStyle = '#e9c48c'; roundRect(ctx, ax, ay, w, hh, Math.max(1.5, w * 0.02)); ctx.fill();
+      if (hh) { ctx.fillStyle = '#e9c48c'; roundRect(ctx, ax, ay, w, hh, Math.max(1.5, w * 0.02)); ctx.fill(); }
       // 主牌：綠底白框
       ctx.fillStyle = '#0b7a3b'; roundRect(ctx, ax, ay + hh, w, h - hh, Math.max(1.5, w * 0.02)); ctx.fill();
       ctx.strokeStyle = 'rgba(255,255,255,0.9)'; ctx.lineWidth = Math.max(1, w * 0.015);
       roundRect(ctx, ax + 1.5, ay + hh + 1.5, w - 3, h - hh - 3, Math.max(1.5, w * 0.02)); ctx.stroke();
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       const fit = (t, max, size) => { ctx.font = `800 ${size}px system-ui, sans-serif`; const tw = ctx.measureText(t).width; return tw > max ? size * max / tw : size; };
-      let fs = fit(g.top, w * 0.9, hh * 0.8); ctx.font = `800 ${fs}px system-ui, sans-serif`;
-      ctx.fillStyle = '#3b2a12'; ctx.fillText(g.top, ax + w / 2, ay + hh / 2 + 0.5);
+      let fs;
+      if (hh) { fs = fit(g.top, w * 0.9, hh * 0.8); ctx.font = `800 ${fs}px system-ui, sans-serif`; ctx.fillStyle = '#3b2a12'; ctx.fillText(g.top, ax + w / 2, ay + hh / 2 + 0.5); }
       const bh = h - hh;
       fs = fit(g.main, w * 0.88, bh * 0.34); ctx.font = `800 ${fs}px system-ui, sans-serif`;
       ctx.fillStyle = '#fff'; ctx.fillText(g.main, ax + w / 2, ay + hh + bh * 0.36);
