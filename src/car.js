@@ -15,6 +15,7 @@ import { laneProfileAt } from './data/laneprofile.js';
 import { fetchRoute, fetchRoutes, liveEstimate, mainRoadName, Navigator, getPlaces, PLACE_NAMES, saveActive, loadActive, fmtDist, navRoadFor } from './nav.js';
 import { openNavSearch, takeNavRequest, getRecent, requestNav } from './navsearch.js';
 import { TripRecorder } from './trips.js';
+import { playBootAnim } from './bootanim.js';
 import { cameraAhead, beep } from './cameras.js';
 import { SpeedLimits } from './speedlimit.js';
 import { Cluster, outsideTemp, watchBattery, currentWeather } from './cluster.js';
@@ -2110,4 +2111,6 @@ function renderTunnelList() {
   el.querySelectorAll('.row').forEach((b) => b.addEventListener('click', () => pick({ kind: 'tunnel', id: b.dataset.id, dir: b.dataset.dir })));
 }
 
+// Android Auto 車機畫面：連上時播一次載入動畫（手機車載模式、背景語音不播）
+if (N && MODE === 'car' && !EMBED) playBootAnim();
 init();

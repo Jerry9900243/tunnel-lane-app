@@ -34,6 +34,7 @@ const state = {
 };
 
 import { openNavSearch, requestNav } from './navsearch.js';
+import { playBootAnim } from './bootanim.js';
 import { getTrips, tripStats, clearTrips } from './trips.js';
 import { AHEAD_KM, level, laneName, esc, tunnelById, roadDirLabel, fmtKm, roadNum, tunnelDirLabel as tdl, getSection as sharedSection, mixWithMusic } from './shared.js';
 const tunnelDirLabel = (t, dir = state.dir) => tdl(t, dir);
@@ -1033,4 +1034,6 @@ async function sayText(text, alertOnError = false) {
   }
 }
 
+// 開啟 App 的載入動畫（只在冷啟動播一次）
+playBootAnim();
 init();
