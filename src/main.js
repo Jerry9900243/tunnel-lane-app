@@ -34,6 +34,7 @@ const state = {
 };
 
 import { openNavSearch, requestNav } from './navsearch.js';
+import { getTrips, tripStats, clearTrips } from './trips.js';
 import { AHEAD_KM, level, laneName, esc, tunnelById, roadDirLabel, fmtKm, roadNum, tunnelDirLabel as tdl, getSection as sharedSection, mixWithMusic } from './shared.js';
 const tunnelDirLabel = (t, dir = state.dir) => tdl(t, dir);
 const getSection = (spec) => sharedSection(state.traffic, spec, state.dir);
@@ -608,7 +609,28 @@ function renderCarSpeedTest() {
   } catch { /* ignore */ }
 }
 
+// 行車紀錄統計（車機畫面記錄，存在同一個 App 的儲存空間）
+function renderTrips() {
+  const box = $('#tripStats');
+  if (!box) return;
+  const list = getTrips();
+  if (!list.length) { box.innerHTML = '<div class="sub">還沒有紀錄（連上 Android Auto 或開車載模式開一趟就會有）</div>'; return; }
+  const st = tripStats(list);
+  const hm = (sec) => { const m = Math.round(sec / 60); return m >= 60 ? `${Math.floor(m / 60)} 小時 ${m % 60} 分` : `${m} 分`; };
+  const day = (ms) => { const d = new Date(ms); return `${d.getMonth() + 1}/${d.getDate()}（${'日一二三四五六'[d.getDay()]}）${d.toTimeString().slice(0, 5)}`; };
+  const table = (rows) => `<div class="ts-grid">${rows.map((r) => `<div class="ts-cell ${r.n ? '' : 'empty'}"><b>${esc(r.label)}</b>${r.n ? `<span>${r.avg} km/h</span><small>${r.n} 趟・平均塞 ${r.jamMin} 分</small>` : '<small>沒有紀錄</small>'}</div>`).join('')}</div>`;
+  const recent = list.slice(0, 8).map((t) => {
+    const worst = [...(t.jams || [])].sort((a, b) => b.sec - a.sec)[0];
+    return `<div class="ts-trip"><b>${day(t.start)}</b><span>${(t.dist / 1000).toFixed(1)} 公里・${hm(t.dur)}・平均 ${t.avg} km/h・最快 ${t.max}</span>${worst ? `<small>🚗 塞最久：${esc(worst.road)} ${worst.dir === 'S' ? '南下' : '北上'} ${worst.from ?? ''}K 附近 ${hm(worst.sec)}${t.jams.length > 1 ? `（共 ${t.jams.length} 處）` : ''}</small>` : '<small>一路順暢</small>'}</div>`;
+  }).join('');
+  const spots = st.spots.length ? `<div class="ts-h">最常塞的地方</div>${st.spots.map((x) => `<div class="ts-trip"><b>${esc(x.road)} ${x.dir === 'S' ? '南下' : '北上'} ${x.km}～${x.km + 2}K</b><small>塞過 ${x.n} 次・總共 ${hm(x.sec)}</small></div>`).join('')}` : '';
+  box.innerHTML = `<div class="sub">共 ${st.total} 趟</div><div class="ts-h">星期幾比較塞（平均速度越低越塞）</div>${table(st.weekday)}<div class="ts-h">哪個時段比較塞</div>${table(st.slots)}${spots}<div class="ts-h">最近幾趟</div>${recent}`;
+}
+
 function initLaneLog() {
+  renderTrips();
+  $('#settingsBtn').addEventListener('click', renderTrips);
+  $('#tripClear').addEventListener('click', () => { if (confirm('確定清除所有行車紀錄？')) { clearTrips(); renderTrips(); } });
   renderCarSpeedTest();
   $('#settingsBtn').addEventListener('click', renderCarSpeedTest);
   const read = () => { try { return JSON.parse(localStorage.getItem('lane-log') || '[]'); } catch { return []; } };

@@ -14,6 +14,7 @@ import { shoulderAt, shoulderAsLane } from './data/shoulders.js';
 import { laneProfileAt } from './data/laneprofile.js';
 import { fetchRoute, Navigator, getPlaces, PLACE_NAMES, saveActive, loadActive, fmtDist, navRoadFor } from './nav.js';
 import { openNavSearch, takeNavRequest, getRecent, requestNav } from './navsearch.js';
+import { TripRecorder } from './trips.js';
 import { SpeedLimits } from './speedlimit.js';
 import { Cluster, outsideTemp, watchBattery } from './cluster.js';
 import { isHazard } from './data/incidents.js';
@@ -325,6 +326,12 @@ function applyLocation(loc) {
   state.limit = off?.limit ?? osm ?? cityDefault;
   state.limitSrc = off ? `官方・${off.name}` : osm != null ? '開放街圖' : cityDefault != null ? '市區預設' : null;
   logLane();
+  // 行車紀錄（車機畫面／車載模式才記，背景語音不重複記）
+  if (MODE === 'car') {
+    state.trip ||= new TripRecorder();
+    const v = carSpeedFresh() ? state.carSpd.v * 3.6 : loc.speed != null ? loc.speed * 3.6 : null;
+    state.trip.feed(loc, v, state.match);
+  }
   if (MODE === 'car') { updateCarMarker(); renderPanel(); navTick(loc); renderCms(loc); }
 }
 
