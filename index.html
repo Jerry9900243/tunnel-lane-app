@@ -12,6 +12,9 @@
   <link rel="apple-touch-icon" href="./icon-192.png" />
 </head>
 <body>
+  <!-- 開機動畫前的遮罩：JS 載入前就先蓋住主畫面，避免主畫面先閃一下；這次開啟已播過動畫就馬上拿掉 -->
+  <div id="bootCover" style="position:fixed;inset:0;z-index:99998;background:#02040a"></div>
+  <script>try{if(sessionStorage.getItem('boot-anim-shown'))document.getElementById('bootCover').remove()}catch(e){}setTimeout(function(){var c=document.getElementById('bootCover');if(c)c.remove()},8000)</script>
   <header class="topbar">
     <div class="brand">
       <img class="logo" src="./icon.svg" alt="" width="34" height="34" />

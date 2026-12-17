@@ -6,7 +6,7 @@ const KEY = 'boot-anim-shown';
 /** 回傳 true＝有播（給呼叫端同步播開機音、動畫結束後再唸語音） */
 export const BOOT_MS = 4000;
 export function playBootAnim() {
-  try { if (sessionStorage.getItem(KEY)) return false; sessionStorage.setItem(KEY, '1'); } catch { /* 不能記就照播 */ }
+  try { if (sessionStorage.getItem(KEY)) { document.getElementById('bootCover')?.remove(); return false; } sessionStorage.setItem(KEY, '1'); } catch { /* 不能記就照播 */ }
   const cv = document.createElement('canvas');
   cv.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;z-index:99999;pointer-events:none;background:#02040a';
   document.body.appendChild(cv);
@@ -60,9 +60,11 @@ export function playBootAnim() {
       ba: Math.atan2(p[1] - CY, p[0] - CX) + (Math.random() - 0.5) * 0.8, bs: (260 + Math.random() * 420) * Math.max(1, far / 470), sz: (0.7 + Math.random() * 1.3) * Math.max(1, base * 0.8) });
   }
   const K = 1.16, T = 3.45; // 時間軸（秒）× K ≈ 4 秒
-  const t0 = performance.now();
+  // 動畫時鐘：每格最多前進 1/30 秒 → 開 App 時手機忙著載入卡一下，動畫只會稍微放慢，不會直接跳格
+  let clock = 0, last = 0, covered = false;
   function frame(now) {
-    const t = (now - t0) / 1000 / K;
+    clock += last ? Math.min(1 / 30, (now - last) / 1000) : 0; last = now;
+    const t = clock / K;
     c.globalCompositeOperation = 'source-over'; c.globalAlpha = 1; c.fillStyle = '#02040a'; c.fillRect(0, 0, W, H);
     const bg = c.createRadialGradient(CX, CY, 0, CX, CY, far);
     bg.addColorStop(0, `rgba(30,64,175,${0.25 * ease(t / 1.2) * (1 - ease((t - 2.3) / 0.8))})`); bg.addColorStop(1, 'rgba(0,0,0,0)');
@@ -96,6 +98,7 @@ export function playBootAnim() {
       c.save(); const sc = 1 + 0.25 * logoOut; c.translate(CX, CY); c.scale(sc, sc); c.translate(-CX, -CY);
       c.globalAlpha = logoIn * (1 - logoOut); drawLogo(c, 0.8 + 0.4 * Math.sin(Math.max(0, t - 1.1) * 6)); c.restore(); c.globalAlpha = 1;
     }
+    if (!covered) { covered = true; document.getElementById('bootCover')?.remove(); }
     // 最後 0.6 秒整個淡出，露出 App 畫面
     cv.style.opacity = String(1 - ease((t - (T - 0.6)) / 0.6));
     if (t < T) requestAnimationFrame(frame); else cv.remove();
