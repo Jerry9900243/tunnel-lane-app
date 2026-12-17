@@ -65,7 +65,7 @@ async function osrm(from, to, signal) {
   const rt = j.routes[0];
   const coords = rt.geometry.coordinates.map(([lon, lat]) => [lat, lon]);
   const steps = rt.legs[0].steps.map((s) => ({
-    type: s.maneuver.type, mod: s.maneuver.modifier, exit: s.maneuver.exit, name: s.name || '', ref: s.ref || '',
+    type: s.maneuver.type, mod: s.maneuver.modifier, exit: s.maneuver.exit, name: s.name || '', ref: s.ref || '', dest: s.destinations || '',
     loc: [s.maneuver.location[1], s.maneuver.location[0]], dist: s.distance, dur: s.duration,
   }));
   return { coords, steps, distance: rt.distance, duration: rt.duration, src: 'OSRM' };

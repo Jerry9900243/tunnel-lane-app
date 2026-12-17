@@ -405,3 +405,9 @@ body:not(.nomap) .cms-sign { display:none; }
 .lane.dest-k .n { color:#86efac; }
 .nav-more { display:contents; }
 .nav-recent { max-width: 11em; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+/* 導航：快到要下的交流道 */
+.rec.exit { background:#064e3b; color:#d1fae5; border-color:#10b981; font-weight:800; }
+.lane.my-exit { outline:3px solid #22c55e; outline-offset:-3px; animation: myExit 1.2s ease-in-out infinite; }
+.lane.my-exit .n { color:#86efac !important; font-weight:900; }
+@keyframes myExit { 50% { outline-color:#bbf7d0; } }
+.lane.rec-l.my-exit .n { color:#065f46 !important; }

@@ -173,6 +173,8 @@ window.__car = {
 window.__nativeLoc = (lat, lon, speed, heading, acc) => onLocation({ lat, lon, speed, heading, acc });
 // Android 氣壓計：相對高度（公尺），用來判斷是否爬上高架
 window.__nativeBaro = (alt) => levels.noteAlt(alt);
+// 示範模式測試用：模擬導航快到出口
+if (params.has('demo')) window.__demoNavExit = (o) => { state.navExit = o; renderPanel(); };
 window.__nativeDiag = (d) => { state.diag = d; if (MODE === 'car' && !state.loc) renderPanel(); };
 
 function diagHtml() {
@@ -1055,6 +1057,7 @@ async function startNav(key, { resume = false } = {}) {
 }
 
 function stopNav() {
+  state.navExit = null;
   state.nav = null; state.navResume = null; state.navStep = null; state.navOff = false;
   saveActive(null);
   document.body.classList.remove('nav-on');
@@ -1083,6 +1086,19 @@ async function navTick(loc) {
     } catch { /* 下次再試 */ } finally { state.navBusy = false; }
     return;
   }
+  // 快到要下的交流道（2.5 公里內）：車道畫面標出口車道、副圖看板提醒；2 公里時語音提醒先換車道
+  const nx = r.next, roads = state.traffic?.roads;
+  const leaving = nx && (nx.type === 'off ramp' || (nx.type === 'fork' && !navRoadFor(nx, roads)));
+  if (state.match && leaving && !r.off && r.dist <= 2500) {
+    const left = /left/.test(nx.mod || '');
+    const to = String(nx.dest || nx.name || '').split(/[,;]/)[0].trim();
+    state.navExit = { dist: r.dist, to, left };
+    const id = `x${nav.rt.steps.indexOf(nx)}`;
+    if (r.dist <= 2050 && r.dist > 600 && !nav.spoken.has(id)) {
+      nav.spoken.add(id);
+      if (state.voice && !r.say) r.say = `前方${fmtDist(r.dist)}要下交流道${to ? `，往${to}` : ''}，請先換到${left ? '內側' : '外側'}車道`;
+    }
+  } else state.navExit = null;
   if (r.say && state.voice) speak(r.say);
   renderNavBar(r);
 }
@@ -1266,6 +1282,13 @@ function renderMain() {
   }
   const kinds = view.map((x) => x.k);
   const thr = kinds.filter((k) => k === 'M').length;  // 主線車道數（車道名稱用）
+  // 導航中快到要下的交流道：建議改成出口車道（有實地配置的出口車道就用它，沒有就用最外側車道）
+  const nex = sec.openRoad && !state.manual ? state.navExit : null;
+  if (nex) {
+    const xi0 = nex.left ? -1 : kinds.indexOf('X');
+    const idx = xi0 >= 0 ? xi0 : nex.left ? 0 : Math.max(0, thr - 1);
+    rec = { laneId: idx, diff: 0, exit: true, exitLane: xi0 >= 0 };
+  }
   const lanesAll = view.map((x) => x.v);
   const shState = kinds[kinds.length - 1] === 'S' ? (view[view.length - 1].closed ? 'closed' : 'open') : null;
   // 出口／匯入標誌與匝道：第一段連續的 X（出口）或 E（匯入）
@@ -1301,6 +1324,7 @@ function renderMain() {
   const recEl = $('#rec');
   if (!rec) { setCls(recEl, 'rec same'); setText(recEl, '此路段目前沒有車道資料'); }
   else if (rec.laneId == null) { setCls(recEl, 'rec same'); setText(recEl, `➖ ${rec.text}`); }
+  else if (rec.exit) { setCls(recEl, 'rec exit'); setText(recEl, `⬇ ${fmtDist(nex.dist)}後下交流道・請靠${nex.left ? '內側' : '外側'}車道`); }
   else { setCls(recEl, `rec ${sec.noLaneChange ? 'warn' : ''}`); setText(recEl, `✅ 建議 ${laneName(rec.laneId, thr)}（+${rec.diff}）`); }
 
   // 下排車道格子：主線一條一格（建議車道整塊亮黃色），出口／匯入／往國3 等相鄰同類合成一格，路肩一格
@@ -1317,12 +1341,14 @@ function renderMain() {
     if (g.k === 'M') {
       const lv = level(s0), isRec = recId === i;
       const nm = view[i].d ? (tiles > 4 ? DEST_SHORT[view[i].d] || view[i].d : DEST_NAME[view[i].d] || view[i].d) : ln(i);
+      if (isRec && rec?.exit) return `<div class="lane rec-l my-exit" style="--c:${lv?.color || '#64748b'}"><div class="n">⬇ 靠這條下</div><div class="s">${s0 ?? '–'}<small> ${fmtDist(nex.dist)}</small></div></div>`;
       return `<div class="lane ${isRec ? 'rec-l' : ''} ${view[i].d ? `dest dest-${DEST_CLS[view[i].d] || 'x'}` : ''}" style="--c:${lv?.color || '#64748b'}"><div class="n">${isRec ? `⬆ ${nm}` : nm}</div><div class="s">${s0 ?? '–'}<small> ${isRec ? '建議' : lv?.label || ''}</small></div></div>`;
     }
     if (g.k === 'S') return view[i].closed ? '<div class="lane shoulder closed"></div>' : `<div class="lane shoulder"><div class="n">${tiles > 4 ? '路肩' : '路肩開放'}</div><div class="s">${s0 ?? '–'}<small> 路肩</small></div></div>`;
     const vs = g.idx.map((j) => view[j].v).filter((v) => v != null);
     const av = vs.length ? Math.round(vs.reduce((a, b2) => a + b2, 0) / vs.length) : null;
     const [cls, nm, sub] = KIND[g.k];
+    if (g.k === 'X' && rec?.exit && g.idx.includes(recId)) return `<div class="lane ${cls} my-exit"><div class="n">⬇ 你的出口</div><div class="s">${av ?? '–'}<small> ${fmtDist(nex.dist)}</small></div></div>`;
     return `<div class="lane ${cls}"><div class="n">${nm}${g.idx.length > 1 ? ` ×${g.idx.length}` : ''}</div><div class="s">${av ?? '–'}<small> ${sub}</small></div></div>`;
   }).join(''));
 
@@ -1334,7 +1360,9 @@ function renderMain() {
   const L = (t, c = '') => ({ t, c });
   let led = null;
   const cb = !NOMAP && !state.manual ? state.cmsBest : null;
-  if (cb) {
+  if (nex) {
+    led = { tag: ['下', '交流道'], lines: [L(`${fmtDist(nex.dist)}後 下交流道`, 'green'), L(`${nex.to ? `往${nex.to} ` : ''}請靠${nex.left ? '內側' : '外側'}車道`, 'am')] };
+  } else if (cb) {
     led = { tag: [cb.d < 0.15 ? '看板' : `前方`, cb.d < 0.15 ? '' : fmtAhead(cb.d), cb.d < 0.15 ? '' : '看板'].filter(Boolean), lines: cb.c.lines.slice(0, 3).map((t) => L(t, cmsColor(t))) };
   } else if (adv?.inZone || adv?.zone) {
     const zz = adv.inZone || adv.zone;
