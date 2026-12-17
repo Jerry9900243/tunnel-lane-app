@@ -1397,7 +1397,7 @@ function updateBadge(small) {
     if (state.loc) clu.setTemp(outsideTemp(state.loc, (c) => clu.setTemp(c)));
   }
   // 數字與光條像儀表指針一樣平滑追上新車速（一個數字一個數字走）
-  setGaugeTarget(ms != null ? ms * 3.6 : null, first);
+  setGaugeTarget(ms != null ? ms * 3.6 : null, first, fromCar ? state.carSpd.t : state.loc?.tp ?? state.loc?.t);
   const mode = small ? 'lanes' : 'city';
   if (!clu) { // 沒有儀表板（保險）：照舊只用雙圓
     state.badgeSmall = small; b.hidden = false; placeBadge(); return;
@@ -1446,34 +1446,51 @@ function badgeGeom() {
 // 1. 依最近的加減速趨勢往前推估「現在」的車速（補上兩筆資料之間的空檔，不會有延遲感）
 // 2. 顯示值往推估值追，但數字一次只走 1：一個數字一個數字往上加、往下降，不會跳號
 // 3. 減速度（公尺/秒²）換算煞車力道，給儀表右側的煞車弧
-const gauge = { shown: null, disp: null, v: null, slope: 0, at: 0, gap: 0.1, raf: 0, last: 0, brk: 0 };
-function setGaugeTarget(kmh, jump) {
+const gauge = { shown: null, disp: null, v: null, slope: 0, at: 0, st: null, buf: [], raf: 0, last: 0, brk: 0 };
+// 車子送到 App 的車速大約慢 0.6 秒（車機 → Android Auto → 手機），而且約每秒才一筆：
+// 用最近 2 秒的資料算加減速趨勢，往前多推 LEAD 秒，數字就會跟儀表板同步
+const GAUGE_LEAD = 0.6, GAUGE_WIN = 1.3, GAUGE_AHEAD = 1.2;   // 落後補償、趨勢取樣範圍、最多往前推幾秒（實車影片比對調出來的）
+function setGaugeTarget(kmh, jump, sampleT) {
   const now = performance.now();
-  if (kmh == null) { gauge.shown = null; gauge.disp = null; gauge.v = null; gauge.slope = 0; drawGauge(); return; }
-  if (gauge.v != null) {
-    const dt = (now - gauge.at) / 1000;
-    if (dt > 0.03 && dt < 3) {
-      gauge.gap += (Math.min(1.5, dt) - gauge.gap) * 0.3;        // 資料間隔（車速約 0.1 秒、GPS 約 1 秒）
-      const sl = (kmh - gauge.v) / dt;
-      gauge.slope += (Math.max(-60, Math.min(40, sl)) - gauge.slope) * (dt > 0.5 ? 0.7 : 0.35);
-    }
+  if (kmh == null) { gauge.shown = null; gauge.disp = null; gauge.v = null; gauge.slope = 0; gauge.buf = []; gauge.st = null; drawGauge(); return; }
+  // 同一筆資料重複送進來（例如 GPS 更新時順便重畫）不算新資料，不然趨勢會被拉成 0、推估也會重來
+  if (sampleT != null && sampleT === gauge.st && !jump) { if (!gauge.raf) { gauge.last = now; gauge.raf = requestAnimationFrame(gaugeStep); } return; }
+  gauge.st = sampleT ?? now;
+  const buf = gauge.buf;
+  buf.push({ t: now / 1000, v: kmh });
+  while (buf.length > 2 && now / 1000 - buf[0].t > GAUGE_WIN) buf.shift();
+  if (buf.length > 8) buf.shift();
+  // 加減速趨勢：最近 2 秒內的資料做直線回歸（比只看兩筆穩定）
+  let slope = 0;
+  if (buf.length >= 2 && buf[buf.length - 1].t - buf[0].t > 0.25) {
+    const n = buf.length, mt = buf.reduce((a, x) => a + x.t, 0) / n, mv = buf.reduce((a, x) => a + x.v, 0) / n;
+    let num = 0, den = 0;
+    for (const x of buf) { num += (x.t - mt) * (x.v - mv); den += (x.t - mt) ** 2; }
+    slope = den > 0 ? num / den : 0;
   }
-  if (kmh <= 0.5) gauge.slope = Math.min(gauge.slope, 0) * 0.5;
+  if (kmh <= 0.5) slope = 0;                       // 停住了
+  gauge.slope = Math.max(-60, Math.min(40, slope));
   gauge.v = kmh; gauge.at = now;
   if (gauge.shown == null || jump) { gauge.shown = kmh; gauge.disp = Math.round(kmh); drawGauge(); }
   if (!gauge.raf) { gauge.last = now; gauge.raf = requestAnimationFrame(gaugeStep); }
+}
+function gaugeTarget(t) {
+  if (gauge.v <= 0.5) return 0;
+  const ahead = Math.min((t - gauge.at) / 1000 + GAUGE_LEAD, GAUGE_AHEAD);   // 最多往前推 GAUGE_AHEAD 秒
+  return Math.max(0, gauge.v + gauge.slope * ahead);
 }
 function gaugeStep(t) {
   gauge.raf = 0;
   if (gauge.v == null || gauge.shown == null) return;
   const dt = Math.min(0.1, Math.max(0, (t - gauge.last) / 1000));
   gauge.last = t;
-  // 往前推估：最多推到下一筆資料該來的時間（推太遠容易超過，回頭時數字會倒退）
-  const age = Math.min((t - gauge.at) / 1000, gauge.gap * 0.9, 1.2);
-  const target = Math.max(0, gauge.v + gauge.slope * age);
+  let target = gaugeTarget(t);
+  // 加速中不往回掉、減速中不往上跳（新資料跟推估差一點點時先停住，等車速追上來）
+  if (gauge.slope > 0.5 && target < gauge.shown && gauge.shown - target < 1.5) target = gauge.shown;
+  if (gauge.slope < -0.5 && target > gauge.shown && target - gauge.shown < 1.5) target = gauge.shown;
   const d = target - gauge.shown;
   // 追趕速度：差越多追越快，但每一格最多 0.9（數字一定一個一個走）
-  const rate = Math.max(3, Math.abs(d) / 0.12);
+  const rate = Math.max(3, Math.abs(d) / 0.15);
   gauge.shown += Math.sign(d) * Math.min(Math.abs(d), rate * dt, 0.9);
   // 顯示的整數：超過半格多一點才換（不會在兩個數字間閃），一次只換 1
   if (gauge.disp == null) gauge.disp = Math.round(gauge.shown);
@@ -1484,7 +1501,8 @@ function gaugeStep(t) {
   const want = gauge.v < 1 ? 0 : Math.min(1, Math.max(0, (dec - 0.4) / 4.1));
   gauge.brk += (want - gauge.brk) * Math.min(1, dt * (want > gauge.brk ? 7 : 2.5));
   drawGauge();
-  const moving = Math.abs(d) > 0.02 || gauge.brk > 0.005 || Math.abs(gauge.disp - gauge.shown) > 0.6 || (t - gauge.at) / 1000 < gauge.gap;
+  const age = (t - gauge.at) / 1000;
+  const moving = Math.abs(d) > 0.02 || gauge.brk > 0.005 || Math.abs(gauge.disp - gauge.shown) > 0.6 || (Math.abs(gauge.slope) > 0.3 && age < 2);
   if (moving && !document.hidden) gauge.raf = requestAnimationFrame(gaugeStep);
 }
 function drawGauge() {
