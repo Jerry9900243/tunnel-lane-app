@@ -40,6 +40,7 @@ installNativeFetch();
 installEmbedFetch();
 
 const state = {
+  leftAuto: true, leftMode: null, lastSpec: null,
   traffic: null, lastRefresh: 0, refreshing: false,
   loc: null, match: null, adv: null, hist: null, driving: false,
   manual: null, tab: 'main', dir: 'S', follow: true,
@@ -606,6 +607,8 @@ function initUi() {
   // 「前方」連點 5 下 → YouTube
   document.querySelector('.tabs [data-tab=main]').addEventListener('click', () => { if (!N) tapMain(1); });
   $('#voiceBtn').addEventListener('click', toggleVoice);
+  $('#autoKey')?.addEventListener('click', toggleLeftAuto);
+  $('#modeKey')?.addEventListener('click', switchLeftMode);
   // ⚑ 回報只給 Android（開發者自己記錄用；iPhone 朋友不需要）
   const rb = $('#reportBtn');
   if (rb) { if (/Android/i.test(navigator.userAgent) || N) rb.addEventListener('click', reportHere); else rb.remove(); }
@@ -900,6 +903,30 @@ function setArrow() {
   // 箭頭方向 = 行進方向 + 地圖旋轉角
   const rot = Math.round((((state.loc?.heading ?? state.bearing) + (state.map.getBearing?.() || 0) + 360) % 360) * 2) / 2;
   if (svg.__rot !== rot) { svg.__rot = rot; svg.style.transform = `rotate(${rot}deg)`; }
+}
+
+// 左模塊右下兩顆鍵：① 自動偵測切換 開／停 ② 切換 儀表 ⇄ 國道車道（按②會自動停止偵測，固定在選的畫面）
+function renderLeftKeys() {
+  const a = $('#autoKey'), m = $('#modeKey');
+  if (!a || !m) return;
+  a.classList.toggle('off', !state.leftAuto);
+  a.innerHTML = state.leftAuto ? ICON_AUTO : ICON_LOCK;
+  m.innerHTML = state.leftMode === 'lanes' ? ICON_GAUGE : ICON_LANES; // 顯示「按下去會切到」的畫面
+}
+const ICON_AUTO = '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 0 1-14 5.3"/><path d="M4 12a8 8 0 0 1 14-5.3"/><path d="M18 3v4h-4"/><path d="M6 21v-4h4"/></svg>';
+const ICON_LOCK = '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>';
+const ICON_GAUGE = '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.9 18.5a9 9 0 1 1 14.2 0"/><path d="M12 14l4-5"/><circle cx="12" cy="14" r="1.4" fill="currentColor"/></svg>';
+const ICON_LANES = '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M8 3L4 21"/><path d="M16 3l4 18"/><path d="M12 4v3M12 11v3M12 18v3"/></svg>';
+function toggleLeftAuto() {
+  state.leftAuto = !state.leftAuto;
+  if (state.leftAuto && state.tab !== 'main') setTab('main');
+  renderPanel();
+}
+function switchLeftMode() {
+  state.leftAuto = false;
+  state.leftMode = state.leftMode === 'lanes' ? 'city' : 'lanes';
+  if (state.tab !== 'main') setTab('main');
+  renderPanel();
 }
 
 function setTab(tab) {
@@ -1351,9 +1378,17 @@ function renderHeader(sec) {
 }
 
 function renderMain() {
-  const spec = currentSpec();
-  const sec = spec && state.traffic ? getSection(state.traffic, spec, state.dir) : null;
-  renderHeader(sec);
+  let spec = currentSpec();
+  const sec0 = spec && state.traffic ? getSection(state.traffic, spec, state.dir) : null;
+  renderHeader(sec0);
+  if (sec0) { state.lastSpec = spec; }
+  // 左下兩顆鍵：停止自動切換後固定在選定的畫面（儀表／國道車道）；車道畫面不在國道時沿用最後一段國道
+  const force = state.leftAuto ? null : state.leftMode;
+  let sec = sec0;
+  if (force === 'city') sec = null;
+  else if (force === 'lanes' && !sec0 && state.lastSpec && state.traffic) { spec = state.lastSpec; sec = getSection(state.traffic, spec, spec.dir || state.dir); }
+  if (state.leftAuto) state.leftMode = sec0 ? 'lanes' : 'city';
+  renderLeftKeys();
   const empty = $('#emptyMsg');
   const wrap = $('.cv-wrap');
   const recEl0 = $('#rec'), rowEl0 = $('#laneRow'), free = $('#freeMsg');

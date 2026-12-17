@@ -460,3 +460,7 @@ body:not(.compact):not(.nomap) #navStop { order:-3; }
 body:not(.compact):not(.nomap) #navVoiceBtn { order:-2; }
 body:not(.compact):not(.nomap) #nfInfo { order:3; white-space:pre-line; font-size:10px; font-weight:700; line-height:1.2; text-align:right; flex-shrink:0; }
 body.nav-on:not(.compact) .alert, body.nav-on:not(.compact) .gps-weak { top:calc(var(--it) + var(--hh, 58px) + 8px); }
+
+/* 左模塊右下：自動切換／切換畫面（只用符號） */
+.tabs button.lkey { flex:0 0 auto; width:56px; display:flex; align-items:center; justify-content:center; color:#e2e8f0; }
+.tabs button.lkey.off { background:#b45309; color:#fff; }
