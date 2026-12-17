@@ -2115,6 +2115,6 @@ function renderTunnelList() {
 if (N && MODE === 'car' && !EMBED && playBootAnim()) {
   // 開機音跟動畫同時開始；主畫面完全出現後才唸「車載模式已啟動」
   try { N.playBootSound?.(); } catch { /* ignore */ }
-  setTimeout(() => speak('車載模式已啟動'), BOOT_MS + 300);
+  setTimeout(() => speak('車載模式已啟動'), BOOT_MS + 900);   // 開機音的回音約 4.7 秒結束
 }
 init();
