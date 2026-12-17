@@ -1188,7 +1188,10 @@ function renderHeader(sec) {
   const title = sec?.title?.replace(/^\S+\s/, '') || '';
   setText($('#hTitle'), state.manual ? `${title}（查看中）` : title);
   const lv = level(sec?.sum?.avg);
-  setHtml($('#hSub'), sec ? `${spec.kind === 'tunnel' ? '隧道全段' : '前方 5 公里'}・<b style="--c:${lv?.color || '#fff'}">${lv?.label || '無資料'} ${sec.sum.avg ?? '–'} km/h</b>` : '');
+  // 下一個路段（交流道之間）現在要開幾分鐘
+  const km0 = !state.manual && state.adv ? state.adv.curKm : null;
+  const tt = spec.kind === 'road' && Number.isFinite(km0) ? sectionsAhead(spec.road, spec.dir || state.dir, km0, 1)[0] : null;
+  setHtml($('#hSub'), sec ? `${spec.kind === 'tunnel' ? '隧道全段' : '前方 5 公里'}・<b style="--c:${lv?.color || '#fff'}">${lv?.label || '無資料'} ${sec.sum.avg ?? '–'} km/h</b>${tt ? `・⏱ ${esc(tt.name)} ${tt.min} 分` : ''}` : '');
 }
 
 function renderMain() {
@@ -1717,7 +1720,8 @@ function renderStrip() {
   const ahead = (km) => (dir === 'S' ? km - cur : cur - km);
   const pct = (d) => `${((Math.max(0, Math.min(STRIP_KM, d)) / STRIP_KM) * 100).toFixed(2)}%`;
   setText($('#stripTitle'), `${road.short} ${road.dirLabel?.[dir] || ''}・前方 ${STRIP_KM} 公里`);
-  setText($('#stripSub'), `目前 ${cur.toFixed(1)}K → ${(dir === 'S' ? cur + STRIP_KM : cur - STRIP_KM).toFixed(1)}K`);
+  const tt0 = sectionsAhead(road.name, dir, cur, 1)[0];
+  setText($('#stripSub'), `目前 ${cur.toFixed(1)}K → ${(dir === 'S' ? cur + STRIP_KM : cur - STRIP_KM).toFixed(1)}K${tt0 ? `・⏱ ${tt0.name} ${tt0.min} 分` : ''}`);
   let html = '<div class="sb-axis">' + [0, 2, 4, 6, 8, 10].map((k) => `<i style="bottom:${pct(k)}">${k ? `${k}` : '0'}</i>`).join('') + '</div>';
   // 車速色帶
   html += '<div class="sb-bar">';
@@ -1790,6 +1794,21 @@ function nextTunnels(m, maxKm) {
 }
 
 // 路段：沿行車方向列出前方各偵測點（約 20 公里）
+// 前方幾個路段（交流道之間）的即時旅行時間：{ name, min, spd }
+function sectionsAhead(road, dir, km, n = 4) {
+  const secs = (state.traffic?.sections || []).filter((x) => x.road === road && x.dir === dir && (x.tt || x.spd));
+  if (!secs.length || !Number.isFinite(km)) return [];
+  const S = dir === 'S';
+  return secs.filter((x) => (S ? x.to > km + 0.1 : x.from < km - 0.1))
+    .sort((a, b) => (S ? a.from - b.from : b.to - a.to))
+    .slice(0, n)
+    .map((x) => {
+      const len = x.to - x.from;
+      const sec = x.tt || (x.spd ? (len / x.spd) * 3600 : null);
+      return { name: x.name.replace(/[-－~]/, '→'), min: Math.max(1, Math.round(sec / 60)), spd: x.spd || (x.tt ? (len / x.tt) * 3600 : null) };
+    });
+}
+
 function renderRoadList() {
   const el = $('#viewList');
   const tr = state.traffic;
@@ -1811,7 +1830,12 @@ function renderRoadList() {
     rows.push(p);
     if (rows.length >= 30) break;
   }
-  const html = `<div class="hint">${esc(r.short)} ${esc(roadDirLabel(r, dir))}・點一列查看該處前方 5 公里</div>` + rows.map((p) => {
+  const tts = sectionsAhead(road, dir, start.km, 4);
+  const ttHtml = tts.length ? `<div class="tt-box"><div class="hint">⏱ 前方路段現在要開多久</div>${tts.map((x) => {
+    const lv = level(x.spd);
+    return `<div class="tt-row" style="--c:${lv?.color || '#64748b'}"><span class="tt-n">${esc(x.name)}</span><b>${x.min} 分</b><small>${x.spd ? `${Math.round(x.spd)} km/h` : ''}</small></div>`;
+  }).join('')}</div>` : '';
+  const html = ttHtml + `<div class="hint">${esc(r.short)} ${esc(roadDirLabel(r, dir))}・點一列查看該處前方 5 公里</div>` + rows.map((p) => {
     const lv = level(p.avg);
     const bars = [...p.lanes].sort((a, b) => a.laneId - b.laneId).map((l) => `<i style="--c:${level(l.speed)?.color || '#475569'}"></i>`).join('');
     const cam = camsNear(tr, road, dir, p.km, 0.5)[0];

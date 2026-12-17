@@ -17,6 +17,7 @@ const URLS = {
   section: `${BASE}/Section.xml`,
   cms: `${BASE}/CMS.xml`,
   cmsLive: `${BASE}/CMSLive.xml`,
+  live: `${BASE}/LiveTraffic.xml`,
 };
 
 const parser = new XMLParser({
@@ -165,6 +166,11 @@ export async function getFreewayRaw() {
   );
   const sections = await secP;
   const cms = await cmsP;
+  // 路段即時旅行時間（交流道之間現在要開幾分鐘）：讀不到就算了
+  try {
+    const live = await getLiveTraffic();
+    for (const sct of sections) { const v = sct.id && live.get(sct.id); if (v) Object.assign(sct, v); }
+  } catch (e) { console.warn('路段旅行時間讀取失敗', e); }
   return { points, cctvs: extractCctvs(cctvDoc?.CCTVList?.CCTVs?.CCTV ?? cctvDoc?.CCTVs?.CCTV), latest, sections, cms };
 }
 
@@ -230,9 +236,33 @@ export function extractSections(list) {
     const limit = num(s.SpeedLimit);
     const dir = rawDir(s.RoadDirection);
     if (!road || !dir || !Number.isFinite(a) || !Number.isFinite(b) || !(limit >= 30 && limit <= 130)) continue;
-    out.push({ road, dir: dirGroup(dir), from: Math.min(a, b), to: Math.max(a, b), limit, name: String(s.SectionName || '') });
+    out.push({ id: String(s.SectionID || ''), road, dir: dirGroup(dir), from: Math.min(a, b), to: Math.max(a, b), limit, name: String(s.SectionName || ''), startKm: a, endKm: b });
   }
   return out;
+}
+
+// XML 裡找出所有「有 key 欄位」的物件（不同版本的外層標籤名稱不一樣）
+function findRecords(node, key, out = []) {
+  if (!node || typeof node !== 'object') return out;
+  if (Array.isArray(node)) { for (const x of node) findRecords(x, key, out); return out; }
+  if (key in node) { out.push(node); return out; }
+  for (const v of Object.values(node)) findRecords(v, key, out);
+  return out;
+}
+
+/**
+ * 路段即時路況（LiveTraffic）：每個路段（交流道之間）目前的旅行時間（秒）與平均車速
+ * 回傳 Map(SectionID → { tt: 秒, spd: km/h })
+ */
+export async function getLiveTraffic() {
+  const doc = await fetchXml(URLS.live, 60e3);
+  const map = new Map();
+  for (const r of findRecords(doc, 'SectionID')) {
+    const tt = num(r.TravelTime), spd = num(r.TravelSpeed);
+    if (!(tt > 0) && !(spd > 0)) continue;
+    map.set(String(r.SectionID), { tt: tt > 0 ? tt : null, spd: spd > 0 ? spd : null, lvl: num(r.CongestionLevelID ?? r.CongestionLevel) });
+  }
+  return map;
 }
 
 /** 官方路段速限：道路名稱、方向相同、里程落在路段內 */

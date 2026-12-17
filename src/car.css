@@ -411,3 +411,9 @@ body:not(.nomap) .cms-sign { display:none; }
 .lane.my-exit .n { color:#86efac !important; font-weight:900; }
 @keyframes myExit { 50% { outline-color:#bbf7d0; } }
 .lane.rec-l.my-exit .n { color:#065f46 !important; }
+/* 路段旅行時間 */
+.tt-box { margin-bottom:8px; }
+.tt-row { display:flex; align-items:baseline; gap:8px; padding:6px 10px; margin:3px 0; border-radius:8px; background:#0f172a; border-left:4px solid var(--c); }
+.tt-row .tt-n { flex:1; color:#cbd5e1; font-weight:700; }
+.tt-row b { color:#fff; font-size:1.15em; }
+.tt-row small { color:var(--c); font-weight:700; min-width:4.5em; text-align:right; }

@@ -42,7 +42,13 @@ function at(path, km) {
 }
 
 // 示範用路段（交流道位置）
-export const DEMO_SECTIONS = [{ road: '國道1號', dir: 'S', from: 15, to: 22, limit: 100, name: '示範路段' }, { road: '國道1號', dir: 'S', from: 22, to: 30, limit: 100, name: '示範路段2' }];
+export const DEMO_SECTIONS = [
+  { road: '國道1號', dir: 'S', from: 10.9, to: 15.0, limit: 100, name: '汐止-東湖', tt: 190, spd: 78 },
+  { road: '國道1號', dir: 'S', from: 15.0, to: 17.1, limit: 100, name: '東湖-內湖', tt: 140, spd: 54 },
+  { road: '國道1號', dir: 'S', from: 17.1, to: 22.0, limit: 100, name: '內湖-圓山', tt: 610, spd: 29 },
+  { road: '國道1號', dir: 'S', from: 22.0, to: 23.6, limit: 100, name: '圓山-台北', tt: 95, spd: 61 },
+  { road: '國道1號', dir: 'S', from: 23.6, to: 30.0, limit: 100, name: '台北-五股', tt: 300, spd: 77 },
+];
 
 // 示範用門架看板
 export const DEMO_CMS = [{ id: 'DEMO-CMS-1', road: '國道1號', dir: 'S', km: 21.5, lat: 25.06, lon: 121.55, lines: ['內湖-圓山 壅塞', '請減速慢行'] }];
