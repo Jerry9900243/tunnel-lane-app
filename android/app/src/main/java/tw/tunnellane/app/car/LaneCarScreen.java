@@ -777,8 +777,8 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
                     long wait = Math.max(0, bootAt + 7000 - SystemClock.elapsedRealtime());
                     // 開場動畫（地圖從地球飛進來）會自己在落地時唸「GPS已啟動」：先問畫面，畫面要唸就不重複
                     final LaneEngine e0 = engine;
-                    e0.eval("!!(window.__gpsIntro&&window.__gpsIntro())", v -> {
-                        if ("true".equals(v)) return;
+                    e0.eval("!!(window.__gpsIntro&&window.__gpsIntro())", res -> {
+                        if ("true".equals(res)) return;
                         main.postDelayed(() -> { if (engine != null) engine.chimeThenSay(false, "GPS已啟動"); }, wait);
                     });
                 }
