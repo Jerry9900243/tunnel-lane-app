@@ -492,6 +492,7 @@ async function renderAutoStatus() {
   try { st = await LaneAuto.getStatus(); } catch { return; }
   $('#aaSection').hidden = false;
   $('#aaAuto').checked = !!st.autoStart;
+  if ($('#aaHome')) $('#aaHome').checked = st.stayHome !== false;
   const items = [
     ['location', st.location, '定位權限'],
     ['bgLocation', st.bgLocation, '定位「一律允許」（背景自動啟動需要）'],
@@ -520,6 +521,7 @@ function initAuto() {
     await LaneAuto.setAutoStart({ enabled: e.target.checked });
     renderAutoStatus();
   });
+  $('#aaHome')?.addEventListener('change', async (e) => { await LaneAuto.setStayHome({ enabled: e.target.checked }); });
   $('#ytLogin').addEventListener('click', () => LaneAuto.youtubeLogin());
   $('#aaTest').addEventListener('click', async () => {
     try { await LaneAuto.test(); $('#aaTest').textContent = '✅ 已在背景啟動，前方壅塞時會語音播報（10 分鐘）'; }

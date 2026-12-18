@@ -39,6 +39,7 @@ public class LaneAutoPlugin extends Plugin {
         Context c = getContext();
         JSObject r = new JSObject();
         r.put("autoStart", AutoPrefs.autoStart(c));
+        r.put("stayHome", AutoPrefs.stayHome(c));
         r.put("bluetooth", Build.VERSION.SDK_INT < 31 || granted(Manifest.permission.BLUETOOTH_CONNECT));
         r.put("location", granted(Manifest.permission.ACCESS_FINE_LOCATION));
         r.put("bgLocation", Build.VERSION.SDK_INT < 29 || granted(Manifest.permission.ACCESS_BACKGROUND_LOCATION));
@@ -51,6 +52,12 @@ public class LaneAutoPlugin extends Plugin {
         for (String p : CAR_PERMS) if (permDefined(p) && !granted(p)) car = false;
         r.put("carSpeed", car);
         call.resolve(r);
+    }
+
+    @PluginMethod
+    public void setStayHome(PluginCall call) {
+        AutoPrefs.setStayHome(getContext(), Boolean.TRUE.equals(call.getBoolean("enabled", true)));
+        call.resolve();
     }
 
     @PluginMethod
