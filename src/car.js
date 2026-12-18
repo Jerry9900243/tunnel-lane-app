@@ -325,7 +325,8 @@ async function init() {
       });
     } else startGps();
   }
-  if (BOOT_DEFER) await new Promise((r) => setTimeout(r, BOOT_DEFER));
+  // 開機時路況資料等甩表結束才載入（解析資料很吃效能，甩表那 3 秒不被打斷）
+  if (BOOT_DEFER) await new Promise((r) => setTimeout(r, BOOT ? BOOT_MS + SWEEP_MS + 900 : BOOT_DEFER));
   await refresh();
   if (!state.idlePaused && !state.refreshT) state.refreshT = setInterval(refresh, REFRESH_MS);
 }
@@ -2150,9 +2151,10 @@ function startIntro() {
     if (performance.now() - t0 > 25_000) { intro.hold = false; if (state.loc) followView(true); return; }
     setTimeout(tryFly, 200);
   };
-  setTimeout(tryFly, BOOT_MS + 800);
+  setTimeout(tryFly, BOOT_MS + SWEEP_MS + 100);   // 甩表完才開始飛（不跟甩表搶效能）
 }
 const FLY_MS = 3200;
+const SWEEP_MS = 3000;
 function flyIntro() {
   const pos = state.disp || state.loc;
   if (state.loc.heading != null && state.loc.speed != null && state.loc.speed * 3.6 > 8) state.bearing = state.loc.heading;
@@ -2167,11 +2169,12 @@ function sweepGauge() {
   const clu = state.clu;
   if (!clu) return;
   intro.sweep = true;
-  const UP = 750, DOWN = 950, t0 = performance.now();
-  const eo = (x) => 1 - Math.pow(1 - x, 3), eio = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+  // 上去、下來各 1.5 秒；速度接近等速（頭尾稍微緩一點）→ 數字每格前進的量差不多，看起來是連續滾動不是跳
+  const UP = 1500, DOWN = 1500, t0 = performance.now();
+  const ease = (x) => 0.75 * x + 0.25 * (0.5 - Math.cos(Math.PI * x) / 2);
   const step = (t) => {
     const e = t - t0;
-    const f = e < UP ? eo(e / UP) : e < UP + DOWN ? 1 - eio((e - UP) / DOWN) : 0;
+    const f = e < UP ? ease(e / UP) : e < UP + DOWN ? 1 - ease((e - UP) / DOWN) : 0;
     const v = 280 * Math.max(0, f);
     clu.setSpeed(v, Math.round(v));
     clu.setBrake(f);
