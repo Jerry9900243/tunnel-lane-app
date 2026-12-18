@@ -39,6 +39,8 @@ const $ = (s) => document.querySelector(s);
 installNativeFetch();
 installEmbedFetch();
 
+// 開場動畫狀態（甩表、地圖從地球飛進來）
+const intro = { hold: false, sweep: false, flown: false, gps: false };
 const state = {
   leftAuto: true, leftMode: null, lastSpec: null,
   traffic: null, lastRefresh: 0, refreshing: false,
@@ -577,7 +579,8 @@ function initGlMap(gl) {
   renderSharp();
   gl.on('dragstart', () => setFollow(false));
   gl.on('zoomend', () => renderMap());
-  gl.ready.then(() => { state.mapKey = ''; renderMap(); drawRoute(); if (state.loc) { updateCarMarker(); if (state.follow) followView(true); } });
+  if (intro.hold) gl.earth(state.loc?.lat, state.loc?.lon);
+  gl.ready.then(() => { gl.loaded = true; state.mapKey = ''; renderMap(); drawRoute(); if (state.loc) { updateCarMarker(); if (state.follow) followView(true); } });
 }
 
 // 向量地圖載不出來（圖資被擋、WebGL 掛掉）→ 自動改回點陣地圖
@@ -797,6 +800,7 @@ function targetZoom() {
 
 // 每個畫面呼叫一次；force = 立刻對準（按「目前位置」、改縮放時）
 function followView(force = true, frameDt = 0) {
+  if (intro.hold && state.gl) return; // 開場地圖還停在地球／正在飛：不要跟隨
   const loc = state.loc, map = state.map;
   if (!loc || (!map && !state.gl)) return;
   const now = performance.now();
@@ -1851,6 +1855,7 @@ function gaugeStep(t) {
   if (moving && !document.hidden) gauge.raf = requestAnimationFrame(gaugeStep);
 }
 function drawGauge() {
+  if (intro.sweep) return; // 開場甩表中：先不要蓋掉
   const kmh = gauge.shown, disp = gauge.disp;
   setText($('#spdNum'), disp == null ? '–' : String(Math.max(0, disp)));
   // 環形錶：0～160 km/h 對應 270°；光條長度＝車速（用小數，光條連續移動）
@@ -2128,15 +2133,66 @@ function renderTunnelList() {
   el.querySelectorAll('.row').forEach((b) => b.addEventListener('click', () => pick({ kind: 'tunnel', id: b.dataset.id, dir: b.dataset.dir })));
 }
 
+// ── 開場：開機動畫散開後「甩表」（0 → 280 → 0，煞車光條一起），地圖從地球飛進目前位置，落地時剛好唸完「GPS已啟動」──
+// 原生端第一次拿到車子 GPS 時先問：開場會自己唸「GPS已啟動」就回 true（原生端不再唸，避免唸兩次）
+window.__gpsIntro = () => intro.hold || intro.gps;
+function startIntro() {
+  if (!state.clu && !$('#map')) return;
+  intro.hold = true;
+  state.gl?.earth(state.loc?.lat, state.loc?.lon);
+  setTimeout(sweepGauge, BOOT_MS);              // 動畫散開、主畫面出現的那一刻甩表
+  const t0 = performance.now();
+  const tryFly = () => {
+    if (!intro.hold) return;
+    if (state.gl?.loaded && state.loc) { flyIntro(); return; }
+    // 沒有向量地圖（改用點陣地圖）或 25 秒都沒定位：放棄開場飛行，照常跟隨
+    if (!state.gl && state.map) { intro.hold = false; return; }
+    if (performance.now() - t0 > 25_000) { intro.hold = false; if (state.loc) followView(true); return; }
+    setTimeout(tryFly, 200);
+  };
+  setTimeout(tryFly, BOOT_MS + 800);
+}
+const FLY_MS = 3200;
+function flyIntro() {
+  const pos = state.disp || state.loc;
+  if (state.loc.heading != null && state.loc.speed != null && state.loc.speed * 3.6 > 8) state.bearing = state.loc.heading;
+  const pitch = state.view === '3d' ? 50 : 0;
+  state.pitch = pitch;
+  state.gl.flyIntro({ lat: pos.lat, lon: pos.lon, zoom: targetZoom() - 1, bearing: state.northUp ? 0 : state.bearing, pitch, f: pitch > 1 ? 0.78 : 0.72, duration: FLY_MS });
+  // 提示音＋「GPS已啟動」約 1.7 秒：讓它剛好在落地時唸完
+  setTimeout(() => { intro.gps = true; if (N?.chimeSay) N.chimeSay('GPS已啟動'); else speak('GPS已啟動'); }, FLY_MS - 1700);
+  setTimeout(() => { intro.hold = false; intro.flown = true; if (state.follow) followView(true); }, FLY_MS + 60);
+}
+function sweepGauge() {
+  const clu = state.clu;
+  if (!clu) return;
+  intro.sweep = true;
+  const UP = 750, DOWN = 950, t0 = performance.now();
+  const eo = (x) => 1 - Math.pow(1 - x, 3), eio = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+  const step = (t) => {
+    const e = t - t0;
+    const f = e < UP ? eo(e / UP) : e < UP + DOWN ? 1 - eio((e - UP) / DOWN) : 0;
+    const v = 280 * Math.max(0, f);
+    clu.setSpeed(v, Math.round(v));
+    clu.setBrake(f);
+    setText($('#spdNum'), String(Math.round(v)));
+    const fill = $('#gFill');
+    if (fill) { const pct = Math.min(100, (v / 160) * 100); fill.style.strokeDasharray = `${pct.toFixed(2)} 101`; fill.style.opacity = pct < 0.6 ? '0' : '1'; }
+    if (e < UP + DOWN) requestAnimationFrame(step);
+    else { intro.sweep = false; drawGauge(); }
+  };
+  requestAnimationFrame(step);
+}
+
 // Android Auto 車機畫面：連上時播一次載入動畫（手機車載模式、背景語音不播）
 // 開機音由手機原生端播：聲音真正開始響時呼叫 window.__bootGo → 動畫同一刻開始（不會畫面先跑、聲音慢半拍）
 // 開機音等動畫第一格真的畫到車機上才播（車機畫面還沒出來時不會先響）
 const BOOT = N && MODE === 'car' && !EMBED && !params.has('noboot') && playBootAnim({
   waitSound: !!N.playBootSound,
   onFirstFrame: () => { try { N.playBootSound?.(); } catch { window.__bootGo?.(); } },
-  onStart: () => setTimeout(() => speak('車載模式已啟動'), BOOT_MS + 900),
+  onStart: () => { setTimeout(() => speak('車載模式已啟動'), BOOT_MS + 900); startIntro(); },
 });
-if (BOOT) window.__bootGo = () => BOOT.go();
+if (BOOT) { window.__bootGo = () => BOOT.go(); intro.hold = true; } // 開機動畫期間地圖就先停在地球、GPS 語音交給開場
 // 動畫播放時，地圖與路況晚 2 秒才開始載入（粒子飛進來那段不跟動畫搶效能 → 開頭不卡）
 const BOOT_DEFER = BOOT ? 2000 : 0;
 init();

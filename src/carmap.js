@@ -190,6 +190,12 @@ class GlCarMap {
   zoomAround(x, y, f) {
     this.map.zoomTo(this.map.getZoom() + Math.log2(f), { duration: 0, around: this.map.unproject([x, y]) });
   }
+  // 開場：先拉到「地球」高度，再飛進目前位置（落地時跟一般跟隨的鏡頭完全一樣，接得上不會跳）
+  earth(lat, lon) { this.map.jumpTo({ center: [lon ?? 121, lat ?? 23.7], zoom: 1.6, bearing: 0, pitch: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 } }); }
+  flyIntro({ lat, lon, zoom, bearing, pitch, f, duration }) {
+    const h = this.size().y;
+    this.map.flyTo({ center: [lon, lat], zoom, bearing, pitch, padding: { top: Math.max(0, h * (2 * f - 1)), bottom: 0, left: 0, right: 0 }, duration, curve: 1.5, essential: true });
+  }
   flat() { this.map.jumpTo({ bearing: 0, pitch: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 } }); }
 
   // 字體大小切換（大字／標準）：直接改字級，不會變糊

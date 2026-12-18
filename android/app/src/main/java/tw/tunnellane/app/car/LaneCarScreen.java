@@ -775,7 +775,12 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
                     carGpsAnnounced = true;
                     // 開機音＋載入動畫＋「車載模式已啟動」約 5 秒：GPS 太早接上就排在後面，不疊在一起
                     long wait = Math.max(0, bootAt + 7000 - SystemClock.elapsedRealtime());
-                    main.postDelayed(() -> { if (engine != null) engine.chimeThenSay(false, "GPS已啟動"); }, wait);
+                    // 開場動畫（地圖從地球飛進來）會自己在落地時唸「GPS已啟動」：先問畫面，畫面要唸就不重複
+                    final LaneEngine e0 = engine;
+                    e0.eval("!!(window.__gpsIntro&&window.__gpsIntro())", v -> {
+                        if ("true".equals(v)) return;
+                        main.postDelayed(() -> { if (engine != null) engine.chimeThenSay(false, "GPS已啟動"); }, wait);
+                    });
                 }
             };
             carSensors.addCarHardwareLocationListener(CarSensors.UPDATE_RATE_FASTEST, ContextCompat.getMainExecutor(getCarContext()), carLocListener);
