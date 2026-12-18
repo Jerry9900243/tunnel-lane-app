@@ -293,8 +293,9 @@ async function init() {
   if (N && MODE === 'car') setInterval(drTick, 500);
   if (N || EMBED) {
     // 告訴手機頁面：車機畫面正在播報，手機那邊不要重複唸
-    const beat = () => localStorage.setItem('engine-alive', String(Date.now()));
-    beat(); setInterval(beat, 10_000);
+    // car-alive：車機畫面正開著（手機這時打開 App 就不再放開機音，避免兩邊聲音疊在一起）
+    const beat = () => { localStorage.setItem('engine-alive', String(Date.now())); if (MODE === 'car' && N) localStorage.setItem('car-alive', String(Date.now())); };
+    beat(); setInterval(beat, 5_000);
   }
   if (!N) {
     // iPhone／瀏覽器：用手機 GPS
