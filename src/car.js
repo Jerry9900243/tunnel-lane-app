@@ -322,6 +322,7 @@ async function init() {
       });
     } else startGps();
   }
+  if (BOOT_DEFER) await new Promise((r) => setTimeout(r, BOOT_DEFER));
   await refresh();
   if (!state.idlePaused && !state.refreshT) state.refreshT = setInterval(refresh, REFRESH_MS);
 }
@@ -597,7 +598,7 @@ function initUi() {
   // 向量地圖（字清楚、轉向時字保持正的）；手機不支援 WebGL 或加 ?raster 時用原本的點陣地圖
   // （背景語音模式不載入地圖程式，省記憶體）
   if (!NOMAP && !params.has('raster')) {
-    import('./carmap.js')
+    new Promise((r) => setTimeout(r, BOOT_DEFER)).then(() => import('./carmap.js'))
       .then(({ createGlMap }) => createGlMap('map', { big: !state.sharp, onFail: glFailed }))
       .catch((e) => { console.warn(e); return null; })
       .then((gl) => {
@@ -2127,9 +2128,12 @@ function renderTunnelList() {
 }
 
 // Android Auto 車機畫面：連上時播一次載入動畫（手機車載模式、背景語音不播）
-if (N && MODE === 'car' && !EMBED && playBootAnim()) {
-  // 開機音跟動畫同時開始；主畫面完全出現後才唸「車載模式已啟動」
-  try { N.playBootSound?.(); } catch { /* ignore */ }
-  setTimeout(() => speak('車載模式已啟動'), BOOT_MS + 900);   // 開機音的回音約 4.7 秒結束
+// 開機音由手機原生端播：聲音真正開始響時呼叫 window.__bootGo → 動畫同一刻開始（不會畫面先跑、聲音慢半拍）
+const BOOT = N && MODE === 'car' && !EMBED && playBootAnim({ waitSound: !!N.playBootSound, onStart: () => setTimeout(() => speak('車載模式已啟動'), BOOT_MS + 900) });
+if (BOOT) {
+  window.__bootGo = BOOT.go;
+  try { N.playBootSound?.(); } catch { BOOT.go(); }
 }
+// 動畫播放時，地圖與路況晚 2 秒才開始載入（粒子飛進來那段不跟動畫搶效能 → 開頭不卡）
+const BOOT_DEFER = BOOT ? 2000 : 0;
 init();

@@ -3,9 +3,12 @@
 // - 直式、橫式都置中，大小依螢幕短邊縮放
 const KEY = 'boot-anim-shown';
 
-/** 回傳 true＝有播（給呼叫端同步播開機音、動畫結束後再唸語音） */
+/** 有播時回傳一個物件（沒播回傳 false）：
+ *  - 傳 { waitSound: true }：先停在黑畫面，等呼叫端在開機音「真正開始響」時呼叫 .go()，動畫才開始 → 畫面跟聲音對齊
+ *    （最多等 1.5 秒，聲音出不來也照常播）
+ *  - onStart：動畫真正開始的那一刻（用來排「車載模式已啟動」語音） */
 export const BOOT_MS = 4000;
-export function playBootAnim() {
+export function playBootAnim({ waitSound = false, onStart } = {}) {
   try { if (sessionStorage.getItem(KEY)) { document.getElementById('bootCover')?.remove(); return false; } sessionStorage.setItem(KEY, '1'); } catch { /* 不能記就照播 */ }
   const cv = document.createElement('canvas');
   cv.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;z-index:99999;pointer-events:none;background:#02040a';
@@ -60,10 +63,11 @@ export function playBootAnim() {
       ba: Math.atan2(p[1] - CY, p[0] - CX) + (Math.random() - 0.5) * 0.8, bs: (260 + Math.random() * 420) * Math.max(1, far / 470), sz: (0.7 + Math.random() * 1.3) * Math.max(1, base * 0.8) });
   }
   const K = 1.16, T = 3.45; // 時間軸（秒）× K ≈ 4 秒
-  // 動畫時鐘：每格最多前進 1/30 秒 → 開 App 時手機忙著載入卡一下，動畫只會稍微放慢，不會直接跳格
-  let clock = 0, last = 0, covered = false;
+  // 動畫時鐘：照真實時間走（跟開機音對齊）；只有手機忙到卡超過 0.1 秒時才吃掉多的時間，不會一次跳一大段
+  let clock = 0, last = 0, covered = false, started = !waitSound;
   function frame(now) {
-    clock += last ? Math.min(1 / 30, (now - last) / 1000) : 0; last = now;
+    if (!started) { c.fillStyle = '#02040a'; c.fillRect(0, 0, W, H); requestAnimationFrame(frame); return; }
+    clock += last ? Math.min(0.1, (now - last) / 1000) : 0; last = now;
     const t = clock / K;
     c.globalCompositeOperation = 'source-over'; c.globalAlpha = 1; c.fillStyle = '#02040a'; c.fillRect(0, 0, W, H);
     const bg = c.createRadialGradient(CX, CY, 0, CX, CY, far);
@@ -104,5 +108,8 @@ export function playBootAnim() {
     if (t < T) requestAnimationFrame(frame); else cv.remove();
   }
   requestAnimationFrame(frame);
-  return true;
+  const go = () => { if (started === true && ctl.went) return; started = true; ctl.went = true; last = 0; clock = 0; onStart?.(); };
+  const ctl = { went: false, go };
+  if (waitSound) setTimeout(go, 1500); else { ctl.went = true; onStart?.(); }
+  return ctl;
 }

@@ -504,7 +504,7 @@ public class LaneEngine {
             mp.setOnCompletionListener(p -> { try { p.release(); } catch (Exception ignored) { } releaseBootFocus(); if (!tts.isSpeaking()) abandonFocus(); });
             mp.setOnErrorListener((p, w, x) -> { try { p.release(); } catch (Exception ignored) { } releaseBootFocus(); return true; });
             // 音樂正在播（例如 Android Auto 重新連上、音樂自動續播）：請音樂暫停幾秒讓開機音完整播完，播完自動繼續；沒音樂就照舊
-            mp.setOnPreparedListener(p -> { requestBootFocus(); p.start(); });
+            mp.setOnPreparedListener(p -> { requestBootFocus(); p.start(); if (!destroyed) web.evaluateJavascript("window.__bootGo&&window.__bootGo()", null); }); // 聲音開始響的同一刻叫動畫開始
             mp.prepareAsync();
         } catch (Exception e) { Log.w(TAG, "開機音播放失敗", e); }
     }
