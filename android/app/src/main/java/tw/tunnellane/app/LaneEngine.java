@@ -218,6 +218,7 @@ public class LaneEngine {
     public void destroy() {
         synchronized (ALL) { ALL.remove(this); }
         destroyed = true;
+        releaseBootFocus();
         if (sm != null && baroListener != null) { try { sm.unregisterListener(baroListener); } catch (Exception ignored) { } }
         if (lm != null && listener != null) {
             try { lm.removeUpdates(listener); } catch (Exception ignored) { }
@@ -500,9 +501,10 @@ public class LaneEngine {
                 }
                 mp.setDataSource(f.getAbsolutePath());
             }
-            mp.setOnCompletionListener(p -> { try { p.release(); } catch (Exception ignored) { } if (!tts.isSpeaking()) abandonFocus(); });
-            mp.setOnErrorListener((p, w, x) -> { try { p.release(); } catch (Exception ignored) { } return true; });
-            mp.setOnPreparedListener(p -> { requestFocus(); p.start(); });
+            mp.setOnCompletionListener(p -> { try { p.release(); } catch (Exception ignored) { } releaseBootFocus(); if (!tts.isSpeaking()) abandonFocus(); });
+            mp.setOnErrorListener((p, w, x) -> { try { p.release(); } catch (Exception ignored) { } releaseBootFocus(); return true; });
+            // 音樂正在播（例如 Android Auto 重新連上、音樂自動續播）：請音樂暫停幾秒讓開機音完整播完，播完自動繼續；沒音樂就照舊
+            mp.setOnPreparedListener(p -> { requestBootFocus(); p.start(); });
             mp.prepareAsync();
         } catch (Exception e) { Log.w(TAG, "開機音播放失敗", e); }
     }
@@ -592,6 +594,30 @@ public class LaneEngine {
         } else {
             audio.requestAudioFocus(null, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK);
         }
+    }
+
+    private void requestBootFocus() {
+        if (audio == null) return;
+        boolean music = false;
+        try { music = audio.isMusicActive(); } catch (Exception ignored) { }
+        if (!music) { requestFocus(); return; }
+        if (Build.VERSION.SDK_INT >= 26) {
+            AudioFocusRequest req = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                    .setAudioAttributes(new AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
+                    .build();
+            bootFocus = req;
+            audio.requestAudioFocus(req);
+        } else {
+            audio.requestAudioFocus(null, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT);
+        }
+    }
+    private Object bootFocus;
+    /** 開機音播完：把「暫停音樂」還回去（跟語音的焦點分開，避免音樂一直停著） */
+    private void releaseBootFocus() {
+        if (audio == null) return;
+        if (Build.VERSION.SDK_INT >= 26) { if (bootFocus != null) { audio.abandonAudioFocusRequest((AudioFocusRequest) bootFocus); bootFocus = null; } }
     }
 
     private void abandonFocus() {

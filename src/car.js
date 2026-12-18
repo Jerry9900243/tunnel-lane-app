@@ -229,7 +229,8 @@ window.__carSpeed = (v, status, note) => {
     if (!(prev === 1 && !ok && status === 3)) showAlert({ title: ok ? '🚗 車速來源：車輛' : '🚗 車速來源：GPS', body: msg });
     try { localStorage.setItem('car-speed-test', JSON.stringify({ ok, status, note: msg, at: new Date().toLocaleString('zh-TW', { hour12: false }) })); } catch { /* ignore */ }
   }
-  if (ok && MODE === 'car') updateBadge(state.badgeSmall ?? !!state.match);
+  // 沒有定位（地下室）：整個左邊重畫一次（儀表取代「等待 GPS」），有定位時只更新時速
+  if (ok && MODE === 'car') { if (!state.loc && $('#viewMain') && !$('#emptyMsg').hidden) renderPanel(); else updateBadge(state.badgeSmall ?? !!state.match); }
 };
 // 車輛資訊測試結果（原生端每次開車機畫面測一次）：存起來給手機 ⚙ 設定看；跟上次不同時才提示
 window.__carInfoTest = (r) => {
@@ -243,6 +244,8 @@ window.__carInfoTest = (r) => {
   } catch { /* ignore */ }
 };
 const carSpeedFresh = () => state.carSpd && performance.now() - state.carSpd.t < 2500;
+// 停車時車子不一定持續送車速：1 分鐘內收過就算「車子有連著」（地下室沒 GPS 時儀表照樣顯示，不會一下有一下沒有）
+const carSpeedSeen = () => state.carSpd && performance.now() - state.carSpd.t < 60_000;
 
 // ── 加速度（煞車力道用）：車上的加速度計優先，沒有就用手機的 ──
 // 取「水平方向」的加速度大小（去掉重力），再平滑；只在減速時當成煞車力道
@@ -1372,7 +1375,7 @@ function renderMain() {
   if (!sec) {
     const ta0 = $('#tunnelAhead');
     if (!state.loc) ta0.hidden = true;
-    if (state.loc) {
+    if (state.loc || carSpeedSeen()) {
       // 平面道路：車道動畫、建議列淡出（版面先不動）→ 淡出完才收起版面；雙圓同時放大到中間
       empty.hidden = true;
       wrap.classList.add('off', 'free');
@@ -1713,7 +1716,7 @@ function fadeShow(el) {
 function updateBadge(small) {
   const b = $('#spdBadge'), clu = state.clu;
   // 有車輛車速時一律用車速（每秒最多 10 次，跟儀表一致；GPS 還沒定位、訊號弱、進隧道都照樣顯示）
-  const fromCar = carSpeedFresh();
+  const fromCar = carSpeedFresh() || (!state.loc && carSpeedSeen());
   if (!state.loc && !fromCar) { b.hidden = true; clu?.hideNow(); state.cluMode = null; return; }
   const ms = fromCar ? state.carSpd.v : state.loc.speed;
   const kmh = ms != null ? Math.round(ms * 3.6) : null;

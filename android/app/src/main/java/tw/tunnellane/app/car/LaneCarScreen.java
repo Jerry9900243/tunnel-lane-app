@@ -166,6 +166,10 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
         if (surface == null) return;
         int w = sc.getWidth(), h = sc.getHeight();
         int dpi = sc.getDpi() > 0 ? sc.getDpi() : 160;
+        // 畫布被拿走很久（停車下車、Android Auto 斷線又連回來）：網頁可能已經停止繪圖 → 整個重建，不要接回去變黑屏
+        long gone = surfaceGoneAt > 0 ? SystemClock.elapsedRealtime() - surfaceGoneAt : 0;
+        surfaceGoneAt = 0;
+        if (gone > 30_000 && display != null) { Log.i(TAG, "畫布離開 " + gone / 1000 + " 秒，重建車機畫面"); build(surface, w, h, dpi); return; }
         // 倒車顯影 / 切到別的畫面再回來：沿用原本的網頁，只把新的畫布接上去（不重新載入 → 不黑屏、音樂不斷）
         if (display != null && engine != null && presentation != null) {
             try {
@@ -177,6 +181,8 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
                 if (root != null) { root.requestLayout(); root.invalidate(); }
                 engine.getView().invalidate();
                 engine.eval("window.dispatchEvent(new Event('resize'));window.__map&&window.__map.invalidateSize(false)");
+                surfaceNow = surface;
+                watchFrames(2500);
                 return;
             } catch (Exception e) {
                 Log.w(TAG, "重接畫布失敗，改為重建", e);
@@ -207,7 +213,7 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
                 pushDark();
                 startCarSpeed();
                 startCarMotion();
-                main.postDelayed(this::runCarInfoTest, 3000);
+                main.postDelayed(this::runCarInfoTest, 12000); // 等開機動畫、地圖都載入完才測，不跟開頭搶效能
             });
             // 網頁繪圖程序被回收 → 用目前的畫布整個重建
             engine.setOnGone(() -> {
@@ -223,6 +229,7 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
             presentation.show();
             main.postDelayed(speedTick, 1000);
             DriveService.setCarScreenActive(getCarContext(), true);
+            watchFrames(9000);
         } catch (Exception e) {
             Log.e(TAG, "車機畫面啟動失敗", e);
             release();
@@ -315,10 +322,34 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
         if (engine != null) engine.eval("window.__car&&window.__car.scale(" + focusX / density + "," + focusY / density + "," + scaleFactor + ")");
     }
 
+    // 黑屏防護：確認網頁真的有在畫（下一個畫面有跑到）；沒有就用目前的畫布整個重建（最多連續 2 次）
+    private long surfaceGoneAt;
+    private int frameRebuilds;
+    private void watchFrames(long delayMs) {
+        final LaneEngine e0 = engine;
+        if (e0 == null) return;
+        main.postDelayed(() -> {
+            if (engine != e0 || surfaceNow == null) return;
+            e0.eval("window.__fr=0;requestAnimationFrame(function(){window.__fr=1});1");
+            main.postDelayed(() -> {
+                if (engine != e0 || surfaceNow == null) return;
+                e0.eval("window.__fr", v -> {
+                    if ("1".equals(v)) { frameRebuilds = 0; return; }
+                    Surface sf = surfaceNow;
+                    if (engine != e0 || sf == null || !sf.isValid() || frameRebuilds >= 2) return;
+                    frameRebuilds++;
+                    Log.w(TAG, "車機畫面沒有在繪圖（" + v + "），重建");
+                    build(sf, width, height, this.dpi);
+                });
+            }, 1500);
+        }, delayMs);
+    }
+
     @Override
     public void onSurfaceDestroyed(@NonNull SurfaceContainer sc) {
         // 畫布暫時被拿走（倒車顯影、切換畫面）：網頁繼續在背景跑，等畫布回來再接上
         surfaceNow = null;
+        surfaceGoneAt = SystemClock.elapsedRealtime();
         if (display != null) { try { display.setSurface(null); } catch (Exception ignored) { } }
     }
 
