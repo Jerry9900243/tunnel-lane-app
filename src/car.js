@@ -2130,7 +2130,7 @@ function renderTunnelList() {
 // Android Auto 車機畫面：連上時播一次載入動畫（手機車載模式、背景語音不播）
 // 開機音由手機原生端播：聲音真正開始響時呼叫 window.__bootGo → 動畫同一刻開始（不會畫面先跑、聲音慢半拍）
 // 開機音等動畫第一格真的畫到車機上才播（車機畫面還沒出來時不會先響）
-const BOOT = N && MODE === 'car' && !EMBED && playBootAnim({
+const BOOT = N && MODE === 'car' && !EMBED && !params.has('noboot') && playBootAnim({
   waitSound: !!N.playBootSound,
   onFirstFrame: () => { try { N.playBootSound?.(); } catch { window.__bootGo?.(); } },
   onStart: () => setTimeout(() => speak('車載模式已啟動'), BOOT_MS + 900),

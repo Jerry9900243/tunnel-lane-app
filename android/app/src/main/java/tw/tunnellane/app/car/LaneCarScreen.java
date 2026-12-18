@@ -171,7 +171,8 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
         // 畫布被拿走很久（停車下車、Android Auto 斷線又連回來）：網頁可能已經停止繪圖 → 整個重建，不要接回去變黑屏
         long gone = surfaceGoneAt > 0 ? SystemClock.elapsedRealtime() - surfaceGoneAt : 0;
         surfaceGoneAt = 0;
-        if (gone > 30_000 && display != null) { Log.i(TAG, "畫布離開 " + gone / 1000 + " 秒，重建車機畫面"); build(surface, w, h, dpi); return; }
+        // 畫布離開再久（倒車顯影、停車）都先接回原本畫面；真的沒在畫，下面的黑屏檢查會先重接、再不行才重建
+        if (gone > 0) CarDiag.log(getCarContext(), "畫布離開 " + gone / 1000 + " 秒");
         // 倒車顯影 / 切到別的畫面再回來：沿用原本的網頁，只把新的畫布接上去（不重新載入 → 不黑屏、音樂不斷）
         if (display != null && engine != null && presentation != null) {
             try {
@@ -208,7 +209,9 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
             presentation = new Presentation(getCarContext(), display.getDisplay(), android.R.style.Theme_DeviceDefault_NoActionBar);
             if (presentation.getWindow() != null) presentation.getWindow().setBackgroundDrawable(new ColorDrawable(0xFF0B1220));
             bootAt = SystemClock.elapsedRealtime();
-            engine = new LaneEngine(presentation.getContext(), "car");
+            // 同一次車機畫面裡的重建（黑屏修復等）不再播開機動畫和開機音
+            engine = new LaneEngine(presentation.getContext(), builtOnce ? "car&noboot=1" : "car");
+            builtOnce = true;
             engine.setAlerts((title, body) -> CarToast.makeText(getCarContext(), title, CarToast.LENGTH_LONG).show());
             engine.setOnReady(() -> {
                 // 開機音、載入動畫與「車載模式已啟動」改由畫面（car.js）控制，三者同步
@@ -335,6 +338,7 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
 
     // 黑屏防護：確認網頁真的有在畫（下一個畫面有跑到）；沒有就用目前的畫布整個重建（最多連續 2 次）
     private long surfaceGoneAt;
+    private boolean builtOnce;
     private int frameRebuilds;
     private void watchFrames(long delayMs) {
         final LaneEngine e0 = engine;
