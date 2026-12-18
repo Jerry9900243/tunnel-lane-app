@@ -257,6 +257,20 @@ public class DriveService extends Service {
         }
     }
 
+    /** 手機上把 App 從「最近使用」滑掉：車機畫面一起關掉、背景服務停止，整個 App 結束（下次點開是全新啟動） */
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        super.onTaskRemoved(rootIntent);
+        tw.tunnellane.app.car.LaneCarScreen.closeAll();
+        // 用另一個 Handler：stopSelf → onDestroy 會清掉 main 上排好的工作
+        Handler h = new Handler(Looper.getMainLooper());
+        h.postDelayed(() -> {
+            try { stopForeground(true); } catch (Exception ignored) { }
+            stopSelf();
+            h.postDelayed(() -> android.os.Process.killProcess(android.os.Process.myPid()), 800);
+        }, 700);
+    }
+
     @Override
     public void onDestroy() {
         running = false;

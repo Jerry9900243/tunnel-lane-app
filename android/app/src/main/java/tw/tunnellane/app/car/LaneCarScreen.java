@@ -99,8 +99,19 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
         }
     };
 
+    // 手機上把 App 滑掉（從最近使用的 App 關閉）時，車機上的畫面也一起關掉（跟 Google 地圖一樣），方便黑屏時強制重開
+    private static final java.util.Set<LaneCarScreen> OPEN = java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
+    public static void closeAll() {
+        LaneCarScreen[] list;
+        synchronized (OPEN) { list = OPEN.toArray(new LaneCarScreen[0]); }
+        for (LaneCarScreen sc : list) {
+            try { CarDiag.log(sc.getCarContext(), "手機上關閉 App → 關閉車機畫面"); sc.getCarContext().finishCarApp(); } catch (Exception ignored) { }
+        }
+    }
+
     public LaneCarScreen(@NonNull CarContext ctx) {
         super(ctx);
+        synchronized (OPEN) { OPEN.add(this); }
         CarDiag.log(ctx, "車機畫面建立（App 已開 " + CarDiag.uptimeSec() + " 秒）");
         getLifecycle().addObserver(this);
         ctx.getCarService(AppManager.class).setSurfaceCallback(this);
@@ -402,6 +413,7 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
 
     @Override
     public void onDestroy(@NonNull LifecycleOwner owner) {
+        synchronized (OPEN) { OPEN.remove(this); }
         CarDiag.log(getCarContext(), "車機畫面關閉");
         release();
     }
