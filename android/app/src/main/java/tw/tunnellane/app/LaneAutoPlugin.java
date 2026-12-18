@@ -153,4 +153,18 @@ public class LaneAutoPlugin extends Plugin {
         android.app.Activity a = getActivity();
         if (a != null) a.runOnUiThread(a::finishAndRemoveTask);
     }
+
+    /** 車機畫面紀錄（開啟／畫布／黑屏檢查），給手機 ⚙ 設定複製 */
+    @PluginMethod
+    public void carDiag(PluginCall call) {
+        JSObject r = new JSObject();
+        r.put("log", tw.tunnellane.app.car.CarDiag.read(getContext()));
+        call.resolve(r);
+    }
+
+    @PluginMethod
+    public void clearCarDiag(PluginCall call) {
+        tw.tunnellane.app.car.CarDiag.clear(getContext());
+        call.resolve();
+    }
 }

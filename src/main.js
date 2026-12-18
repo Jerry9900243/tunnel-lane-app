@@ -591,6 +591,23 @@ function initNavPlaces() {
 
 // 車道數／限速行車紀錄（車機畫面或背景語音記錄，存在同一個 App 的 localStorage）
 const CAR_INFO_NAMES = { speed: '車速', model: '車型', compass: '指南針', car_gps: '車子的 GPS', accel: '車上加速度計', gyro: '車上陀螺儀', dark: '日夜模式', api: '車機版本', error: '錯誤' };
+// 🧾 車機畫面紀錄（黑屏、重建等過程；出問題時複製給開發者）
+async function initCarDiag() {
+  const row = $('#carDiagRow');
+  if (!row) return;
+  if (!isAndroidApp()) { row.remove(); return; }
+  const status = async () => {
+    try { const { log } = await LaneAuto.carDiag(); const n = (log || '').trim().split('\n').filter(Boolean).length; $('#carDiagStatus').textContent = `🧾 車機畫面紀錄：${n} 筆`; return log || ''; } catch { return ''; }
+  };
+  status();
+  $('#settingsBtn').addEventListener('click', status);
+  $('#carDiagCopy').addEventListener('click', async () => {
+    const log = await status();
+    try { await navigator.clipboard.writeText(`車機畫面紀錄\n${log}`); $('#carDiagCopy').textContent = '✅ 已複製'; } catch { $('#carDiagCopy').textContent = '❌ 無法複製'; }
+    setTimeout(() => { $('#carDiagCopy').textContent = '複製'; }, 2000);
+  });
+}
+
 function renderCarSpeedTest() {
   const box = $('#carInfoTest');
   if (box) {
@@ -767,6 +784,7 @@ function initSettings() {
   initAuto();
   initIncidents();
   initLaneLog();
+  initCarDiag();
   initNavPlaces();
   // 🧭 搜尋地址導航：選好地點 → 車機畫面（Android Auto／車載模式）接手導航
   $('#navSearchBtn').addEventListener('click', () => openNavSearch({
