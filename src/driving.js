@@ -121,6 +121,7 @@ export function matchRoad(roads, loc, hist, onlyRoad = null) {
  */
 const AMBIG_KM = 0.3;
 const NEAR_KM = 0.6;
+const MANUAL_KM = 1.5;
 
 /**
  * 只在指定道路上比對（導航已經知道在哪條國道）：先用一般比對，找不到再用較寬範圍（600 公尺內），
@@ -261,11 +262,18 @@ export class LevelTracker {
     this.lastT = tNow;
     // 還沒上任何國道、慢速行駛（市區平面道路）→ 記下地面高度
     if (!m) { if (kmhNow != null && kmhNow < 60) this.noteGroundRef(); return { m, info: null }; }
-    const pair = this.pairs(roads).find((p) => p.ground === m.road.name || p.elevated === m.road.name);
-    if (!pair) return { m, info: null };
-    const other = m.road.name === pair.ground ? pair.elevated : pair.ground;
-    // 另一層用比較寬的範圍找（偵測器連線可能偏離實際道路一兩百公尺，一般比對會找不到）
-    const mo = matchRoad(roads, loc, hist, other) || nearestOn(roads[other], m.dir, loc, m.dirKnown);
+    // 同一條平面國道可能有好幾段高架（國1：汐五高架、五楊高架）→ 挑離目前位置最近的那段，不是清單第一個
+    const cands = this.pairs(roads).filter((p) => p.ground === m.road.name || p.elevated === m.road.name);
+    if (!cands.length) return { m, info: null };
+    let pair = null, other = null, mo = null, best = Infinity;
+    for (const p of cands) {
+      const o = m.road.name === p.ground ? p.elevated : p.ground;
+      // 另一層用比較寬的範圍找（偵測器連線可能偏離實際道路一兩百公尺，一般比對會找不到）
+      const x = matchRoad(roads, loc, hist, o) || nearestOn(roads[o], m.dir, loc, m.dirKnown);
+      // 手動選過的那組優先（還在附近時）；其他照距離
+      const score = !x ? 1e9 : x.dist - (this.state.get(p.key)?.src === 'manual' && x.dist < MANUAL_KM ? 100 : 0);
+      if (!pair || score < best) { pair = p; other = o; mo = x; best = score; }
+    }
     const st = this.state.get(pair.key);
     const otherDist = mo && mo.dir === m.dir ? mo.dist : null;
     const near = otherDist != null && otherDist < NEAR_KM;   // 兩層在 600 公尺內（可以手動切換）
@@ -274,8 +282,9 @@ export class LevelTracker {
       const mm = name === m.road.name ? m : mo;
       return { m: mm, info: { pair, ambiguous: true, near, otherDist, layer: layerOf(name), src } };
     };
-    // 手動切換：兩層還在附近就一直有效
-    if (st?.src === 'manual' && near && (st.road === m.road.name || st.road === other)) return pick(st.road, 'manual');
+    // 手動切換：兩層還在 1.5 公里內就一直有效（偵測器連線跟實際道路有偏差，用 600 公尺太容易被取消）
+    const manualNear = otherDist != null && otherDist < MANUAL_KM;
+    if (st?.src === 'manual' && manualNear && (st.road === m.road.name || st.road === other)) return pick(st.road, 'manual');
     // 導航路線指定在哪一層
     if (navRoad && (navRoad === pair.ground || navRoad === pair.elevated) && (navRoad === m.road.name || near)) {
       this.state.set(pair.key, { road: navRoad, src: 'nav', at: Date.now() });

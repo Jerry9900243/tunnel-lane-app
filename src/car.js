@@ -184,7 +184,7 @@ window.__nativeBaro = (alt) => levels.noteAlt(alt);
 if (params.has('demo')) {
   window.__demoNavExit = (o) => { state.navExit = o; renderPanel(); };
   // 模擬導航路線接下來經過的路名（測車道級導航）
-  window.__demoNavRoads = (names) => { state.nav = names ? { rt: { steps: names.map((n) => ({ name: n })) }, spoken: new Set(), update: () => ({ next: { type: 'continue', icon: '⬆', text: '直行' }, dist: 5000, remain: 0, remainDur: 0 }) } : null; state.navStep = null; state.laneNavSaid = null; renderPanel(); };
+  window.__demoNavRoads = (names) => { state.nav = names ? { rt: { steps: names.map((n) => ({ name: n })) }, spoken: new Set(), update: () => ({ cur: { name: names[0] }, next: { type: 'continue', icon: '⬆', text: '直行' }, dist: 5000, remain: 0, remainDur: 0 }) } : null; state.navStep = null; state.laneNavSaid = null; renderPanel(); };
 }
 window.__nativeDiag = (d) => { state.diag = d; if (MODE === 'car' && !state.loc) renderPanel(); };
 
