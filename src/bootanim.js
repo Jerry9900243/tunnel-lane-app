@@ -13,6 +13,28 @@ export function playBootAnim({ waitSound = false, onStart, onFirstFrame } = {}) 
   const cv = document.createElement('canvas');
   cv.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;z-index:99999;pointer-events:none;background:#02040a';
   document.body.appendChild(cv);
+  const ctl = { went: false, go: () => {} };
+  let done = false;
+  // 動畫出錯或拿不到畫面大小：拿掉黑幕、照常進主畫面（不會卡在黑／藍畫面）
+  const bail = (why) => {
+    if (done) return; done = true;
+    console.warn('開機動畫略過：', why);
+    cv.remove(); document.getElementById('bootCover')?.remove();
+    if (!ctl.went) { ctl.went = true; onStart?.(); }
+  };
+  // 車機畫面剛建立時網頁可能還沒有大小（0×0）：等到有大小才開始（最多 3 秒）
+  const t0 = performance.now();
+  const wait = () => {
+    if (done) return;
+    if (innerWidth > 50 && innerHeight > 50) { try { run(); } catch (e) { bail(e); } return; }
+    if (performance.now() - t0 > 3000) { bail('沒有畫面大小'); return; }
+    requestAnimationFrame(wait);
+  };
+  requestAnimationFrame(wait);
+  if (!waitSound) { ctl.went = true; onStart?.(); }
+  return ctl;
+
+  function run() {
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   const W = innerWidth, H = innerHeight;
   cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
@@ -65,7 +87,8 @@ export function playBootAnim({ waitSound = false, onStart, onFirstFrame } = {}) 
   const K = 1.16, T = 3.45; // 時間軸（秒）× K ≈ 4 秒
   // 動畫時鐘：照真實時間走（跟開機音對齊）；只有手機忙到卡超過 0.1 秒時才吃掉多的時間，不會一次跳一大段
   let clock = 0, last = 0, covered = false, started = !waitSound, firstDone = false;
-  function frame(now) {
+  function frame(now) { try { frame0(now); } catch (e) { bail(e); } }
+  function frame0(now) {
     // 第一格真的畫出來（車機畫面確定看得到）才通知呼叫端放開機音；等聲音的上限 1.5 秒也從這時開始算
     if (!firstDone) { firstDone = true; onFirstFrame?.(); if (waitSound) setTimeout(go, 1500); }
     if (!started) { c.fillStyle = '#02040a'; c.fillRect(0, 0, W, H); requestAnimationFrame(frame); return; }
@@ -107,11 +130,10 @@ export function playBootAnim({ waitSound = false, onStart, onFirstFrame } = {}) 
     if (!covered) { covered = true; document.getElementById('bootCover')?.remove(); }
     // 最後 0.6 秒整個淡出，露出 App 畫面
     cv.style.opacity = String(1 - ease((t - (T - 0.6)) / 0.6));
-    if (t < T) requestAnimationFrame(frame); else cv.remove();
+    if (t < T) requestAnimationFrame(frame); else { done = true; cv.remove(); }
   }
-  requestAnimationFrame(frame);
-  const go = () => { if (started === true && ctl.went) return; started = true; ctl.went = true; last = 0; clock = 0; onStart?.(); };
-  const ctl = { went: false, go };
-  if (!waitSound) { ctl.went = true; onStart?.(); }
-  return ctl;
+  ctl.go = () => { if (done || (started === true && ctl.went)) return; started = true; ctl.went = true; last = 0; clock = 0; onStart?.(); };
+  const go = ctl.go;
+  frame(performance.now());
+  }
 }

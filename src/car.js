@@ -2135,7 +2135,7 @@ const BOOT = N && MODE === 'car' && !EMBED && playBootAnim({
   onFirstFrame: () => { try { N.playBootSound?.(); } catch { window.__bootGo?.(); } },
   onStart: () => setTimeout(() => speak('車載模式已啟動'), BOOT_MS + 900),
 });
-if (BOOT) window.__bootGo = BOOT.go;
+if (BOOT) window.__bootGo = () => BOOT.go();
 // 動畫播放時，地圖與路況晚 2 秒才開始載入（粒子飛進來那段不跟動畫搶效能 → 開頭不卡）
 const BOOT_DEFER = BOOT ? 2000 : 0;
 init();
