@@ -1042,7 +1042,9 @@ async function sayText(text, alertOnError = false) {
 
 // 開啟 App 的載入動畫（只在冷啟動播一次）：開機音真正開始響時動畫才開始（對齊）；iPhone 沒聲音就 1.5 秒內照常開始
 // 主畫面的載入（地圖、路況）很吃效能，會讓動畫一開始卡卡的 → 動畫開始 1.8 秒、粒子聚成 Logo 後（靜止停頓那段）才開始載入
-const BOOT = playBootAnim({ waitSound: true, onStart: () => setTimeout(init, 1800) });
-if (BOOT) {
-  try { const a = new Audio('./boot.mp3'); a.volume = 1; a.addEventListener('playing', BOOT.go, { once: true }); a.play().catch(() => BOOT.go()); } catch { BOOT.go(); }
-} else init();
+const BOOT = playBootAnim({
+  waitSound: true,
+  onStart: () => setTimeout(init, 1800),
+  onFirstFrame: () => { try { const a = new Audio('./boot.mp3'); a.volume = 1; a.addEventListener('playing', () => BOOT.go(), { once: true }); a.play().catch(() => BOOT.go()); } catch { BOOT.go(); } },
+});
+if (!BOOT) init();

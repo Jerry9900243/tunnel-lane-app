@@ -8,7 +8,7 @@ const KEY = 'boot-anim-shown';
  *    （最多等 1.5 秒，聲音出不來也照常播）
  *  - onStart：動畫真正開始的那一刻（用來排「車載模式已啟動」語音） */
 export const BOOT_MS = 4000;
-export function playBootAnim({ waitSound = false, onStart } = {}) {
+export function playBootAnim({ waitSound = false, onStart, onFirstFrame } = {}) {
   try { if (sessionStorage.getItem(KEY)) { document.getElementById('bootCover')?.remove(); return false; } sessionStorage.setItem(KEY, '1'); } catch { /* 不能記就照播 */ }
   const cv = document.createElement('canvas');
   cv.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;z-index:99999;pointer-events:none;background:#02040a';
@@ -64,8 +64,10 @@ export function playBootAnim({ waitSound = false, onStart } = {}) {
   }
   const K = 1.16, T = 3.45; // 時間軸（秒）× K ≈ 4 秒
   // 動畫時鐘：照真實時間走（跟開機音對齊）；只有手機忙到卡超過 0.1 秒時才吃掉多的時間，不會一次跳一大段
-  let clock = 0, last = 0, covered = false, started = !waitSound;
+  let clock = 0, last = 0, covered = false, started = !waitSound, firstDone = false;
   function frame(now) {
+    // 第一格真的畫出來（車機畫面確定看得到）才通知呼叫端放開機音；等聲音的上限 1.5 秒也從這時開始算
+    if (!firstDone) { firstDone = true; onFirstFrame?.(); if (waitSound) setTimeout(go, 1500); }
     if (!started) { c.fillStyle = '#02040a'; c.fillRect(0, 0, W, H); requestAnimationFrame(frame); return; }
     clock += last ? Math.min(0.1, (now - last) / 1000) : 0; last = now;
     const t = clock / K;
@@ -110,6 +112,6 @@ export function playBootAnim({ waitSound = false, onStart } = {}) {
   requestAnimationFrame(frame);
   const go = () => { if (started === true && ctl.went) return; started = true; ctl.went = true; last = 0; clock = 0; onStart?.(); };
   const ctl = { went: false, go };
-  if (waitSound) setTimeout(go, 1500); else { ctl.went = true; onStart?.(); }
+  if (!waitSound) { ctl.went = true; onStart?.(); }
   return ctl;
 }

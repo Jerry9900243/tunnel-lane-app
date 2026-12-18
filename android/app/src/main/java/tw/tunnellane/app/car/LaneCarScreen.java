@@ -213,6 +213,8 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
             engine.setOnReady(() -> {
                 // 開機音、載入動畫與「車載模式已啟動」改由畫面（car.js）控制，三者同步
                 CarDiag.log(getCarContext(), "網頁載入完成");
+                // 新建的畫面有時要「畫布重接一次」車機才開始顯示（紀錄：按拼接模式後才出現）→ 載入完主動重接一次
+                main.postDelayed(() -> kickSurface("載入後"), 300);
                 applyArea();
                 cmdQueryVoice();
                 pushDark();
@@ -237,7 +239,7 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
             CarDiag.log(getCarContext(), "畫面已顯示（presentation " + presentation.isShowing() + "）");
             main.postDelayed(speedTick, 1000);
             DriveService.setCarScreenActive(getCarContext(), true);
-            watchFrames(9000);
+            watchFrames(3000);
         } catch (Exception e) {
             Log.e(TAG, "車機畫面啟動失敗", e);
             CarDiag.log(getCarContext(), "建立失敗：" + e);
@@ -340,6 +342,19 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
         main.postDelayed(() -> checkFrames(e0, false), delayMs);
     }
 
+    /** 把畫布從虛擬螢幕拔掉再接回去（等同按拼接模式再切回來），讓車機重新開始顯示 */
+    private void kickSurface(String why) {
+        Surface sf = surfaceNow;
+        if (display == null || sf == null || !sf.isValid()) return;
+        try {
+            display.setSurface(null);
+            display.setSurface(sf);
+            if (root != null) { root.requestLayout(); root.invalidate(); }
+            if (engine != null) engine.getView().invalidate();
+            CarDiag.log(getCarContext(), "畫布重接（" + why + "）");
+        } catch (Exception e) { CarDiag.log(getCarContext(), "畫布重接失敗：" + e); }
+    }
+
     private void checkFrames(LaneEngine e0, boolean retried) {
         if (engine != e0 || surfaceNow == null) return;
         e0.eval("window.__fr=0;requestAnimationFrame(function(){window.__fr=1});1");
@@ -354,7 +369,8 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
                 if (ok) { frameRebuilds = 0; return; }
                 if (engine != e0) return;
                 if (!retried) {
-                    // 第一步：叫醒網頁、重新顯示，再檢查一次
+                    // 第一步：畫布重接一次、叫醒網頁、重新顯示，再檢查一次
+                    kickSurface("沒在畫");
                     try { wv.onResume(); wv.resumeTimers(); wv.setVisibility(android.view.View.VISIBLE); } catch (Exception ignored) { }
                     if (presentation != null && !presentation.isShowing()) { try { presentation.show(); } catch (Exception ex) { CarDiag.log(getCarContext(), "重新顯示失敗：" + ex); } }
                     if (root != null) { root.requestLayout(); root.invalidate(); }
