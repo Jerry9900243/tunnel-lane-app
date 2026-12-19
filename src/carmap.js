@@ -132,6 +132,27 @@ function baseStyle(k) {
   };
 }
 
+// 星空背景（開場用）：隨機星點，畫一次存成圖片
+let starUrl = '';
+function starfield() {
+  if (starUrl) return starUrl;
+  const W = 1024, H = 512, cv = document.createElement('canvas');
+  cv.width = W; cv.height = H;
+  const g = cv.getContext('2d');
+  const bg = g.createRadialGradient(W * 0.5, H * 0.55, 0, W * 0.5, H * 0.55, W * 0.7);
+  bg.addColorStop(0, '#0a1430'); bg.addColorStop(1, '#01030a');
+  g.fillStyle = bg; g.fillRect(0, 0, W, H);
+  let seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  for (let i = 0; i < 420; i++) {
+    const r = rnd() < 0.92 ? 0.5 + rnd() * 0.7 : 1.2 + rnd() * 0.9;
+    g.globalAlpha = 0.35 + rnd() * 0.65;
+    g.fillStyle = rnd() < 0.15 ? '#bfdbfe' : '#ffffff';
+    g.beginPath(); g.arc(rnd() * W, rnd() * H, r, 0, Math.PI * 2); g.fill();
+  }
+  starUrl = cv.toDataURL('image/png');
+  return starUrl;
+}
+
 function empty() { return { type: 'FeatureCollection', features: [] }; }
 
 /**
@@ -190,11 +211,60 @@ class GlCarMap {
   zoomAround(x, y, f) {
     this.map.zoomTo(this.map.getZoom() + Math.log2(f), { duration: 0, around: this.map.unproject([x, y]) });
   }
-  // 開場：先拉到「地球」高度，再飛進目前位置（落地時跟一般跟隨的鏡頭完全一樣，接得上不會跳）
-  earth(lat, lon) { this.map.jumpTo({ center: [lon ?? 121, lat ?? 23.7], zoom: 1.6, bearing: 0, pitch: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 } }); }
-  flyIntro({ lat, lon, zoom, bearing, pitch, f, duration }) {
-    const h = this.size().y;
-    this.map.flyTo({ center: [lon, lat], zoom, bearing, pitch, padding: { top: Math.max(0, h * (2 * f - 1)), bottom: 0, left: 0, right: 0 }, duration, curve: 1.5, essential: true });
+  // ── 開場：從太空看立體地球（背後星空）→ 轉到台灣上空稍停 → 一路降到目前位置 ──
+  // 鏡頭每一格自己算（不用內建 flyTo）：速度曲線可控、兩段之間在台灣上空自然放慢，橫移在低高度就做完，
+  // 高度越低時鏡頭幾乎只往下降，不會橫掃（橫掃時圖資來不及載入最容易卡）
+  earth(lat, lon) {
+    const m = this.map;
+    const globe = () => {
+      try {
+        m.setProjection({ type: 'globe' });
+        // 地球邊緣的大氣層光暈（高空才有，降到台灣高度後淡掉）
+        m.setSky({ 'atmosphere-blend': ['interpolate', ['linear'], ['zoom'], 0, 1, 4, 0.9, 7, 0] });
+      } catch { /* 舊版不支援立體地球 */ }
+    };
+    if (m.isStyleLoaded()) globe(); else m.once('style.load', globe);
+    const c = m.getContainer();
+    c.classList.add('space');
+    if (!c.style.backgroundImage) c.style.backgroundImage = `url(${starfield()})`;
+    m.jumpTo({ center: [(lon ?? 121) + 75, (lat ?? 23.7) - 8], zoom: 0.35, bearing: 0, pitch: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 } });
+  }
+  flyIntro({ lat, lon, zoom, bearing, pitch, f, duration, onDone }) {
+    const m = this.map, h = this.size().y;
+    const padTop = Math.max(0, h * (2 * f - 1));
+    const s0 = m.getCenter(), z0 = m.getZoom();
+    const TW = { lng: 120.95, lat: 23.75 }, zTW = 6.6;
+    const A = 0.46;                                    // 前 46%：太空 → 台灣上空；後 54%：台灣 → 目前位置
+    const eio = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+    const eo = (x) => 1 - Math.pow(1 - x, 3);
+    const sm = (x) => x * x * (3 - 2 * x);
+    const lerp = (a, b, t) => a + (b - a) * t;
+    const lonTo = (a, b) => { let d = b - a; while (d > 180) d -= 360; while (d < -180) d += 360; return d; };
+    const t0 = performance.now();
+    const step = (now) => {
+      const u = Math.min(1, (now - t0) / duration);
+      let cx, cy, z, br = 0, pt = 0, pad = 0;
+      if (u < A) {
+        const k = eio(u / A);
+        z = lerp(z0, zTW, k);
+        const kc = eo(u / A);                          // 地球先轉過來，再慢慢靠近
+        cx = s0.lng + lonTo(s0.lng, TW.lng) * kc; cy = lerp(s0.lat, TW.lat, kc);
+      } else {
+        const v = (u - A) / (1 - A), k = eio(v);
+        z = lerp(zTW, zoom, k);
+        const kc = eo(Math.min(1, v / 0.7));           // 橫移在前 70% 做完（那時還在高空）
+        cx = TW.lng + lonTo(TW.lng, lon) * kc; cy = lerp(TW.lat, lat, kc);
+        const kl = sm(Math.max(0, (v - 0.55) / 0.45)); // 最後 45%：慢慢傾斜、轉到車頭方向、車子移到畫面下方
+        br = bearing * kl; pt = pitch * kl; pad = padTop * kl;
+      }
+      m.jumpTo({ center: [cx, cy], zoom: z, bearing: br, pitch: pt, padding: { top: pad, bottom: 0, left: 0, right: 0 } });
+      if (u < 1) { requestAnimationFrame(step); return; }
+      // 落地：回到平面地圖（這個高度看起來完全一樣，不會跳）
+      try { m.setProjection({ type: 'mercator' }); m.setSky({ 'atmosphere-blend': 0 }); } catch { /* ignore */ }
+      m.getContainer().classList.remove('space');
+      onDone?.();
+    };
+    requestAnimationFrame(step);
   }
   flat() { this.map.jumpTo({ bearing: 0, pitch: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 } }); }
 

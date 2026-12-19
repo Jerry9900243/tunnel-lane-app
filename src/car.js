@@ -870,7 +870,8 @@ function startNavLoop() {
   const gaps = [];
   const loop = (t) => {
     requestAnimationFrame(loop);
-    if (!state.loc || !(state.gl?.hasCar() || (state.map && state.carMarker)) || state.hiddenByNative || document.hidden) { last = 0; prevT = 0; return; }
+    // 開場飛行中：鏡頭由開場控制，也不計入效能統計（不然會誤判 3D 太慢而自動切 2D）
+    if (!state.loc || !(state.gl?.hasCar() || (state.map && state.carMarker)) || state.hiddenByNative || document.hidden || intro.hold) { last = 0; prevT = 0; return; }
     if (state.perfReset) { state.perfReset = false; gaps.length = 0; slow3d = 0; prevT = 0; }
     // 自動降載：手機太慢（平均每張超過 45ms）就改每秒 15 張，順暢度優先於張數
     if (prevT) { gaps.push(t - prevT); if (gaps.length > 90) gaps.shift(); }
@@ -1309,6 +1310,7 @@ function syncAnim() { state.renderer?.pause(state.hiddenByNative || state.idlePa
 
 function renderPanel() {
   if (MODE !== 'car' || !$('#panel')) return;
+  if (intro.sweep) { intro.panelPending = true; return; } // 甩表那 3 秒不重畫面板（定位更新也先等），甩完補畫
   renderLayerBtn();
   if (NOMAP) {
     renderStrip();
@@ -2153,17 +2155,20 @@ function startIntro() {
   };
   setTimeout(tryFly, BOOT_MS + SWEEP_MS + 100);   // 甩表完才開始飛（不跟甩表搶效能）
 }
-const FLY_MS = 3200;
+const FLY_MS = 4800;
 const SWEEP_MS = 3000;
 function flyIntro() {
   const pos = state.disp || state.loc;
   if (state.loc.heading != null && state.loc.speed != null && state.loc.speed * 3.6 > 8) state.bearing = state.loc.heading;
   const pitch = state.view === '3d' ? 50 : 0;
   state.pitch = pitch;
-  state.gl.flyIntro({ lat: pos.lat, lon: pos.lon, zoom: targetZoom() - 1, bearing: state.northUp ? 0 : state.bearing, pitch, f: pitch > 1 ? 0.78 : 0.72, duration: FLY_MS });
+  state.gl.flyIntro({
+    lat: pos.lat, lon: pos.lon, zoom: targetZoom() - 1, bearing: state.northUp ? 0 : state.bearing, pitch, f: pitch > 1 ? 0.78 : 0.72, duration: FLY_MS,
+    onDone: () => { intro.hold = false; intro.flown = true; state.perfReset = true; renderMap(); if (state.follow) followView(true); },
+  });
   // 提示音＋「GPS已啟動」約 1.7 秒：讓它剛好在落地時唸完
   setTimeout(() => { intro.gps = true; if (N?.chimeSay) N.chimeSay('GPS已啟動'); else speak('GPS已啟動'); }, FLY_MS - 1700);
-  setTimeout(() => { intro.hold = false; intro.flown = true; if (state.follow) followView(true); }, FLY_MS + 60);
+  setTimeout(() => { if (intro.hold) { intro.hold = false; intro.flown = true; } }, FLY_MS + 1500); // 保險
 }
 function sweepGauge() {
   const clu = state.clu;
@@ -2182,7 +2187,7 @@ function sweepGauge() {
     const fill = $('#gFill');
     if (fill) { const pct = Math.min(100, (v / 160) * 100); fill.style.strokeDasharray = `${pct.toFixed(2)} 101`; fill.style.opacity = pct < 0.6 ? '0' : '1'; }
     if (e < UP + DOWN) requestAnimationFrame(step);
-    else { intro.sweep = false; drawGauge(); }
+    else { intro.sweep = false; drawGauge(); if (intro.panelPending) { intro.panelPending = false; renderPanel(); } }
   };
   requestAnimationFrame(step);
 }

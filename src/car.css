@@ -463,3 +463,9 @@ body.nav-on:not(.compact) .alert, body.nav-on:not(.compact) .gps-weak { top:calc
 /* 左模塊右下：自動切換／切換畫面（只用符號） */
 .tabs button.lkey { flex:0 0 auto; width:56px; display:flex; align-items:center; justify-content:center; color:#e2e8f0; }
 .tabs button.lkey.off { background:#b45309; color:#fff; }
+
+/* 開場：立體地球後面的星空 */
+#map.space { background-color:#01030a; background-size:cover; background-position:center; }
+/* 飛行中先不顯示車子箭頭，落地後淡入 */
+#map .maplibregl-marker { transition: opacity .6s; }
+#map.space .maplibregl-marker { opacity:0 !important; }
