@@ -326,7 +326,8 @@ async function init() {
     } else startGps();
   }
   // 開機時路況資料等甩表結束才載入（解析資料很吃效能，甩表那 3 秒不被打斷）
-  if (BOOT_DEFER) await new Promise((r) => setTimeout(r, BOOT ? BOOT_MS + SWEEP_MS + 900 : BOOT_DEFER));
+  // 開機時路況資料等開場（甩表＋地圖飛行）結束才載入：解析資料、畫路況線都很吃效能（最多等 16 秒）
+  if (BOOT_DEFER) await (BOOT ? Promise.race([new Promise((r) => { intro.onLanded = r; }), new Promise((r) => setTimeout(r, 16_000))]) : new Promise((r) => setTimeout(r, BOOT_DEFER)));
   await refresh();
   if (!state.idlePaused && !state.refreshT) state.refreshT = setInterval(refresh, REFRESH_MS);
 }
@@ -2149,8 +2150,8 @@ function startIntro() {
     if (!intro.hold) return;
     if (state.gl?.loaded && state.loc) { flyIntro(); return; }
     // 沒有向量地圖（改用點陣地圖）或 25 秒都沒定位：放棄開場飛行，照常跟隨
-    if (!state.gl && state.map) { intro.hold = false; return; }
-    if (performance.now() - t0 > 25_000) { intro.hold = false; if (state.loc) followView(true); return; }
+    if (!state.gl && state.map) { intro.hold = false; intro.onLanded?.(); return; }
+    if (performance.now() - t0 > 25_000) { intro.hold = false; intro.onLanded?.(); if (state.loc) followView(true); return; }
     setTimeout(tryFly, 200);
   };
   setTimeout(tryFly, BOOT_MS + SWEEP_MS + 100);   // 甩表完才開始飛（不跟甩表搶效能）
@@ -2164,7 +2165,7 @@ function flyIntro() {
   state.pitch = pitch;
   state.gl.flyIntro({
     lat: pos.lat, lon: pos.lon, zoom: targetZoom() - 1, bearing: state.northUp ? 0 : state.bearing, pitch, f: pitch > 1 ? 0.78 : 0.72, duration: FLY_MS,
-    onDone: () => { intro.hold = false; intro.flown = true; state.perfReset = true; renderMap(); if (state.follow) followView(true); },
+    onDone: () => { intro.hold = false; intro.flown = true; state.perfReset = true; renderMap(); if (state.follow) followView(true); setTimeout(() => intro.onLanded?.(), 300); },
   });
   // 提示音＋「GPS已啟動」約 1.7 秒：讓它剛好在落地時唸完
   setTimeout(() => { intro.gps = true; if (N?.chimeSay) N.chimeSay('GPS已啟動'); else speak('GPS已啟動'); }, FLY_MS - 1700);

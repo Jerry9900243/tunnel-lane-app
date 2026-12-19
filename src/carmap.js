@@ -226,8 +226,32 @@ class GlCarMap {
     if (m.isStyleLoaded()) globe(); else m.once('style.load', globe);
     const c = m.getContainer();
     c.classList.add('space');
+    this.lite(true);
     if (!c.style.backgroundImage) c.style.backgroundImage = `url(${starfield()})`;
     m.jumpTo({ center: [(lon ?? 121) + 75, (lat ?? 23.7) - 8], zoom: 0.35, bearing: 0, pitch: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 } });
+  }
+  // 飛行時的「輕量模式」：最吃效能的是一直重新排版地名文字、和 2 倍解析度 → 飛行中先關掉文字、用 1 倍解析度，落地再恢復
+  lite(on) {
+    const m = this.map;
+    const apply = () => {
+      if (on) {
+        if (this.liteOn) return;
+        this.liteOn = { pr: m.getPixelRatio(), hidden: [] };
+        try { m.setPixelRatio(1); } catch { /* ignore */ }
+        for (const l of m.getStyle().layers) {
+          if (l.type !== 'symbol') continue;
+          if ((l.layout?.visibility ?? 'visible') === 'none') continue;
+          m.setLayoutProperty(l.id, 'visibility', 'none'); this.liteOn.hidden.push(l.id);
+        }
+      } else {
+        const st = this.liteOn;
+        if (!st) return;
+        this.liteOn = null;
+        for (const id of st.hidden) if (m.getLayer(id)) m.setLayoutProperty(id, 'visibility', 'visible');
+        try { m.setPixelRatio(st.pr); } catch { /* ignore */ }
+      }
+    };
+    if (m.isStyleLoaded()) apply(); else m.once('style.load', apply);
   }
   flyIntro({ lat, lon, zoom, bearing, pitch, f, duration, onDone }) {
     const m = this.map, h = this.size().y;
@@ -235,12 +259,19 @@ class GlCarMap {
     const s0 = m.getCenter(), z0 = m.getZoom();
     const TW = { lng: 120.95, lat: 23.75 }, zTW = 6.6;
     const A = 0.46;                                    // 前 46%：太空 → 台灣上空；後 54%：台灣 → 目前位置
-    const eio = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+    // 速度曲線：前 25% 加速、中間等速、後 25% 減速（比一般緩動的最高速度低很多 → 每格畫面變化量平均，看起來更順）
+    const eio = (x, a = 0.25) => {
+      const v = 1 / (1 - a);
+      if (x < a) return 0.5 * v * x * x / a;
+      if (x > 1 - a) return 1 - 0.5 * v * (1 - x) * (1 - x) / a;
+      return v * (a / 2 + (x - a));
+    };
     const eo = (x) => 1 - Math.pow(1 - x, 3);
     const sm = (x) => x * x * (3 - 2 * x);
     const lerp = (a, b, t) => a + (b - a) * t;
     const lonTo = (a, b) => { let d = b - a; while (d > 180) d -= 360; while (d < -180) d += 360; return d; };
     const t0 = performance.now();
+    let flat = false;
     const step = (now) => {
       const u = Math.min(1, (now - t0) / duration);
       let cx, cy, z, br = 0, pt = 0, pad = 0;
@@ -257,11 +288,14 @@ class GlCarMap {
         const kl = sm(Math.max(0, (v - 0.55) / 0.45)); // 最後 45%：慢慢傾斜、轉到車頭方向、車子移到畫面下方
         br = bearing * kl; pt = pitch * kl; pad = padTop * kl;
       }
+      // 降到 9 級高度時地球已經看起來是平的：換回平面地圖（立體地球在低空畫起來比較吃力；這個高度兩種畫法幾乎一樣，看不出切換）
+      if (z > 9 && !flat) { flat = true; try { m.setProjection({ type: 'mercator' }); m.setSky({ 'atmosphere-blend': 0 }); } catch { /* ignore */ } }
       m.jumpTo({ center: [cx, cy], zoom: z, bearing: br, pitch: pt, padding: { top: pad, bottom: 0, left: 0, right: 0 } });
       if (u < 1) { requestAnimationFrame(step); return; }
-      // 落地：回到平面地圖（這個高度看起來完全一樣，不會跳）
+      // 落地：回到平面地圖（這個高度看起來完全一樣，不會跳）、恢復文字與高解析度
       try { m.setProjection({ type: 'mercator' }); m.setSky({ 'atmosphere-blend': 0 }); } catch { /* ignore */ }
       m.getContainer().classList.remove('space');
+      this.lite(false);
       onDone?.();
     };
     requestAnimationFrame(step);
