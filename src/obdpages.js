@@ -77,6 +77,31 @@ export class ObdPages {
     this.box.style.transform = `translate(${ox.toFixed(1)}px, ${oy.toFixed(1)}px) scale(${s.toFixed(4)})`;
   }
 
+  // 換模塊的滑動動畫（往上滑走、下一個從下面滑上來；0.45 秒）
+  //  clu：模塊一（儀表）的元素
+  slide(from, to, clu) {
+    const T = { duration: 450, easing: 'cubic-bezier(.3,0,.2,1)' };
+    const outK = [{ transform: 'translateY(0)', opacity: 1 }, { transform: 'translateY(-38%)', opacity: 0 }];
+    const inK = [{ transform: 'translateY(100%)' }, { transform: 'translateY(0)' }];
+    if (!this.el.animate) { this.show(to, true); return; }
+    if (from === 1) {                       // 儀表 → 模塊二／三：儀表往上走，新的從下面上來
+      this.show(to, true);
+      const o = clu.animate(outK, { ...T, fill: 'forwards' });
+      this.el.animate(inK, T);
+      o.onfinish = () => o.cancel();        // 儀表已被蓋住，動畫結束就還原位置
+    } else if (to === 1) {                  // 模塊三 → 儀表：模塊往上走，儀表從下面上來
+      const o = this.el.animate(outK, { ...T, fill: 'forwards' });
+      clu.animate(inK, T);
+      o.onfinish = () => { this.show(1, true); o.cancel(); };   // 先隱藏再還原，不會閃一下
+    } else {                                // 模塊二 ↔ 三：內容往上走，換頁，再從下面上來
+      const o = this.box.animate([{ opacity: 1, translate: '0 0' }, { opacity: 0, translate: '0 -40px' }], { duration: 200, easing: 'ease-in', fill: 'forwards' });
+      o.onfinish = () => {
+        this.show(to, true); o.cancel();
+        this.box.animate([{ opacity: 0, translate: '0 60px' }, { opacity: 1, translate: '0 0' }], { duration: 260, easing: 'cubic-bezier(.2,0,.2,1)' });
+      };
+    }
+  }
+
   // page：1＝原本的儀表（這裡隱藏）、2＝數據格、3＝增壓錶；show＝現在是不是平面道路的儀表畫面
   show(page, visible) {
     this.page = page;

@@ -66,6 +66,8 @@ const IC_BATT = `<g fill="none" stroke="${C}" stroke-width="1.5"><rect x="1" y="
 
 // 水溫計（溫度計插在波浪上）、油箱
 const IC_COOL = `<g fill="none" stroke="${C}" stroke-width="1.4" stroke-linecap="round"><path d="M7.5 1.5 v8.2"/><path d="M7.5 3.5 h2.6 M7.5 6 h2.6"/><circle cx="7.5" cy="11" r="2" fill="${C}"/><path d="M1 15.2 q1.6 -1.2 3.2 0 t3.2 0 t3.2 0 t3.2 0"/></g>`;
+// 閃電（電壓）
+const IC_BOLT = `<path d="M8.6 .8 L2 9.2 h4.4 L5.2 15.2 L12 6.4 H7.4z" fill="none" stroke="${C}" stroke-width="1.4" stroke-linejoin="round"/>`;
 const IC_FUEL = `<g fill="none" stroke="${C}" stroke-width="1.3" stroke-linejoin="round"><rect x="1" y="1.5" width="7" height="11.5" rx="1"/><path d="M2.6 4 h3.8 v2.6 h-3.8z" fill="${C}"/><path d="M8 5.5 h1.6 q1 0 1 1 v4.4 q0 1 .9 1 q.9 0 .9 -1 v-6.2 l-1.8 -1.9"/></g>`;
 
 const svg = (cls, vb, inner) => `<svg class="${cls}" viewBox="${vb}" aria-hidden="true">${inner}</svg>`;
@@ -91,7 +93,7 @@ export class Cluster {
   <div class="clu-batt clu-f" hidden>${svg('', '0 0 22 14', IC_BATT)}<span class="clu-pct"></span></div>
   <div class="clu-line r clu-obdl" style="right:0;top:40px;width:96px" hidden></div>
   <div class="clu-cool clu-f" hidden>${svg('', '0 0 15 17', IC_COOL)}<span></span></div>
-  <div class="clu-volt clu-f" hidden></div>
+  <div class="clu-volt clu-f" hidden>${svg('', '0 0 14 16', IC_BOLT)}<span></span></div>
   <div class="clu-line clu-obdl" style="left:0;top:198px;width:110px" hidden></div>
   <div class="clu-odo clu-f" hidden></div>
   <div class="clu-fuel clu-f" hidden>${svg('', '0 0 13 14', IC_FUEL)}<div class="bar"><i></i></div><span></span></div>
@@ -160,7 +162,7 @@ export class Cluster {
     const html = (el, h) => { if (el.innerHTML !== h) el.innerHTML = h; };
     this.el.querySelectorAll('.clu-obdl').forEach((x) => { x.hidden = false; });
     if (o.coolant != null) { const e = q('.clu-cool'); e.hidden = false; html(e.querySelector('span'), `${o.coolant}<small>℃</small>`); e.classList.toggle('warn', o.coolant >= 105); }
-    if (o.volt != null) { const e = q('.clu-volt'); e.hidden = false; html(e, `${o.volt.toFixed(1)}<small>V</small>`); }
+    if (o.volt != null) { const e = q('.clu-volt'); e.hidden = false; html(e.querySelector('span'), `${o.volt.toFixed(1)}<small>V</small>`); }
     if (o.odo != null) { const e = q('.clu-odo'); e.hidden = false; html(e, `${Number(o.odo).toLocaleString('en-US')}<small>km</small>`); }
     if (o.fuel != null) {
       const e = q('.clu-fuel'); e.hidden = false;

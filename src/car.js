@@ -234,7 +234,7 @@ window.__obd = (d) => {
 state.leftPage = Math.min(3, Math.max(1, +localStorage.getItem('left-module') || 1));
 function syncPages() {
   const clu = state.clu, pages = state.pages;
-  if (!clu || !pages) return;
+  if (!clu || !pages || state.pageSliding) return;
   const avail = !!state.obdSeen;
   const page = avail ? state.leftPage : 1;
   const visible = state.cluMode === 'city' && clu.mode === 'on' && state.tab === 'main';
@@ -245,11 +245,15 @@ function syncPages() {
   clu.setDots(page, avail && visible);
 }
 function nextLeftPage() {
-  if (!state.obdSeen || state.cluMode !== 'city') return false;
-  state.leftPage = state.leftPage % 3 + 1;
-  localStorage.setItem('left-module', String(state.leftPage));
-  state.pagesKey = '';
-  syncPages();
+  if (!state.obdSeen || state.cluMode !== 'city' || state.pageSliding) return false;
+  const from = state.leftPage, to = from % 3 + 1;
+  state.leftPage = to;
+  localStorage.setItem('left-module', String(to));
+  // 滑動動畫進行中先不讓 syncPages 直接切（動畫結束才同步）
+  state.pageSliding = true;
+  state.pages.slide(from, to, state.clu.el);
+  state.clu.setDots(to, true);
+  setTimeout(() => { state.pageSliding = false; state.pagesKey = ''; syncPages(); }, 500);
   return true;
 }
 const obdFresh = (k, ms = 10_000) => state.obd && state.obd[k] != null && performance.now() - state.obd.at < ms;
