@@ -469,3 +469,58 @@ body.nav-on:not(.compact) .alert, body.nav-on:not(.compact) .gps-weak { top:calc
 /* 飛行中先不顯示車子箭頭，落地後淡入 */
 #map .maplibregl-marker { transition: opacity .6s; }
 #map.space .maplibregl-marker { opacity:0 !important; }
+
+/* ── 左側模塊二、三（OBD）── */
+.obdp { position:absolute; inset:0; z-index:4; overflow:hidden; }
+.obdp[hidden] { display:none; }
+.obdp-bg { position:absolute; inset:0; background: radial-gradient(ellipse 62% 42% at 50% 47%, #0e2c58 0%, #08193a 55%, #030b1c 100%); }
+.obdp-box { position:absolute; left:0; top:0; width:391px; height:242px; transform-origin:0 0; }
+.obdp-p { position:absolute; inset:0; display:none; }
+.obdp[data-page="2"] .p2, .obdp[data-page="3"] .p3 { display:block; }
+.p2 { display:none; padding:6px 8px; box-sizing:border-box; }
+.obdp[data-page="2"] .p2 { display:grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(4, 1fr); gap:5px; }
+.ob-cell { position:relative; border:1px solid rgba(90,170,255,.35); border-radius:7px; background:rgba(10,30,64,.55); padding:3px 7px; box-sizing:border-box; overflow:hidden; }
+.ob-cell .l { position:absolute; left:7px; top:3px; color:#9cc6ff; font-size:9.5px; letter-spacing:.5px; }
+.ob-cell .u { position:absolute; right:7px; top:3px; color:#7fa8dc; font-size:8.5px; }
+.ob-cell b { position:absolute; right:8px; bottom:2px; color:#eef5ff; font: 300 25px Inter, Roboto, sans-serif; letter-spacing:-.5px; font-variant-numeric: tabular-nums; }
+.ob-cell.warn b, .ob-row.warn b { color:#ff8a80; }
+.ob-gauge { position:absolute; left:4px; top:21px; width:200px; height:200px; overflow:visible; }
+.ob-ticks .mj { stroke:#dfeeff; stroke-width:2; }
+.ob-ticks .mn { stroke:#6f9fd8; stroke-width:1; }
+.ob-lbl text { fill:#bcd9ff; font: 400 12px Inter, Roboto, sans-serif; text-anchor:middle; }
+.ob-unit { fill:#7fa8dc; font: 400 9px Inter, Roboto, sans-serif; text-anchor:middle; letter-spacing:.8px; }
+.ob-bval { fill:#eef5ff; font: 300 22px Inter, Roboto, sans-serif; text-anchor:middle; font-variant-numeric: tabular-nums; }
+.ob-dot { fill:#1e4f98; }
+.ob-dot.hot { fill:#ff3b30; animation: obBlink .5s steps(2, jump-none) infinite; }
+@keyframes obBlink { 50% { fill:#5a1010; } }
+.ob-rows { position:absolute; left:214px; right:8px; top:10px; bottom:10px; display:flex; flex-direction:column; gap:5px; }
+.ob-row { flex:1; position:relative; border-radius:7px; background: linear-gradient(90deg, rgba(30,79,152,.75), rgba(10,30,64,.4)); border:1px solid rgba(90,170,255,.35); }
+.ob-row .l { position:absolute; left:8px; top:4px; color:#cfe4ff; font-size:10px; letter-spacing:.5px; }
+.ob-row .u { position:absolute; right:8px; top:4px; color:#7fa8dc; font-size:9px; }
+.ob-row b { position:absolute; right:9px; bottom:1px; color:#7ff0c8; font: 400 27px Inter, Roboto, sans-serif; font-variant-numeric: tabular-nums; letter-spacing:-.5px; }
+.obdp-dots { position:absolute; right:3px; top:50%; transform:translateY(-50%); display:flex; flex-direction:column; gap:6px; z-index:5; }
+.obdp-dots i { width:5px; height:5px; border-radius:50%; background:rgba(150,190,255,.35); }
+.obdp-dots i.on { background:#9cc6ff; height:14px; border-radius:3px; }
+/* 模塊一也顯示同一排頁點（只有接了 OBD 才出現） */
+.clu-dots { position:absolute; right:3px; top:50%; transform:translateY(-50%); display:flex; flex-direction:column; gap:6px; z-index:3; }
+.clu-dots[hidden] { display:none; }
+.clu-dots i { width:5px; height:5px; border-radius:50%; background:rgba(150,190,255,.35); }
+.clu-dots i.on { background:#9cc6ff; height:14px; border-radius:3px; }
+
+/* ── 模塊一（儀表）加上 OBD 資訊：右上水溫、電瓶下方電壓、左下總里程、右下油量條 ── */
+.clu-cool { position:absolute; right:9px; top:9px; color:#eef5ff; font-size:19px; display:flex; align-items:center; gap:4px; }
+.clu-cool svg { width:15px; height:17px; }
+.clu-cool small { font-size:12px; vertical-align:5px; }
+.clu-cool.warn { color:#ff8a80; }
+.clu-volt { position:absolute; left:316px; top:166px; color:#eef5ff; font-size:15px; }
+.clu-volt small { font-size:11px; margin-left:2px; color:#9cc6ff; }
+.clu-odo { position:absolute; left:9px; top:205px; color:#eef5ff; font-size:17px; font-variant-numeric: tabular-nums; }
+.clu-odo small { font-size:11px; margin-left:3px; color:#9cc6ff; }
+.clu-fuel { position:absolute; left:302px; top:208px; width:82px; display:flex; align-items:center; gap:5px; }
+.clu-fuel svg { width:13px; height:14px; flex:none; }
+.clu-fuel .bar { flex:1; height:5px; border-radius:3px; background:rgba(30,79,152,.6); overflow:hidden; }
+.clu-fuel .bar i { display:block; height:100%; width:0; border-radius:3px; background: linear-gradient(90deg, #2f78e6, #63b9ff, #dff3ff); box-shadow:0 0 6px rgba(99,185,255,.8); transition: width .6s ease; }
+.clu-fuel.low .bar i { background: linear-gradient(90deg, #b3261e, #ff8a80); box-shadow:0 0 6px rgba(255,90,80,.8); }
+.clu-fuel span { color:#eef5ff; font-size:11px; min-width:24px; text-align:right; font-variant-numeric: tabular-nums; }
+.clu-cool[hidden], .clu-volt[hidden], .clu-odo[hidden], .clu-fuel[hidden], .clu-line[hidden] { display:none; }
+.clu-gear sub { font-size:14px; vertical-align:0; margin-left:1px; }

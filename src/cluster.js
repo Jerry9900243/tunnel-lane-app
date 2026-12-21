@@ -64,6 +64,10 @@ const IC_PEDAL = `<g fill="none" stroke="${C}" stroke-width="1.5" stroke-linejoi
 // 電瓶
 const IC_BATT = `<g fill="none" stroke="${C}" stroke-width="1.5"><rect x="1" y="3.5" width="20" height="10" rx="1"/><path d="M4.5 3.5 v-2 h3 v2 M14.5 3.5 v-2 h3 v2"/></g><path d="M4.5 8.5 h3.4 M6.2 6.8 v3.4 M14.4 8.5 h3.4" stroke="${C}" stroke-width="1.3"/>`;
 
+// 水溫計（溫度計插在波浪上）、油箱
+const IC_COOL = `<g fill="none" stroke="${C}" stroke-width="1.4" stroke-linecap="round"><path d="M7.5 1.5 v8.2"/><path d="M7.5 3.5 h2.6 M7.5 6 h2.6"/><circle cx="7.5" cy="11" r="2" fill="${C}"/><path d="M1 15.2 q1.6 -1.2 3.2 0 t3.2 0 t3.2 0 t3.2 0"/></g>`;
+const IC_FUEL = `<g fill="none" stroke="${C}" stroke-width="1.3" stroke-linejoin="round"><rect x="1" y="1.5" width="7" height="11.5" rx="1"/><path d="M2.6 4 h3.8 v2.6 h-3.8z" fill="${C}"/><path d="M8 5.5 h1.6 q1 0 1 1 v4.4 q0 1 .9 1 q.9 0 .9 -1 v-6.2 l-1.8 -1.9"/></g>`;
+
 const svg = (cls, vb, inner) => `<svg class="${cls}" viewBox="${vb}" aria-hidden="true">${inner}</svg>`;
 
 export class Cluster {
@@ -85,7 +89,14 @@ export class Cluster {
   ${svg('clu-ic clu-f ccs', '0 0 19 16', IC_CCS)}
   ${svg('clu-ic clu-f pedal', '0 0 18 16', IC_PEDAL)}
   <div class="clu-batt clu-f" hidden>${svg('', '0 0 22 14', IC_BATT)}<span class="clu-pct"></span></div>
-</div>`;
+  <div class="clu-line r clu-obdl" style="right:0;top:40px;width:96px" hidden></div>
+  <div class="clu-cool clu-f" hidden>${svg('', '0 0 15 17', IC_COOL)}<span></span></div>
+  <div class="clu-volt clu-f" hidden></div>
+  <div class="clu-line clu-obdl" style="left:0;top:198px;width:110px" hidden></div>
+  <div class="clu-odo clu-f" hidden></div>
+  <div class="clu-fuel clu-f" hidden>${svg('', '0 0 13 14', IC_FUEL)}<div class="bar"><i></i></div><span></span></div>
+</div>
+<div class="clu-dots" hidden><i class="on"></i><i></i><i></i></div>`;
     host.appendChild(el);
     this.el = el;
     this.box = el.querySelector('.clu-box');
@@ -143,6 +154,28 @@ export class Cluster {
     const s = b.querySelector('.clu-pct');
     if (s.textContent !== t) s.textContent = t;
   }
+  // OBD 資訊（只有 Android 接了 OBD 才會呼叫）：右上水溫、電瓶下方電壓、左下總里程、右下油量條
+  setObd(o) {
+    const q = (c) => this.el.querySelector(c);
+    const html = (el, h) => { if (el.innerHTML !== h) el.innerHTML = h; };
+    this.el.querySelectorAll('.clu-obdl').forEach((x) => { x.hidden = false; });
+    if (o.coolant != null) { const e = q('.clu-cool'); e.hidden = false; html(e.querySelector('span'), `${o.coolant}<small>℃</small>`); e.classList.toggle('warn', o.coolant >= 105); }
+    if (o.volt != null) { const e = q('.clu-volt'); e.hidden = false; html(e, `${o.volt.toFixed(1)}<small>V</small>`); }
+    if (o.odo != null) { const e = q('.clu-odo'); e.hidden = false; html(e, `${Number(o.odo).toLocaleString('en-US')}<small>km</small>`); }
+    if (o.fuel != null) {
+      const e = q('.clu-fuel'); e.hidden = false;
+      const w = `${Math.max(0, Math.min(100, o.fuel))}%`;
+      const bar = e.querySelector('.bar i'); if (bar.style.width !== w) bar.style.width = w;
+      html(e.querySelector('span'), `${Math.round(o.fuel)}%`);
+      e.classList.toggle('low', o.fuel <= 12);
+    }
+  }
+  // 模塊頁點（1～3）；有 OBD 才顯示
+  setDots(page, on) {
+    const d = this.el.querySelector('.clu-dots');
+    d.hidden = !on;
+    d.querySelectorAll('i').forEach((x, i) => x.classList.toggle('on', i + 1 === page));
+  }
   setOver(over) { this.el.classList.toggle('over', !!over); }
   setTemp(c) {
     if (c == null) { this.tempEl.hidden = true; return; }
@@ -151,13 +184,14 @@ export class Cluster {
     if (this.tempEl.innerHTML !== html) this.tempEl.innerHTML = html;
   }
   // 檔位切換：舊字往上滑出、新字從下滑入
+  // g：P／R／N／D，或 OBD 的 D1～D8（D 加小字檔數）
   setGear(g) {
     if (g === this.gear) return;
     this.gear = g;
     const old = this.gearBox.querySelector('span:not(.out)');
     if (old) { old.classList.add('out'); setTimeout(() => old.remove(), 500); }
     const n = document.createElement('span');
-    n.textContent = g;
+    if (/^D\d+$/.test(g)) n.innerHTML = `D<sub>${g.slice(1)}</sub>`; else n.textContent = g;
     n.className = 'in';
     this.gearBox.appendChild(n);
     requestAnimationFrame(() => requestAnimationFrame(() => n.classList.remove('in')));

@@ -78,7 +78,7 @@ public final class ObdLink {
         }
     }
 
-    private final String[] slow = { "0105", "012F", "0142", "0146", "221E1C", "0133", "010F", "0111", "015E", "0104" };
+    private final String[] slow = { "0105", "012F", "0142", "0146", "221E1C", "0133", "0134", "010F", "0111", "015E", "0104", "010D" };
 
     private void poll() throws IOException, org.json.JSONException {
         int i = 0;
@@ -112,6 +112,8 @@ public final class ObdLink {
             case "0142": data.put("volt", Math.round((b(h, 0) * 256 + b(h, 1)) / 10f) / 100.0); break;
             case "015E": data.put("fuelRate", Math.round((b(h, 0) * 256 + b(h, 1)) / 2f) / 10.0); break;
             case "221E12": data.put("gear", gear(b(h, 0))); break;
+            case "0134": data.put("lambda", Math.round((b(h, 0) * 256 + b(h, 1)) * 2000.0 / 65536) / 1000.0); break; // 寬頻含氧：λ（×14.7＝空燃比）
+            case "010D": data.put("speed", b(h, 0)); break;
             case "221E1C": data.put("trans", Math.round((b(h, 0) * 256 + b(h, 1)) / 1.6f) / 10.0); break;
             case "22DD01": data.put("odo", ((long) b(h, 0) << 16) | (b(h, 1) << 8) | b(h, 2)); break;
             case "22054B": data.put("oilLife", b(h, 0)); break;

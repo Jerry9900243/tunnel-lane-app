@@ -16,6 +16,7 @@ import { fetchRoute, fetchRoutes, liveEstimate, mainRoadName, Navigator, getPlac
 import { openNavSearch, takeNavRequest, getRecent, requestNav } from './navsearch.js';
 import { TripRecorder } from './trips.js';
 import { playBootAnim, BOOT_MS } from './bootanim.js';
+import { ObdPages } from './obdpages.js';
 import { cameraAhead, beep } from './cameras.js';
 import { SpeedLimits } from './speedlimit.js';
 import { Cluster, outsideTemp, watchBattery, currentWeather } from './cluster.js';
@@ -217,13 +218,40 @@ window.__obd = (d) => {
   if (!d) return;
   if (d.status) { state.obdStatus = d.status; return; }
   state.obd = { ...(state.obd || {}), ...d, at: performance.now() };
+  state.obdSeen = true;
   const clu = state.clu;
   if (clu && d.gear) {
     state.obdGearAt = performance.now();
-    if (!intro.sweep) clu.setGear(d.gear[0] === 'D' ? 'D' : d.gear[0] === '?' ? clu.gear || 'P' : d.gear);
+    if (!intro.sweep && d.gear[0] !== '?') clu.setGear(d.gear);   // P／R／N／D1～D8
   }
   if (clu && d.ambient != null) clu.setTemp(d.ambient);
+  if (clu && d.soc != null) clu.setBattery(d.soc);                  // 車子的電瓶電量（讀得到時取代手機電量）
+  if (clu) clu.setObd(state.obd);
+  state.pages?.update(state.obd, gauge.disp);
+  syncPages();
 };
+// 左側模塊：1＝儀表、2＝數據格、3＝增壓錶（要有 OBD 才有 2、3；記住上次看的）
+state.leftPage = Math.min(3, Math.max(1, +localStorage.getItem('left-module') || 1));
+function syncPages() {
+  const clu = state.clu, pages = state.pages;
+  if (!clu || !pages) return;
+  const avail = !!state.obdSeen;
+  const page = avail ? state.leftPage : 1;
+  const visible = state.cluMode === 'city' && clu.mode === 'on' && state.tab === 'main';
+  const key = `${page}|${visible}|${avail}`;
+  if (state.pagesKey === key) return;
+  state.pagesKey = key;
+  pages.show(page, visible);
+  clu.setDots(page, avail && visible);
+}
+function nextLeftPage() {
+  if (!state.obdSeen || state.cluMode !== 'city') return false;
+  state.leftPage = state.leftPage % 3 + 1;
+  localStorage.setItem('left-module', String(state.leftPage));
+  state.pagesKey = '';
+  syncPages();
+  return true;
+}
 const obdFresh = (k, ms = 10_000) => state.obd && state.obd[k] != null && performance.now() - state.obd.at < ms;
 
 window.__carSpeed = (v, status, note) => {
@@ -667,7 +695,21 @@ function initUi() {
   if (NOMAP) initStrip();
   else initNav();
   setInterval(renderGpsWeak, 2000);
-  if ($('#viewMain')) { state.clu = new Cluster($('#viewMain')); watchBattery((p) => state.clu.setBattery(p)); }
+  if ($('#viewMain')) {
+    state.clu = new Cluster($('#viewMain'));
+    watchBattery((p) => { if (!obdFresh('soc', 60_000)) state.clu.setBattery(p); });
+    // 模塊二、三（OBD）：點一下左側儀表區（不是按鈕）就換下一個模塊；車機沒有拖曳手勢，所以用點的
+    if (N) {
+      state.pages = new ObdPages($('#viewMain'));
+      $('#viewMain').addEventListener('click', (e) => {
+        if (e.target.closest('button, a, .lane-row, .led-board, .rec')) return;
+        // 儀表本身不接收點擊（pointer-events:none），所以用位置判斷：點在左側儀表區範圍內就換頁
+        const r = $('#viewMain').getBoundingClientRect();
+        if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) return;
+        nextLeftPage();
+      });
+    }
+  }
   // Android Auto 分割畫面（車機下方拼圖按鈕）：區塊變窄 → 只顯示左邊路況，不顯示地圖
   const compact = () => {
     if (!N || NOMAP) return;
@@ -1786,6 +1828,7 @@ function updateBadge(small) {
     return;
   }
   if (small && !b.hidden) placeBadge();
+  syncPages();
 }
 function showBadgeNow() {
   const b = $('#spdBadge');
