@@ -701,6 +701,13 @@ public class LaneEngine {
     private volatile long lastCarAt;
     private volatile float carAcc = 999f, phoneAcc = 999f;
 
+    /** OBD 讀值（JSON）送給所有畫面：window.__obd({...}) */
+    public static void obd(String json) {
+        java.util.List<LaneEngine> list;
+        synchronized (ALL) { list = new java.util.ArrayList<>(ALL); }
+        for (LaneEngine e : list) e.eval("window.__obd&&window.__obd(" + json + ")");
+    }
+
     public static void carLocation(Location l) {
         java.util.List<LaneEngine> list;
         synchronized (ALL) { list = new java.util.ArrayList<>(ALL); }

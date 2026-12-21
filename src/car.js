@@ -211,6 +211,21 @@ function diagHtml() {
 // ── 車輛車速（Android Auto 車機提供，有些車沒有）──
 // 有車速時：時速錶用車子的速度（跟儀表一致），定位的速度也換成車速（隧道裡 GPS 斷了也有）
 const CAR_SPD_MSG = { 2: '這台車沒有提供車速給 Android Auto', 3: '車速暫時無法取得', 0: '車速狀態未知', '-1': '車機的 Android Auto 版本太舊', '-2': '還沒允許「車輛資訊」權限（手機 App ⚙ 設定 → Android Auto → 按「允許」，再重新開車機畫面）', '-3': '讀取車速失敗', '-4': '車子沒有回應車速' };
+// ── OBD（藍牙 ELM327）：原生端背景讀取，每輪送一次 ──
+// 檔位用車子的真檔位（取代用車速猜的）；外氣溫度用車子的（取代天氣網站）；其他值先存著給車況模塊用
+window.__obd = (d) => {
+  if (!d) return;
+  if (d.status) { state.obdStatus = d.status; return; }
+  state.obd = { ...(state.obd || {}), ...d, at: performance.now() };
+  const clu = state.clu;
+  if (clu && d.gear) {
+    state.obdGearAt = performance.now();
+    if (!intro.sweep) clu.setGear(d.gear[0] === 'D' ? 'D' : d.gear[0] === '?' ? clu.gear || 'P' : d.gear);
+  }
+  if (clu && d.ambient != null) clu.setTemp(d.ambient);
+};
+const obdFresh = (k, ms = 10_000) => state.obd && state.obd[k] != null && performance.now() - state.obd.at < ms;
+
 window.__carSpeed = (v, status, note) => {
   const ok = status === 1 && v >= 0;
   if (ok) {
@@ -1743,7 +1758,8 @@ function updateBadge(small) {
   if (clu) {
     clu.setLimit(lim);
     clu.setOver(lim != null && kmh != null && kmh > lim);
-    if (state.loc) clu.setTemp(outsideTemp(state.loc, (c) => clu.setTemp(c)));
+    if (obdFresh('ambient', 60_000)) clu.setTemp(state.obd.ambient);   // 車子量的外氣溫度優先
+    else if (state.loc) clu.setTemp(outsideTemp(state.loc, (c) => { if (!obdFresh('ambient', 60_000)) clu.setTemp(c); }));
   }
   // 數字與光條像儀表指針一樣平滑追上新車速（一個數字一個數字走）
   setGaugeTarget(ms != null ? ms * 3.6 : null, first, fromCar ? state.carSpd.t : state.loc?.tp ?? state.loc?.t);
@@ -1879,6 +1895,7 @@ function drawGauge() {
 function updateGear(disp) {
   const clu = state.clu;
   if (disp == null) return;
+  if (state.obdGearAt && performance.now() - state.obdGearAt < 5000) return; // 有 OBD 真檔位就不用車速猜
   if (disp > 0) { clearTimeout(state.gearT); state.gearT = 0; clu.setGear('D'); return; }
   if (clu.gear === 'D' && !state.gearT) state.gearT = setTimeout(() => { state.gearT = 0; if (!gauge.disp) clu.setGear('N'); }, 2000);
 }

@@ -196,6 +196,7 @@ public class LaneAutoPlugin extends Plugin {
         if (!btOk()) { call.reject("需要「附近的裝置」權限"); return; }
         String addr = call.getString("address", "");
         if (addr.isEmpty()) { call.reject("沒有選接收器"); return; }
+        tw.tunnellane.app.obd.ObdLink.stop();
         new Thread(() -> {
             new tw.tunnellane.app.obd.ObdTester(line -> { JSObject ev = new JSObject(); ev.put("line", line); notifyListeners("obdLine", ev); }).runGear(addr);
             call.resolve();
@@ -208,6 +209,8 @@ public class LaneAutoPlugin extends Plugin {
         if (!btOk()) { call.reject("需要「附近的裝置」權限"); return; }
         String addr = call.getString("address", "");
         if (addr.isEmpty()) { call.reject("沒有選接收器"); return; }
+        tw.tunnellane.app.obd.ObdLink.saveAddress(getContext(), addr); // 測試過的接收器 = 車機畫面要用的接收器
+        tw.tunnellane.app.obd.ObdLink.stop();                           // 接收器同時只能給一個連：測試時先停掉車機畫面的背景讀取
         new Thread(() -> {
             StringBuilder all = new StringBuilder();
             new tw.tunnellane.app.obd.ObdTester(line -> {

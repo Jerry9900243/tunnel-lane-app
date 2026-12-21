@@ -235,6 +235,7 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
                 pushDark();
                 startCarSpeed();
                 startCarMotion();
+                tw.tunnellane.app.obd.ObdLink.start(getCarContext());   // 手機設定選過 OBD 接收器才會啟動
                 main.postDelayed(this::runCarInfoTest, 12000); // 等開機動畫、地圖都載入完才測，不跟開頭搶效能
             });
             // 網頁繪圖程序被回收 → 用目前的畫布整個重建
@@ -415,6 +416,7 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
     @Override
     public void onDestroy(@NonNull LifecycleOwner owner) {
         synchronized (OPEN) { OPEN.remove(this); }
+        tw.tunnellane.app.obd.ObdLink.stop();
         CarDiag.log(getCarContext(), "車機畫面關閉");
         release();
     }
