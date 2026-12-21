@@ -44,26 +44,15 @@ public final class ObdTester {
         try {
             BluetoothAdapter ad = BluetoothAdapter.getDefaultAdapter();
             if (ad == null || !ad.isEnabled()) { out.accept("❌ 手機藍牙沒開"); return; }
-            BluetoothDevice dev = ad.getRemoteDevice(address);
+            dev = ad.getRemoteDevice(address);
             out.accept("連線到 " + dev.getName() + "（" + address + "）…");
             try { ad.cancelDiscovery(); } catch (SecurityException ignored) { /* 沒有掃描權限就略過（只是加速連線用） */ }
-            try {
-                sock = dev.createRfcommSocketToServiceRecord(SPP);
-                sock.connect();
-            } catch (IOException e) {
-                // 部分便宜接收器要用不安全模式才連得上
-                try { if (sock != null) sock.close(); } catch (IOException ignored) { }
-                sock = dev.createInsecureRfcommSocketToServiceRecord(SPP);
-                sock.connect();
-            }
-            in = sock.getInputStream(); os = sock.getOutputStream();
+            connect();
             out.accept("✅ 藍牙已連線");
 
-            // ── 初始化 ──
-            cmd("ATZ", 3000); SystemClock.sleep(800);
+            // ── 初始化：不用 ATZ（整顆重置，便宜接收器會連藍牙一起斷線），改用 ATD 回到預設值 ──
             out.accept("接收器：" + clean(cmd("ATI", 2000)));
-            cmd("ATE0", 1500); cmd("ATL0", 1500); cmd("ATS0", 1500); cmd("ATH0", 1500); cmd("ATAT1", 1500);
-            cmd("ATSP0", 1500);
+            init();
             out.accept("電瓶電壓（接收器量）：" + clean(cmd("ATRV", 2000)));
             String first = cmd("0100", 12000); // 第一次要自動找通訊協定，比較久
             out.accept("通訊協定：" + clean(cmd("ATDPN", 2000)) + "／" + clean(cmd("ATDP", 2000)));
@@ -144,8 +133,52 @@ public final class ObdTester {
         }
     }
 
-    // 送一個指令，讀到提示字元 '>' 為止
+    private BluetoothDevice dev;
+    private int reconnects;
+
+    @SuppressLint("MissingPermission")
+    private void connect() throws IOException {
+        try { if (sock != null) sock.close(); } catch (IOException ignored) { }
+        IOException last = null;
+        // 便宜接收器：有的只接受「不安全」連線，有的相反；兩種都試
+        for (int i = 0; i < 2; i++) {
+            try {
+                sock = i == 0 ? dev.createInsecureRfcommSocketToServiceRecord(SPP) : dev.createRfcommSocketToServiceRecord(SPP);
+                sock.connect();
+                in = sock.getInputStream(); os = sock.getOutputStream();
+                SystemClock.sleep(300);
+                return;
+            } catch (IOException e) { last = e; try { sock.close(); } catch (IOException ignored) { } SystemClock.sleep(500); }
+        }
+        throw last;
+    }
+
+    private void init() throws IOException {
+        cmd("ATD", 2000);
+        cmd("ATE0", 1500); cmd("ATL0", 1500); cmd("ATS0", 1500); cmd("ATH0", 1500); cmd("ATAT1", 1500);
+        cmd("ATSP0", 1500);
+    }
+
+    // 送一個指令；連線斷掉就自動重連（最多 3 次）再送一次
     private String cmd(String c, long timeoutMs) throws IOException {
+        try { return cmd0(c, timeoutMs); }
+        catch (IOException e) {
+            if (reconnects >= 3) throw new IOException(e.getMessage() + "（送 " + c + " 時）");
+            reconnects++;
+            out.accept("⚠️ 連線中斷（送 " + c + " 時：" + e.getMessage() + "），重新連線第 " + reconnects + " 次…");
+            SystemClock.sleep(1000);
+            connect();
+            init0();
+            return cmd0(c, timeoutMs);
+        }
+    }
+    private void init0() throws IOException {
+        for (String c : new String[]{ "ATE0", "ATL0", "ATS0", "ATH0", "ATAT1", "ATSP0" }) cmd0(c, 1500);
+    }
+
+    // 送一個指令，讀到提示字元 '>' 為止（指令之間留一點空檔，便宜接收器送太快會斷線）
+    private String cmd0(String c, long timeoutMs) throws IOException {
+        SystemClock.sleep(60);
         while (in.available() > 0) in.read();
         os.write((c + "\r").getBytes());
         os.flush();
