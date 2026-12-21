@@ -593,6 +593,39 @@ function initNavPlaces() {
 
 // 車道數／限速行車紀錄（車機畫面或背景語音記錄，存在同一個 App 的 localStorage）
 const CAR_INFO_NAMES = { speed: '車速', model: '車型', compass: '指南針', car_gps: '車子的 GPS', accel: '車上加速度計', gyro: '車上陀螺儀', dark: '日夜模式', api: '車機版本', error: '錯誤' };
+// 🔧 OBD 測試：選已配對的藍牙接收器 → 跑一次 → 結果可複製給開發者
+async function initObd() {
+  const sec = $('#obdSec');
+  if (!sec) return;
+  if (!isAndroidApp()) { sec.remove(); return; }
+  const sel = $('#obdDev'), outEl = $('#obdOut');
+  const load = async () => {
+    try {
+      const { devices } = await LaneAuto.obdDevices();
+      const pick = devices.find((d) => /OBD|ELM|V-?LINK|KROWN|ST-?6|VGATE|CAR/i.test(d.name));
+      sel.innerHTML = devices.length ? devices.map((d) => `<option value="${esc(d.address)}"${d === pick ? ' selected' : ''}>${esc(d.name)}</option>`).join('') : '<option value="">（沒有已配對的藍牙裝置）</option>';
+    } catch (e) {
+      sel.innerHTML = '<option value="">需要藍牙權限</option>';
+      try { await LaneAuto.request({ name: 'bluetooth' }); } catch { /* ignore */ }
+    }
+  };
+  $('#obdRefresh').addEventListener('click', load);
+  $('#settingsBtn').addEventListener('click', load, { once: true });
+  let lines = [];
+  LaneAuto.addListener('obdLine', ({ line }) => { lines.push(line); outEl.textContent = lines.join('\n'); outEl.scrollTop = outEl.scrollHeight; });
+  $('#obdStart').addEventListener('click', async () => {
+    if (!sel.value) { outEl.textContent = '請先在手機「設定 → 藍牙」配對接收器，再按 ↻'; return; }
+    lines = []; outEl.textContent = '開始…';
+    const b = $('#obdStart'); b.disabled = true; b.textContent = '測試中…';
+    try { await LaneAuto.obdTest({ address: sel.value }); } catch (e) { lines.push(`❌ ${e.message || e}`); outEl.textContent = lines.join('\n'); }
+    b.disabled = false; b.textContent = '開始測試';
+  });
+  $('#obdCopy').addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(`OBD 測試結果\n${outEl.textContent}`); $('#obdCopy').textContent = '✅ 已複製'; } catch { $('#obdCopy').textContent = '❌ 無法複製'; }
+    setTimeout(() => { $('#obdCopy').textContent = '複製結果'; }, 2000);
+  });
+}
+
 // 🧾 車機畫面紀錄（黑屏、重建等過程；出問題時複製給開發者）
 async function initCarDiag() {
   const row = $('#carDiagRow');
@@ -787,6 +820,7 @@ function initSettings() {
   initIncidents();
   initLaneLog();
   initCarDiag();
+  initObd();
   initNavPlaces();
   // 🧭 搜尋地址導航：選好地點 → 車機畫面（Android Auto／車載模式）接手導航
   $('#navSearchBtn').addEventListener('click', () => openNavSearch({

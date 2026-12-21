@@ -1,0 +1,214 @@
+package tw.tunnellane.app.obd;
+
+import android.annotation.SuppressLint;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothSocket;
+import android.os.SystemClock;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.UUID;
+import java.util.function.Consumer;
+
+/**
+ * OBD 測試（ELM327 藍牙接收器）：連線 → 初始化 → 列出車子支援的標準資料（PID）並各讀一次 →
+ * 試讀福特專屬資料（模式 22：檔位、變速箱油溫、機油溫、里程、胎壓、電瓶電量…）→ 量讀取速度。
+ * 只送「讀取」指令，不會寫入或清除任何東西。每一行結果都即時回報給畫面。
+ */
+public final class ObdTester {
+    private static final UUID SPP = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB");
+    private final Consumer<String> out;
+    private BluetoothSocket sock;
+    private InputStream in;
+    private OutputStream os;
+
+    public ObdTester(Consumer<String> out) { this.out = out; }
+
+    @SuppressLint("MissingPermission")
+    public static List<String[]> paired() {
+        List<String[]> list = new ArrayList<>();
+        BluetoothAdapter ad = BluetoothAdapter.getDefaultAdapter();
+        if (ad == null) return list;
+        for (BluetoothDevice d : ad.getBondedDevices()) list.add(new String[]{ d.getName() == null ? "(沒有名稱)" : d.getName(), d.getAddress() });
+        return list;
+    }
+
+    @SuppressLint("MissingPermission")
+    public void run(String address) {
+        long t0 = SystemClock.elapsedRealtime();
+        try {
+            BluetoothAdapter ad = BluetoothAdapter.getDefaultAdapter();
+            if (ad == null || !ad.isEnabled()) { out.accept("❌ 手機藍牙沒開"); return; }
+            BluetoothDevice dev = ad.getRemoteDevice(address);
+            out.accept("連線到 " + dev.getName() + "（" + address + "）…");
+            ad.cancelDiscovery();
+            try {
+                sock = dev.createRfcommSocketToServiceRecord(SPP);
+                sock.connect();
+            } catch (IOException e) {
+                // 部分便宜接收器要用不安全模式才連得上
+                try { if (sock != null) sock.close(); } catch (IOException ignored) { }
+                sock = dev.createInsecureRfcommSocketToServiceRecord(SPP);
+                sock.connect();
+            }
+            in = sock.getInputStream(); os = sock.getOutputStream();
+            out.accept("✅ 藍牙已連線");
+
+            // ── 初始化 ──
+            cmd("ATZ", 3000); SystemClock.sleep(800);
+            out.accept("接收器：" + clean(cmd("ATI", 2000)));
+            cmd("ATE0", 1500); cmd("ATL0", 1500); cmd("ATS0", 1500); cmd("ATH0", 1500); cmd("ATAT1", 1500);
+            cmd("ATSP0", 1500);
+            out.accept("電瓶電壓（接收器量）：" + clean(cmd("ATRV", 2000)));
+            String first = cmd("0100", 12000); // 第一次要自動找通訊協定，比較久
+            out.accept("通訊協定：" + clean(cmd("ATDPN", 2000)) + "／" + clean(cmd("ATDP", 2000)));
+            if (!ok(first, "4100")) { out.accept("❌ 讀不到車子（請確認車子已發動或電門在 ON）：" + clean(first)); return; }
+
+            // ── 標準資料：先問車子支援哪些 ──
+            List<Integer> sup = new ArrayList<>();
+            for (int base = 0x00; base <= 0xC0; base += 0x20) {
+                String r = base == 0 ? first : cmd(String.format(Locale.US, "01%02X", base), 4000);
+                String hex = payload(r, String.format(Locale.US, "41%02X", base));
+                if (hex == null || hex.length() < 8) break;
+                long bits = Long.parseLong(hex.substring(0, 8), 16);
+                for (int i = 0; i < 32; i++) if ((bits & (1L << (31 - i))) != 0) sup.add(base + i + 1);
+                if ((bits & 1) == 0) break;
+            }
+            StringBuilder sb = new StringBuilder();
+            for (int p : sup) sb.append(String.format(Locale.US, "%02X ", p));
+            out.accept("支援的標準資料（" + sup.size() + " 項）：" + sb.toString().trim());
+
+            out.accept("── 標準資料讀值 ──");
+            int[] want = { 0x04, 0x05, 0x0B, 0x0C, 0x0D, 0x0F, 0x10, 0x11, 0x1F, 0x21, 0x2F, 0x31, 0x33, 0x42, 0x46, 0x5C, 0x5E, 0x62, 0x70, 0x84, 0xA4, 0xA6 };
+            for (int p : want) {
+                if (!sup.contains(p)) { out.accept(name(p) + "：車子不支援"); continue; }
+                String pid = String.format(Locale.US, "01%02X", p);
+                String r = cmd(pid, 3000);
+                String hex = payload(r, String.format(Locale.US, "41%02X", p));
+                out.accept(name(p) + "：" + (hex == null ? "讀不到（" + clean(r) + "）" : decode(p, hex) + "　[" + hex + "]"));
+            }
+
+            // ── 福特專屬資料（模式 22）：試讀各模組，回應什麼就記什麼 ──
+            out.accept("── 福特專屬資料（試讀）──");
+            String[][] ford = {
+                { "7E0", "1E12", "PCM 目前檔位" },
+                { "7E0", "1E1C", "PCM 變速箱油溫" },
+                { "7E0", "1310", "PCM 機油溫度" },
+                { "7E0", "DD01", "PCM 總里程" },
+                { "7E0", "F40C", "PCM 轉速（對照）" },
+                { "7E0", "0461", "PCM 增壓（候選1）" },
+                { "7E0", "0462", "PCM 增壓（候選2）" },
+                { "7E0", "054B", "PCM 機油壽命（候選）" },
+                { "7E1", "1E12", "TCM 目前檔位" },
+                { "7E1", "1E1C", "TCM 變速箱油溫" },
+                { "7E1", "DD01", "TCM 總里程" },
+                { "726", "2813", "BCM 胎壓 左前" },
+                { "726", "2814", "BCM 胎壓 右前" },
+                { "726", "2815", "BCM 胎壓 右後" },
+                { "726", "2816", "BCM 胎壓 左後" },
+                { "726", "4028", "BCM 電瓶電量 %" },
+                { "726", "4029", "BCM 電瓶溫度" },
+                { "726", "DD01", "BCM 總里程" },
+                { "720", "DD01", "儀表 總里程" },
+                { "720", "404C", "儀表 油量（候選）" },
+            };
+            String hdr = "";
+            for (String[] f : ford) {
+                if (!f[0].equals(hdr)) { cmd("ATSH" + f[0], 1500); hdr = f[0]; }
+                String r = cmd("22" + f[1], 3000);
+                String hex = payload(r, "62" + f[1]);
+                String txt;
+                if (hex != null) txt = "✅ " + hex;
+                else if (clean(r).contains("7F22")) txt = "模組回絕（" + nrc(clean(r)) + "）";
+                else txt = "沒有回應（" + clean(r) + "）";
+                out.accept(f[2] + "（" + f[0] + " 22" + f[1] + "）：" + txt);
+            }
+            cmd("ATSH7DF", 1500);
+
+            // ── 讀取速度：連續讀轉速 20 次 ──
+            long s = SystemClock.elapsedRealtime();
+            int n = 0;
+            for (int i = 0; i < 20; i++) if (ok(cmd("010C", 2000), "410C")) n++;
+            long ms = SystemClock.elapsedRealtime() - s;
+            out.accept(String.format(Locale.US, "讀取速度：20 次成功 %d 次，平均每次 %d 毫秒（每秒約 %.1f 筆）", n, ms / 20, 20000f / Math.max(1, ms)));
+            out.accept(String.format(Locale.US, "✅ 測試完成（共 %d 秒）", (SystemClock.elapsedRealtime() - t0) / 1000));
+        } catch (Exception e) {
+            out.accept("❌ 錯誤：" + e.getMessage());
+        } finally {
+            try { if (sock != null) sock.close(); } catch (IOException ignored) { }
+        }
+    }
+
+    // 送一個指令，讀到提示字元 '>' 為止
+    private String cmd(String c, long timeoutMs) throws IOException {
+        while (in.available() > 0) in.read();
+        os.write((c + "\r").getBytes());
+        os.flush();
+        StringBuilder sb = new StringBuilder();
+        long end = SystemClock.elapsedRealtime() + timeoutMs;
+        while (SystemClock.elapsedRealtime() < end) {
+            if (in.available() > 0) {
+                int b = in.read();
+                if (b == '>') break;
+                sb.append((char) b);
+            } else SystemClock.sleep(5);
+        }
+        return sb.toString();
+    }
+
+    private static String clean(String r) { return r == null ? "" : r.replace("\r", " ").replace("\n", " ").replace("SEARCHING...", "").trim().replaceAll("\\s+", " "); }
+    private static boolean ok(String r, String prefix) { return payload(r, prefix) != null; }
+    // 找出回應裡 prefix 後面的資料（十六進位，去空白）
+    private static String payload(String r, String prefix) {
+        if (r == null) return null;
+        for (String line : r.split("[\\r\\n]+")) {
+            String l = line.replace(" ", "").trim().toUpperCase(Locale.US);
+            int i = l.indexOf(prefix);
+            if (i >= 0 && l.matches("[0-9A-F:]+")) return l.substring(i + prefix.length());
+        }
+        return null;
+    }
+    private static String nrc(String r) {
+        if (r.contains("7F2231")) return "沒有這項資料";
+        if (r.contains("7F2211") || r.contains("7F2212")) return "不支援";
+        if (r.contains("7F2222")) return "目前條件不允許";
+        if (r.contains("7F2233")) return "需要安全解鎖";
+        return r;
+    }
+    private static int b(String h, int i) { return Integer.parseInt(h.substring(i * 2, i * 2 + 2), 16); }
+    private static String name(int p) {
+        switch (p) {
+            case 0x04: return "引擎負載"; case 0x05: return "水溫"; case 0x0B: return "進氣壓力"; case 0x0C: return "轉速";
+            case 0x0D: return "車速"; case 0x0F: return "進氣溫度"; case 0x10: return "空氣流量"; case 0x11: return "節氣門";
+            case 0x1F: return "這次發動時間"; case 0x21: return "故障燈亮後里程"; case 0x2F: return "油量"; case 0x31: return "清除故障碼後里程";
+            case 0x33: return "大氣壓力"; case 0x42: return "控制模組電壓"; case 0x46: return "外氣溫度"; case 0x5C: return "機油溫度";
+            case 0x5E: return "瞬間油耗"; case 0x62: return "實際扭力%"; case 0x70: return "增壓控制"; case 0x84: return "增壓器入口";
+            case 0xA4: return "變速箱檔位"; case 0xA6: return "總里程";
+            default: return String.format(Locale.US, "PID %02X", p);
+        }
+    }
+    private static String decode(int p, String h) {
+        try {
+            switch (p) {
+                case 0x04: case 0x11: case 0x2F: return String.format(Locale.US, "%.0f%%", b(h, 0) * 100 / 255f);
+                case 0x05: case 0x0F: case 0x46: case 0x5C: return (b(h, 0) - 40) + "°C";
+                case 0x0B: case 0x33: return b(h, 0) + " kPa";
+                case 0x0C: return ((b(h, 0) * 256 + b(h, 1)) / 4) + " rpm";
+                case 0x0D: return b(h, 0) + " km/h";
+                case 0x10: return String.format(Locale.US, "%.1f g/s", (b(h, 0) * 256 + b(h, 1)) / 100f);
+                case 0x1F: return (b(h, 0) * 256 + b(h, 1)) + " 秒";
+                case 0x21: case 0x31: return (b(h, 0) * 256 + b(h, 1)) + " km";
+                case 0x42: return String.format(Locale.US, "%.2f V", (b(h, 0) * 256 + b(h, 1)) / 1000f);
+                case 0x5E: return String.format(Locale.US, "%.1f L/h", (b(h, 0) * 256 + b(h, 1)) / 20f);
+                case 0x62: return (b(h, 0) - 125) + "%";
+                case 0xA6: return String.format(Locale.US, "%.1f km", ((long) b(h, 0) << 24 | (long) b(h, 1) << 16 | (long) b(h, 2) << 8 | b(h, 3)) / 10f);
+                default: return h;
+            }
+        } catch (Exception e) { return h; }
+    }
+}

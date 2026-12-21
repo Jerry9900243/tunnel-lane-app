@@ -174,4 +174,37 @@ public class LaneAutoPlugin extends Plugin {
         tw.tunnellane.app.car.CarDiag.clear(getContext());
         call.resolve();
     }
+
+    // ── OBD 測試（藍牙 ELM327 接收器）──
+    private boolean btOk() { return Build.VERSION.SDK_INT < 31 || granted(Manifest.permission.BLUETOOTH_CONNECT); }
+
+    /** 手機已配對的藍牙裝置（給使用者選 OBD 接收器） */
+    @PluginMethod
+    public void obdDevices(PluginCall call) {
+        if (!btOk()) { call.reject("需要「附近的裝置」權限"); return; }
+        com.getcapacitor.JSArray arr = new com.getcapacitor.JSArray();
+        for (String[] d : tw.tunnellane.app.obd.ObdTester.paired()) {
+            JSObject o = new JSObject(); o.put("name", d[0]); o.put("address", d[1]); arr.put(o);
+        }
+        JSObject r = new JSObject(); r.put("devices", arr);
+        call.resolve(r);
+    }
+
+    /** 跑一次 OBD 測試：每一行結果用 obdLine 事件即時送出，跑完回傳全部文字 */
+    @PluginMethod
+    public void obdTest(PluginCall call) {
+        if (!btOk()) { call.reject("需要「附近的裝置」權限"); return; }
+        String addr = call.getString("address", "");
+        if (addr.isEmpty()) { call.reject("沒有選接收器"); return; }
+        new Thread(() -> {
+            StringBuilder all = new StringBuilder();
+            new tw.tunnellane.app.obd.ObdTester(line -> {
+                all.append(line).append('\n');
+                JSObject ev = new JSObject(); ev.put("line", line);
+                notifyListeners("obdLine", ev);
+            }).run(addr);
+            JSObject r = new JSObject(); r.put("text", all.toString());
+            call.resolve(r);
+        }, "obd-test").start();
+    }
 }
