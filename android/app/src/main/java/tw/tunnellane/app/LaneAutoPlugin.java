@@ -190,6 +190,18 @@ public class LaneAutoPlugin extends Plugin {
         call.resolve(r);
     }
 
+    /** 檔位對照測試（45 秒） */
+    @PluginMethod
+    public void obdGear(PluginCall call) {
+        if (!btOk()) { call.reject("需要「附近的裝置」權限"); return; }
+        String addr = call.getString("address", "");
+        if (addr.isEmpty()) { call.reject("沒有選接收器"); return; }
+        new Thread(() -> {
+            new tw.tunnellane.app.obd.ObdTester(line -> { JSObject ev = new JSObject(); ev.put("line", line); notifyListeners("obdLine", ev); }).runGear(addr);
+            call.resolve();
+        }, "obd-gear").start();
+    }
+
     /** 跑一次 OBD 測試：每一行結果用 obdLine 事件即時送出，跑完回傳全部文字 */
     @PluginMethod
     public void obdTest(PluginCall call) {

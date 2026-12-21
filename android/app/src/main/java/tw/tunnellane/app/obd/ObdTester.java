@@ -57,9 +57,11 @@ public final class ObdTester {
             init();
             out.accept("電瓶電壓（接收器量）：" + clean(cmd("ATRV", 2000)));
             // 2008 年後的車幾乎都是 CAN（11 位元 500k＝代號 6）：直接指定，不讓接收器自己試（便宜晶片自動搜尋時容易當掉斷線）
-            // 先讓接收器自動搜尋（跟 Torque 一樣），不行再逐一指定各種 CAN
-            String first = cmd("0100", 15000);
-            out.accept("第一次讀車子（自動搜尋）：" + clean(first));
+            // 先直接用 CAN 11 位元 500k（福特都是這個；這顆接收器自動搜尋會失敗），不行再自動搜尋、再逐一試
+            cmd("ATSP6", 1500);
+            String first = cmd("0100", 6000);
+            out.accept("第一次讀車子（CAN 11位元 500k）：" + clean(first));
+            if (!ok(first, "4100")) { cmd("ATSP0", 1500); first = cmd("0100", 15000); out.accept("自動搜尋：" + clean(first)); }
             String[][] protos = { { "6", "CAN 11位元 500k" }, { "8", "CAN 11位元 250k" }, { "7", "CAN 29位元 500k" }, { "9", "CAN 29位元 250k" } };
             for (String[] pr : protos) {
                 if (ok(first, "4100")) break;
@@ -178,6 +180,42 @@ public final class ObdTester {
             } catch (IOException e) { last = e; try { sock.close(); } catch (IOException ignored) { } SystemClock.sleep(500); }
         }
         throw last;
+    }
+
+    /** 檔位對照測試：每 0.4 秒讀一次福特檔位、車速、轉速，數值有變就記一行（約 45 秒，期間請依序換 P→R→N→D） */
+    @SuppressLint("MissingPermission")
+    public void runGear(String address) {
+        try {
+            BluetoothAdapter ad = BluetoothAdapter.getDefaultAdapter();
+            dev = ad.getRemoteDevice(address);
+            out.accept("連線中…");
+            connect();
+            cmd("ATZ", 4000); SystemClock.sleep(1500);
+            cmd("ATE0", 1500); cmd("ATL0", 1500); cmd("ATS0", 1500); cmd("ATH0", 1500); cmd("ATSP6", 1500);
+            if (!ok(cmd("0100", 6000), "4100")) { out.accept("❌ 讀不到車子"); return; }
+            out.accept("✅ 開始記錄（45 秒）：踩住煞車，每一檔停 3 秒：P → R → N → D → N → P");
+            String last = "";
+            long end = SystemClock.elapsedRealtime() + 45_000, t0 = SystemClock.elapsedRealtime();
+            while (SystemClock.elapsedRealtime() < end) {
+                cmd("ATSH7E0", 1500);
+                String g = payload(cmd("221E12", 2000), "621E12");
+                String g2 = payload(cmd("221E1F", 2000), "621E1F");
+                cmd("ATSH7DF", 1500);
+                String v = payload(cmd("010D", 2000), "410D"), r = payload(cmd("010C", 2000), "410C");
+                String now = "檔位=" + g + " 候選=" + g2;
+                if (!now.equals(last)) {
+                    out.accept(String.format(Locale.US, "%4.1f 秒｜%s｜車速 %s｜轉速 %s", (SystemClock.elapsedRealtime() - t0) / 1000f, now,
+                        v == null ? "?" : String.valueOf(b(v, 0)), r == null ? "?" : String.valueOf((b(r, 0) * 256 + b(r, 1)) / 4)));
+                    last = now;
+                }
+                SystemClock.sleep(250);
+            }
+            out.accept("✅ 記錄完成");
+        } catch (Exception e) {
+            out.accept("❌ 錯誤：" + e.getMessage());
+        } finally {
+            try { if (sock != null) sock.close(); } catch (IOException ignored) { }
+        }
     }
 
     // 監聽 CAN 匯流排上的所有訊號一段時間（看接收器到底有沒有接到車上的匯流排）

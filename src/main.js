@@ -623,6 +623,13 @@ async function initObd() {
     try { await LaneAuto.obdTest({ address: sel.value }); } catch (e) { lines.push(`❌ ${e.message || e}`); outEl.textContent = lines.join('\n'); }
     b.disabled = false; b.textContent = '開始測試';
   });
+  $('#obdGear').addEventListener('click', async () => {
+    if (!sel.value) { outEl.textContent = '請先選接收器'; return; }
+    lines = []; outEl.textContent = '開始…';
+    const b = $('#obdGear'); b.disabled = true; b.textContent = '記錄中…';
+    try { await LaneAuto.obdGear({ address: sel.value }); } catch (e) { lines.push(`❌ ${e.message || e}`); outEl.textContent = lines.join('\n'); }
+    b.disabled = false; b.textContent = '檔位對照測試';
+  });
   $('#obdCopy').addEventListener('click', async () => {
     try { await navigator.clipboard.writeText(`OBD 測試結果\n${outEl.textContent}`); $('#obdCopy').textContent = '✅ 已複製'; } catch { $('#obdCopy').textContent = '❌ 無法複製'; }
     setTimeout(() => { $('#obdCopy').textContent = '複製結果'; }, 2000);
