@@ -54,7 +54,15 @@ public final class ObdTester {
             out.accept("接收器：" + clean(cmd("ATI", 2000)));
             init();
             out.accept("電瓶電壓（接收器量）：" + clean(cmd("ATRV", 2000)));
-            String first = cmd("0100", 12000); // 第一次要自動找通訊協定，比較久
+            // 2008 年後的車幾乎都是 CAN（11 位元 500k＝代號 6）：直接指定，不讓接收器自己試（便宜晶片自動搜尋時容易當掉斷線）
+            String first = cmd("0100", 6000);
+            out.accept("第一次讀車子（0100）：" + clean(first));
+            if (!ok(first, "4100")) {
+                out.accept("改用自動搜尋通訊協定…");
+                cmd("ATSP0", 1500);
+                first = cmd("0100", 12000);
+                out.accept("自動搜尋結果：" + clean(first));
+            }
             out.accept("通訊協定：" + clean(cmd("ATDPN", 2000)) + "／" + clean(cmd("ATDP", 2000)));
             if (!ok(first, "4100")) { out.accept("❌ 讀不到車子（請確認車子已發動或電門在 ON）：" + clean(first)); return; }
 
@@ -156,7 +164,7 @@ public final class ObdTester {
     private void init() throws IOException {
         cmd("ATD", 2000);
         cmd("ATE0", 1500); cmd("ATL0", 1500); cmd("ATS0", 1500); cmd("ATH0", 1500); cmd("ATAT1", 1500);
-        cmd("ATSP0", 1500);
+        cmd("ATSP6", 1500);
     }
 
     // 送一個指令；連線斷掉就自動重連（最多 3 次）再送一次
@@ -166,14 +174,14 @@ public final class ObdTester {
             if (reconnects >= 3) throw new IOException(e.getMessage() + "（送 " + c + " 時）");
             reconnects++;
             out.accept("⚠️ 連線中斷（送 " + c + " 時：" + e.getMessage() + "），重新連線第 " + reconnects + " 次…");
-            SystemClock.sleep(1000);
+            SystemClock.sleep(3000); // 接收器斷線多半是晶片重開，等它開好
             connect();
             init0();
             return cmd0(c, timeoutMs);
         }
     }
     private void init0() throws IOException {
-        for (String c : new String[]{ "ATE0", "ATL0", "ATS0", "ATH0", "ATAT1", "ATSP0" }) cmd0(c, 1500);
+        for (String c : new String[]{ "ATE0", "ATL0", "ATS0", "ATH0", "ATAT1", "ATSP6" }) cmd0(c, 1500);
     }
 
     // 送一個指令，讀到提示字元 '>' 為止（指令之間留一點空檔，便宜接收器送太快會斷線）
