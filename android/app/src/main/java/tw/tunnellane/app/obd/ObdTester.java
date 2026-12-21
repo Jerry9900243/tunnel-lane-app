@@ -67,6 +67,21 @@ public final class ObdTester {
                 first = cmd("0100", 6000);
                 out.accept("試 " + pr[1] + "：" + clean(first));
             }
+            if (!ok(first, "4100")) {
+                // ── 診斷：Torque 讀得到、我們讀不到 → 逐一試常見差異 ──
+                out.accept("── 診斷 ──");
+                out.accept("CAN 狀態：" + clean(cmd("ATCS", 2000)));
+                cmd("ATSP6", 1500);
+                for (int i = 1; i <= 3; i++) { String r = cmd("0100", 5000); out.accept("CAN 500k 再試第 " + i + " 次：" + clean(r)); if (ok(r, "4100")) { first = r; break; } SystemClock.sleep(400); }
+                if (!ok(first, "4100")) { cmd("ATH1", 1500); String r = cmd("0100", 5000); out.accept("開啟標頭（ATH1）：" + clean(r)); if (ok(r, "4100")) first = r; }
+                if (!ok(first, "4100")) { cmd("ATSTFF", 1500); String r = cmd("0100", 8000); out.accept("等待時間拉到最長（ATSTFF）：" + clean(r)); if (ok(r, "4100")) first = r; }
+                if (!ok(first, "4100")) { cmd("ATSH7E0", 1500); String r = cmd("0100", 5000); out.accept("直接問引擎電腦（7E0）：" + clean(r)); if (ok(r, "4100")) first = r; cmd("ATSH7DF", 1500); }
+                if (!ok(first, "4100")) { cmd("ATCAF0", 1500); String r = cmd("020100", 5000); out.accept("手動格式（ATCAF0）：" + clean(r)); cmd("ATCAF1", 1500); }
+                if (!ok(first, "4100")) { cmd("ATH1", 1500); String r = monitor(2500); cmd("ATH0", 1500); out.accept("監聽匯流排 2.5 秒：" + (r.isEmpty() ? "（完全沒有訊號）" : r.substring(0, Math.min(400, r.length())))); }
+                out.accept("CAN 狀態：" + clean(cmd("ATCS", 2000)));
+                cmd("ATH0", 1500);
+                if (ok(first, "4100")) out.accept("✅ 診斷中找到可用方式，繼續");
+            }
             out.accept("通訊協定：" + clean(cmd("ATDPN", 2000)) + "／" + clean(cmd("ATDP", 2000)));
             if (!ok(first, "4100")) { out.accept("❌ 讀不到車子（請確認車子已發動或電門在 ON）：" + clean(first)); return; }
 
@@ -163,6 +178,19 @@ public final class ObdTester {
             } catch (IOException e) { last = e; try { sock.close(); } catch (IOException ignored) { } SystemClock.sleep(500); }
         }
         throw last;
+    }
+
+    // 監聽 CAN 匯流排上的所有訊號一段時間（看接收器到底有沒有接到車上的匯流排）
+    private String monitor(long ms) throws IOException {
+        while (in.available() > 0) in.read();
+        os.write("ATMA\r".getBytes()); os.flush();
+        StringBuilder sb = new StringBuilder();
+        long end = SystemClock.elapsedRealtime() + ms;
+        while (SystemClock.elapsedRealtime() < end) { if (in.available() > 0) sb.append((char) in.read()); else SystemClock.sleep(5); }
+        os.write("\r".getBytes()); os.flush();              // 任意字元停止監聽
+        long e2 = SystemClock.elapsedRealtime() + 1500;
+        while (SystemClock.elapsedRealtime() < e2) { if (in.available() > 0) { int b = in.read(); if (b == '>') break; sb.append((char) b); } else SystemClock.sleep(5); }
+        return clean(sb.toString());
     }
 
     private void init() throws IOException {
