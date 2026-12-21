@@ -223,7 +223,8 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
             // 同一次車機畫面裡的重建（黑屏修復等）不再播開機動畫和開機音
             engine = new LaneEngine(presentation.getContext(), builtOnce ? "car&noboot=1" : "car");
             builtOnce = true;
-            engine.setAlerts((title, body) -> CarToast.makeText(getCarContext(), title, CarToast.LENGTH_LONG).show());
+            // 路況提醒只用語音唸，不在車機下方跳白色提示框（擋畫面、跟左邊電子看板重複）
+            engine.setAlerts((title, body) -> { });
             engine.setOnReady(() -> {
                 // 開機音、載入動畫與「車載模式已啟動」改由畫面（car.js）控制，三者同步
                 CarDiag.log(getCarContext(), "網頁載入完成");
