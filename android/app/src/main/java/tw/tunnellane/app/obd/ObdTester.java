@@ -50,18 +50,22 @@ public final class ObdTester {
             connect();
             out.accept("✅ 藍牙已連線");
 
-            // ── 初始化：不用 ATZ（整顆重置，便宜接收器會連藍牙一起斷線），改用 ATD 回到預設值 ──
+            // ── 初始化：跟 Torque 一樣先 ATZ 完整重置（仿製晶片沒重置時 CAN 常常起不來）──
+            String z = cmd("ATZ", 4000); SystemClock.sleep(1500);
+            out.accept("重置：" + clean(z));
             out.accept("接收器：" + clean(cmd("ATI", 2000)));
             init();
             out.accept("電瓶電壓（接收器量）：" + clean(cmd("ATRV", 2000)));
             // 2008 年後的車幾乎都是 CAN（11 位元 500k＝代號 6）：直接指定，不讓接收器自己試（便宜晶片自動搜尋時容易當掉斷線）
-            String first = cmd("0100", 6000);
-            out.accept("第一次讀車子（0100）：" + clean(first));
-            if (!ok(first, "4100")) {
-                out.accept("改用自動搜尋通訊協定…");
-                cmd("ATSP0", 1500);
-                first = cmd("0100", 12000);
-                out.accept("自動搜尋結果：" + clean(first));
+            // 先讓接收器自動搜尋（跟 Torque 一樣），不行再逐一指定各種 CAN
+            String first = cmd("0100", 15000);
+            out.accept("第一次讀車子（自動搜尋）：" + clean(first));
+            String[][] protos = { { "6", "CAN 11位元 500k" }, { "8", "CAN 11位元 250k" }, { "7", "CAN 29位元 500k" }, { "9", "CAN 29位元 250k" } };
+            for (String[] pr : protos) {
+                if (ok(first, "4100")) break;
+                cmd("ATSP" + pr[0], 1500);
+                first = cmd("0100", 6000);
+                out.accept("試 " + pr[1] + "：" + clean(first));
             }
             out.accept("通訊協定：" + clean(cmd("ATDPN", 2000)) + "／" + clean(cmd("ATDP", 2000)));
             if (!ok(first, "4100")) { out.accept("❌ 讀不到車子（請確認車子已發動或電門在 ON）：" + clean(first)); return; }
@@ -162,9 +166,8 @@ public final class ObdTester {
     }
 
     private void init() throws IOException {
-        cmd("ATD", 2000);
         cmd("ATE0", 1500); cmd("ATL0", 1500); cmd("ATS0", 1500); cmd("ATH0", 1500); cmd("ATAT1", 1500);
-        cmd("ATSP6", 1500);
+        cmd("ATSP0", 1500);
     }
 
     // 送一個指令；連線斷掉就自動重連（最多 3 次）再送一次
@@ -181,7 +184,7 @@ public final class ObdTester {
         }
     }
     private void init0() throws IOException {
-        for (String c : new String[]{ "ATE0", "ATL0", "ATS0", "ATH0", "ATAT1", "ATSP6" }) cmd0(c, 1500);
+        for (String c : new String[]{ "ATE0", "ATL0", "ATS0", "ATH0", "ATAT1", "ATSP0" }) cmd0(c, 1500);
     }
 
     // 送一個指令，讀到提示字元 '>' 為止（指令之間留一點空檔，便宜接收器送太快會斷線）
