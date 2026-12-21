@@ -602,8 +602,11 @@ async function initObd() {
   const load = async () => {
     try {
       const { devices } = await LaneAuto.obdDevices();
-      const pick = devices.find((d) => /OBD|ELM|V-?LINK|KROWN|ST-?6|VGATE|CAR/i.test(d.name));
-      sel.innerHTML = devices.length ? devices.map((d) => `<option value="${esc(d.address)}"${d === pick ? ' selected' : ''}>${esc(d.name)}</option>`).join('') : '<option value="">（沒有已配對的藍牙裝置）</option>';
+      // 自動選 OBD 接收器（不要選到車機、耳機）：名稱有 OBD／ELM／V-LINK 等才選；都沒有就不預選，讓使用者自己挑
+      const pick = devices.find((d) => /OBD|ELM|V-?LINK|KROWN|ST-?6|VGATE|IOS-?VLINK|ANDROID-?VLINK/i.test(d.name) && !/MULTIMEDIA|SYNC|AUDIO|HEADSET|BUDS/i.test(d.name));
+      sel.innerHTML = devices.length
+        ? (pick ? '' : '<option value="">— 請選 OBD 接收器 —</option>') + devices.map((d) => `<option value="${esc(d.address)}"${d === pick ? ' selected' : ''}>${esc(d.name)}（${esc(d.address.slice(-5))}）</option>`).join('')
+        : '<option value="">（沒有已配對的藍牙裝置）</option>';
     } catch (e) {
       sel.innerHTML = '<option value="">需要藍牙權限</option>';
       try { await LaneAuto.request({ name: 'bluetooth' }); } catch { /* ignore */ }

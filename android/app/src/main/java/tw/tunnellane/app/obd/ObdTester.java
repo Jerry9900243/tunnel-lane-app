@@ -46,7 +46,7 @@ public final class ObdTester {
             if (ad == null || !ad.isEnabled()) { out.accept("❌ 手機藍牙沒開"); return; }
             BluetoothDevice dev = ad.getRemoteDevice(address);
             out.accept("連線到 " + dev.getName() + "（" + address + "）…");
-            ad.cancelDiscovery();
+            try { ad.cancelDiscovery(); } catch (SecurityException ignored) { /* 沒有掃描權限就略過（只是加速連線用） */ }
             try {
                 sock = dev.createRfcommSocketToServiceRecord(SPP);
                 sock.connect();
