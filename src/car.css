@@ -512,7 +512,8 @@ body.nav-on:not(.compact) .alert, body.nav-on:not(.compact) .gps-weak { top:calc
 .clu-cool svg { width:15px; height:17px; }
 .clu-cool small { font-size:12px; vertical-align:5px; }
 .clu-cool.warn { color:#ff8a80; }
-.clu-volt { position:absolute; left:316px; top:164px; color:#eef5ff; font-size:16px; display:flex; align-items:center; gap:4px; }
+/* 電瓶在上下兩條線（132、170）中間；電壓放在下面那條線之下、同樣距離的位置 */
+.clu-volt { position:absolute; left:316px; top:180px; color:#eef5ff; font-size:16px; display:flex; align-items:center; gap:4px; }
 .clu-volt svg { width:21px; height:15px; }
 .clu-volt small { font-size:16px; margin-left:1px; }
 .clu-odo { position:absolute; left:9px; top:205px; color:#eef5ff; font-size:17px; font-variant-numeric: tabular-nums; }
