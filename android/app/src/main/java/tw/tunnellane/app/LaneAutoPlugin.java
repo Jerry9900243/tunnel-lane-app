@@ -190,6 +190,19 @@ public class LaneAutoPlugin extends Plugin {
         call.resolve(r);
     }
 
+    /** 煞車試讀（約 3～4 分鐘，中間會請使用者踩／放煞車） */
+    @PluginMethod
+    public void obdBrake(PluginCall call) {
+        if (!btOk()) { call.reject("需要「附近的裝置」權限"); return; }
+        String addr = call.getString("address", "");
+        if (addr.isEmpty()) { call.reject("沒有選接收器"); return; }
+        tw.tunnellane.app.obd.ObdLink.stop();
+        new Thread(() -> {
+            new tw.tunnellane.app.obd.ObdTester(line -> { JSObject ev = new JSObject(); ev.put("line", line); notifyListeners("obdLine", ev); }).runBrake(addr);
+            call.resolve();
+        }, "obd-brake").start();
+    }
+
     /** 檔位對照測試（45 秒） */
     @PluginMethod
     public void obdGear(PluginCall call) {

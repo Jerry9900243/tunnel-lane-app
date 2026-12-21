@@ -236,6 +236,85 @@ public final class ObdTester {
         }
     }
 
+    /**
+     * 煞車試讀：福特煞車資料沒有公開代碼 → 用比對找
+     *  1. 掃描引擎電腦（7E0）、ABS（760）幾段常見代碼範圍，記下有回應的（不踩煞車）
+     *  2. 請使用者踩住煞車 → 再讀一次；放開 → 再讀一次
+     *  3. 跟著踩／放改變的就是煞車相關（開關或油壓）
+     * 只送讀取指令。
+     */
+    @SuppressLint("MissingPermission")
+    public void runBrake(String address) {
+        try {
+            BluetoothAdapter ad = BluetoothAdapter.getDefaultAdapter();
+            dev = ad.getRemoteDevice(address);
+            out.accept("連線中…");
+            connect();
+            cmd("ATZ", 4000); SystemClock.sleep(1500);
+            cmd("ATE0", 1500); cmd("ATL0", 1500); cmd("ATS0", 1500); cmd("ATH0", 1500); cmd("ATSP6", 1500);
+            if (!ok(cmd("0100", 6000), "4100")) { out.accept("❌ 讀不到車子（引擎要發動）"); return; }
+            cmd("ATAT2", 1500); cmd("ATST19", 1500); // 沒回應的代碼快一點跳過
+            out.accept("✅ 第 1 步：掃描中，請「不要」踩煞車（約 2～3 分鐘）…");
+            String[][] ranges = { { "7E0", "引擎電腦", "11" }, { "7E0", "引擎電腦", "16" }, { "7E0", "引擎電腦", "2B" }, { "7E0", "引擎電腦", "04" },
+                                  { "760", "ABS", "2B" }, { "760", "ABS", "20" }, { "760", "ABS", "40" }, { "760", "ABS", "41" } };
+            java.util.List<String[]> found = new java.util.ArrayList<>();   // {header, did, 不踩值}
+            String hdr = "";
+            for (String[] rg : ranges) {
+                if (!rg[0].equals(hdr)) { cmd("ATSH" + rg[0], 1500); hdr = rg[0]; }
+                int n0 = found.size();
+                for (int i = 0; i < 256; i++) {
+                    String did = rg[2] + String.format(Locale.US, "%02X", i);
+                    String h = payload(cmd("22" + did, 600), "62" + did);
+                    if (h != null) found.add(new String[]{ rg[0], did, h });
+                }
+                out.accept(String.format(Locale.US, "　%s %s__：找到 %d 項", rg[1], rg[2], found.size() - n0));
+            }
+            if (found.isEmpty()) { out.accept("❌ 這幾段範圍都沒有資料回應"); return; }
+            out.accept("🦶 第 2 步：現在「踩住煞車」不要放（5 秒後開始讀，讀完會再通知）");
+            SystemClock.sleep(5000);
+            String[] pressed = readAll(found);
+            out.accept("🦶 第 3 步：現在「放開煞車」（5 秒後開始讀）");
+            SystemClock.sleep(5000);
+            String[] released = readAll(found);
+            out.accept("🦶 第 4 步：再「踩住煞車」一次確認（5 秒後開始讀）");
+            SystemClock.sleep(5000);
+            String[] pressed2 = readAll(found);
+            out.accept("── 結果：跟著踩／放改變的資料 ──");
+            int hits = 0;
+            for (int i = 0; i < found.size(); i++) {
+                String a = found.get(i)[2], p = pressed[i], r = released[i], p2 = pressed2[i];
+                if (p == null || r == null || p2 == null) continue;
+                // 踩的兩次一樣（或接近）、放開跟踩不同、放開跟第一次不踩一樣 → 很可能是煞車
+                boolean flip = !p.equals(r) && r.equals(a) && !p2.equals(r);
+                if (flip) { hits++; out.accept("✅ " + found.get(i)[0] + " 22" + found.get(i)[1] + "：不踩 " + r + "／踩 " + p + "／再踩 " + p2); }
+            }
+            if (hits == 0) out.accept("沒有找到跟煞車連動的資料（這幾段範圍沒有）");
+            out.accept("（另外列出有變動但不規則的：可能是一直在變的感測值）");
+            int other = 0;
+            for (int i = 0; i < found.size() && other < 15; i++) {
+                String a = found.get(i)[2], p = pressed[i], r = released[i];
+                if (p != null && r != null && !(p.equals(a) && r.equals(a)) && !(!p.equals(r) && r.equals(a))) { other++; out.accept("　" + found.get(i)[0] + " 22" + found.get(i)[1] + "：" + a + " → " + p + " → " + r); }
+            }
+            out.accept("✅ 煞車試讀完成");
+        } catch (Exception e) {
+            out.accept("❌ 錯誤：" + e.getMessage());
+        } finally {
+            try { if (sock != null) sock.close(); } catch (IOException ignored) { }
+        }
+    }
+
+    private String[] readAll(java.util.List<String[]> found) throws IOException {
+        String[] v = new String[found.size()];
+        String hdr = "";
+        for (int i = 0; i < found.size(); i++) {
+            String[] f = found.get(i);
+            if (!f[0].equals(hdr)) { cmd("ATSH" + f[0], 1500); hdr = f[0]; }
+            v[i] = payload(cmd("22" + f[1], 800), "62" + f[1]);
+        }
+        out.accept("　讀完 " + found.size() + " 項");
+        return v;
+    }
+
     // 監聽 CAN 匯流排上的所有訊號一段時間（看接收器到底有沒有接到車上的匯流排）
     private String monitor(long ms) throws IOException {
         while (in.available() > 0) in.read();

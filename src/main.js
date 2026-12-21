@@ -630,6 +630,13 @@ async function initObd() {
     try { await LaneAuto.obdGear({ address: sel.value }); } catch (e) { lines.push(`❌ ${e.message || e}`); outEl.textContent = lines.join('\n'); }
     b.disabled = false; b.textContent = '檔位對照測試';
   });
+  $('#obdBrake').addEventListener('click', async () => {
+    if (!sel.value) { outEl.textContent = '請先選接收器'; return; }
+    lines = []; outEl.textContent = '開始…（引擎發動、停在安全的地方、打 P 檔）';
+    const b = $('#obdBrake'); b.disabled = true; b.textContent = '試讀中…';
+    try { await LaneAuto.obdBrake({ address: sel.value }); } catch (e) { lines.push(`❌ ${e.message || e}`); outEl.textContent = lines.join('\n'); }
+    b.disabled = false; b.textContent = '煞車試讀';
+  });
   $('#obdCopy').addEventListener('click', async () => {
     try { await navigator.clipboard.writeText(`OBD 測試結果\n${outEl.textContent}`); $('#obdCopy').textContent = '✅ 已複製'; } catch { $('#obdCopy').textContent = '❌ 無法複製'; }
     setTimeout(() => { $('#obdCopy').textContent = '複製結果'; }, 2000);
