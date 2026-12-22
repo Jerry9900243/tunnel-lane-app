@@ -653,9 +653,9 @@ async function initObd() {
   $('#obdBrake').addEventListener('click', async () => {
     if (!sel.value) { outEl.textContent = '請先選接收器'; return; }
     lines = []; outEl.textContent = '開始…（引擎發動、停在安全的地方、打 P 檔）';
-    const b = $('#obdBrake'); b.disabled = true; b.textContent = '試讀中…';
+    const b = $('#obdBrake'); b.disabled = true; b.textContent = '測試中…';
     try { await LaneAuto.obdBrake({ address: sel.value }); } catch (e) { lines.push(`❌ ${e.message || e}`); outEl.textContent = lines.join('\n'); }
-    b.disabled = false; b.textContent = '煞車試讀';
+    b.disabled = false; b.textContent = '胎壓・電瓶・煞車';
   });
   $('#obdCopy').addEventListener('click', async () => {
     try { await navigator.clipboard.writeText(`OBD 測試結果\n${outEl.textContent}`); $('#obdCopy').textContent = '✅ 已複製'; } catch { $('#obdCopy').textContent = '❌ 無法複製'; }

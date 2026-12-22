@@ -93,7 +93,7 @@ public final class ObdLink {
 
     private void poll() throws IOException, org.json.JSONException {
         int i = 0;
-        long lastVerySlow = 0;
+        long lastVerySlow = 0, lastBcm = SystemClock.elapsedRealtime() - 50_000;
         int bad = 0;
         while (!stopped) {
             // 連續 5 輪轉速都讀不到（接收器的 CAN 卡住）→ 拋出去重新連線、重置
@@ -102,9 +102,25 @@ public final class ObdLink {
             read(slow[i++ % slow.length]);
             long now = SystemClock.elapsedRealtime();
             if (now - lastVerySlow > 30_000) { read("22DD01"); read("22054B"); lastVerySlow = now; }
+            // 電瓶電量在車身電腦：每 60 秒過去問一次（約 2 秒），連續 3 次連不到就不再試，免得白白打斷轉速、檔位
+            if (bcmFails < 3 && now - lastBcm > 60_000) { readBcm(); lastBcm = SystemClock.elapsedRealtime(); }
             data.put("t", System.currentTimeMillis());
             LaneEngine.obd(data.toString());
         }
+    }
+
+    private int bcmFails;
+    private final FordModules modules = new FordModules(this::cmd, l -> { });
+    private void readBcm() throws IOException, org.json.JSONException {
+        boolean got = false;
+        try {
+            if (modules.open("726", "72E", "4028")) {
+                FordModules.Reply r = modules.read("4028", "72E");
+                if (r.hex != null && r.u8() <= 100) { data.put("soc", r.u8()); got = true; }
+            }
+        } finally { modules.close(); }   // 一定換回引擎電腦，不然後面全部讀不到
+        bcmFails = got ? 0 : bcmFails + 1;
+        if (bcmFails >= 3) data.put("soc", JSONObject.NULL);   // 送 null：畫面退回手機電量，不留舊數字
     }
 
     // 送一個讀取指令並解碼存進 data

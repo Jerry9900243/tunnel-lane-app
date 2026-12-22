@@ -129,18 +129,6 @@ public final class ObdTester {
                 { "7E0", "0461", "PCM 增壓（候選1）" },
                 { "7E0", "0462", "PCM 增壓（候選2）" },
                 { "7E0", "054B", "PCM 機油壽命（候選）" },
-                { "7E1", "1E12", "TCM 目前檔位" },
-                { "7E1", "1E1C", "TCM 變速箱油溫" },
-                { "7E1", "DD01", "TCM 總里程" },
-                { "726", "2813", "BCM 胎壓 左前" },
-                { "726", "2814", "BCM 胎壓 右前" },
-                { "726", "2815", "BCM 胎壓 右後" },
-                { "726", "2816", "BCM 胎壓 左後" },
-                { "726", "4028", "BCM 電瓶電量 %" },
-                { "726", "4029", "BCM 電瓶溫度" },
-                { "726", "DD01", "BCM 總里程" },
-                { "720", "DD01", "儀表 總里程" },
-                { "720", "404C", "儀表 油量（候選）" },
             };
             String hdr = "";
             for (String[] f : ford) {
@@ -153,26 +141,6 @@ public final class ObdTester {
                 else txt = "沒有回應（" + clean(r) + "）";
                 out.accept(f[2] + "（" + f[0] + " 22" + f[1] + "）：" + txt);
             }
-            // ── 電瓶電量、胎壓：車身電腦（BCM）回應比較慢 → 等待時間拉到最長再試一次，並多試幾個候選代碼 ──
-            out.accept("── 車身電腦慢速重試（電瓶、胎壓）──");
-            cmd("ATSTFF", 1500); cmd("ATAT0", 1500);
-            String[][] slowTry = {
-                { "726", "2813", "胎壓 左前" }, { "726", "2814", "胎壓 右前" }, { "726", "2815", "胎壓 右後" }, { "726", "2816", "胎壓 左後" },
-                { "726", "4028", "電瓶電量" }, { "726", "4029", "電瓶溫度" }, { "726", "402A", "電瓶候選A" }, { "726", "402B", "電瓶候選B" },
-                { "726", "4801", "電瓶候選C" }, { "726", "DD04", "車內溫度（候選）" },
-                { "7E0", "4028", "PCM 電瓶電量" }, { "7E0", "402A", "PCM 電瓶候選" }, { "7E0", "1E11", "PCM 檔位候選" },
-                { "7E0", "F434", "PCM 空燃比（對照）" }, { "7E0", "F40B", "PCM 進氣壓力（對照）" },
-            };
-            hdr = "";
-            for (String[] f : slowTry) {
-                if (!f[0].equals(hdr)) { cmd("ATSH" + f[0], 1500); hdr = f[0]; }
-                String r = cmd("22" + f[1], 5000);
-                String hex = payload(r, "62" + f[1]);
-                out.accept(f[2] + "（" + f[0] + " 22" + f[1] + "）：" + (hex != null ? "✅ " + hex : clean(r).contains("7F22") ? "模組回絕（" + nrc(clean(r)) + "）" : "沒有回應（" + clean(r) + "）"));
-            }
-            cmd("ATAT1", 1500); cmd("ATST32", 1500);
-            cmd("ATSH7DF", 1500);
-
             // ── 讀取速度：連續讀轉速 20 次 ──
             long s = SystemClock.elapsedRealtime();
             int n = 0;
@@ -244,14 +212,12 @@ public final class ObdTester {
     }
 
     /**
-     * 煞車試讀：福特煞車資料沒有公開代碼 → 用比對找
-     *  1. 掃描引擎電腦（7E0）、ABS（760）幾段常見代碼範圍，記下有回應的（不踩煞車）
-     *  2. 請使用者踩住煞車 → 再讀一次；放開 → 再讀一次
-     *  3. 跟著踩／放改變的就是煞車相關（開關或油壓）
-     * 只送讀取指令。
+     * 胎壓・電瓶・煞車測試：直接讀公開資料庫（OBDb）裡福特同平台車款實測過的代碼，不盲掃。
+     * 每一筆都核對是哪台電腦回的（見 FordModules）。只送讀取指令。
      */
     @SuppressLint("MissingPermission")
-    public void runBrake(String address) {
+    public void runModules(String address) {
+        FordModules m = null;
         try {
             BluetoothAdapter ad = BluetoothAdapter.getDefaultAdapter();
             dev = ad.getRemoteDevice(address);
@@ -259,82 +225,70 @@ public final class ObdTester {
             connect();
             cmd("ATZ", 4000); SystemClock.sleep(1500);
             cmd("ATE0", 1500); cmd("ATL0", 1500); cmd("ATS0", 1500); cmd("ATH0", 1500); cmd("ATSP6", 1500);
-            if (!ok(cmd("0100", 6000), "4100")) { out.accept("❌ 讀不到車子（引擎要發動）"); return; }
-            // 溫和掃描：便宜接收器被連續猛問上千次會卡住（CAN 當掉）→ 範圍縮小、每次之間留空檔、隨時檢查接收器還活著
-            out.accept("✅ 第 1 步：掃描中，請「不要」踩煞車（約 2～3 分鐘，每 64 個代碼回報一次進度）…");
-            String[][] ranges = { { "7E0", "引擎電腦", "2B" }, { "7E0", "引擎電腦", "11" }, { "760", "ABS", "2B" }, { "760", "ABS", "20" } };
-            java.util.List<String[]> found = new java.util.ArrayList<>();   // {header, did, 不踩值}
-            String hdr = "";
-            int dead = 0;
-            for (String[] rg : ranges) {
-                if (!rg[0].equals(hdr)) { cmd("ATSH" + rg[0], 1500); hdr = rg[0]; }
-                int n0 = found.size();
-                for (int i = 0; i < 256; i++) {
-                    String did = rg[2] + String.format(Locale.US, "%02X", i);
-                    SystemClock.sleep(40);
-                    String r = cmd("22" + did, 800);
-                    String h = payload(r, "62" + did);
-                    if (h != null) found.add(new String[]{ rg[0], did, h });
-                    // 有任何回應（資料或「不支援」）＝接收器還活著；連續 20 次完全沒回應／CAN 錯誤 → 先救再說
-                    String c = clean(r);
-                    boolean alive = h != null || c.contains("7F22");
-                    dead = alive ? 0 : dead + 1;
-                    if (dead >= 20 || c.contains("CAN ERROR") || c.contains("UNABLE")) {
-                        out.accept("⚠️ 接收器沒反應了，暫停救回中…");
-                        cmd("ATPC", 1500); cmd("ATWS", 3000); SystemClock.sleep(1000);
-                        cmd("ATE0", 1500); cmd("ATL0", 1500); cmd("ATS0", 1500); cmd("ATH0", 1500); cmd("ATSP6", 1500);
-                        cmd("ATSH7E0", 1500);
-                        if (!ok(cmd("0100", 6000), "4100")) { out.accept("❌ 接收器卡住救不回來：請把接收器拔掉 10 秒再插回去"); return; }
-                        cmd("ATSH" + rg[0], 1500);
-                        dead = 0;
+            if (!ok(cmd("0100", 6000), "4100")) { out.accept("❌ 讀不到車子（引擎要發動；拔插接收器再試）"); return; }
+            cmd("ATSTFF", 1500);
+
+            // 先確認舊做法到底是誰在回答（驗證「切換沒生效」的推測）
+            out.accept("── 舊做法是誰回的（7E8＝引擎、72E＝車身）──");
+            String sh = cmd("ATSH726", 1500); cmd("ATH1", 1500);
+            out.accept("　ATSH726＝" + FordModules.one(sh) + "，22DD01 → " + FordModules.one(cmd("22DD01", 2500)));
+            cmd("ATH0", 1500);
+
+            m = new FordModules(this::cmd, out);
+            out.accept("── 車身電腦（BCM）──");
+            boolean bcm = m.open("726", "72E", "4028", "2813", "F188");
+            if (!bcm) out.accept("❌ 四種寫法都連不到車身電腦");
+            else {
+                show(m, "72E", "4028", "電瓶電量", r -> r.u8() + "%");
+                show(m, "72E", "402A", "電瓶電壓（電瓶感測器）", r -> String.format(Locale.US, "%.2f V", r.u8() / 20f + 6));
+                show(m, "72E", "402B", "電瓶電流", r -> (r.u8() - 127) + " A");
+                show(m, "72E", "4029", "電瓶溫度", r -> (r.u8() - 40) + "°C");
+                String[][] t = { { "2813", "左前" }, { "2814", "右前" }, { "2816", "左後" }, { "2815", "右後" } };
+                for (String[] x : t) show(m, "72E", x[0], "胎壓 " + x[1], r -> String.format(Locale.US, "%.1f psi", r.u16() / 20f));
+                show(m, "72E", "280B", "胎溫", r -> r.hex.length() >= 14 ? (Integer.parseInt(r.hex.substring(12, 14), 16) - 40) + "°C" : "?");
+            }
+            out.accept("── 引擎電腦：機油 ──");
+            m.close();
+            for (String[] x : new String[][]{ { "0415", "機油壓力" }, { "F45C", "機油溫度" }, { "03F3", "機油溫度（油底殼）" } }) {
+                String h = payload(cmd("22" + x[0], 2500), "62" + x[0]);
+                out.accept(x[1] + "（22" + x[0] + "）：" + (h == null ? "沒有" : "✅ " + h + (x[0].equals("0415") ? "（" + (short) Integer.parseInt(h.substring(0, 4), 16) + " kPa）" : "（" + (b(h, 0) - 40) + "°C）")));
+            }
+
+            out.accept("── ABS 電腦：煞車 ──");
+            if (m.open("760", "768", "2B0D", "F188", "DD01")) {
+                List<String> live = new ArrayList<>();
+                for (String[] x : new String[][]{ { "2B0D", "煞車油壓" }, { "2034", "煞車管路油壓" }, { "2823", "煞車踏板位置" } })
+                    if (show(m, "768", x[0], x[1], r -> "原始值")) live.add(x[0]);
+                if (live.isEmpty()) out.accept("ABS 沒有提供煞車資料");
+                else {
+                    out.accept("🦶 接下來 25 秒：慢慢「踩到底 → 放開」重複幾次（P 檔、停好）");
+                    String last = "";
+                    long end = SystemClock.elapsedRealtime() + 25_000, t0 = SystemClock.elapsedRealtime();
+                    while (SystemClock.elapsedRealtime() < end) {
+                        StringBuilder now = new StringBuilder();
+                        for (String d : live) { FordModules.Reply r = m.read(d, "768"); now.append(d).append('=').append(r.hex == null ? "–" : r.hex).append("　"); }
+                        if (!now.toString().equals(last)) { last = now.toString(); out.accept(String.format(Locale.US, "　%4.1f 秒｜%s", (SystemClock.elapsedRealtime() - t0) / 1000f, last)); }
                     }
-                    if ((i & 63) == 63) out.accept(String.format(Locale.US, "　%s %s__：%d／256，目前找到 %d 項", rg[1], rg[2], i + 1, found.size() - n0));
                 }
-            }
-            if (found.isEmpty()) { out.accept("❌ 這幾段範圍都沒有資料回應"); return; }
-            out.accept("🦶 第 2 步：現在「踩住煞車」不要放（5 秒後開始讀，讀完會再通知）");
-            SystemClock.sleep(5000);
-            String[] pressed = readAll(found);
-            out.accept("🦶 第 3 步：現在「放開煞車」（5 秒後開始讀）");
-            SystemClock.sleep(5000);
-            String[] released = readAll(found);
-            out.accept("🦶 第 4 步：再「踩住煞車」一次確認（5 秒後開始讀）");
-            SystemClock.sleep(5000);
-            String[] pressed2 = readAll(found);
-            out.accept("── 結果：跟著踩／放改變的資料 ──");
-            int hits = 0;
-            for (int i = 0; i < found.size(); i++) {
-                String a = found.get(i)[2], p = pressed[i], r = released[i], p2 = pressed2[i];
-                if (p == null || r == null || p2 == null) continue;
-                // 踩的兩次一樣（或接近）、放開跟踩不同、放開跟第一次不踩一樣 → 很可能是煞車
-                boolean flip = !p.equals(r) && r.equals(a) && !p2.equals(r);
-                if (flip) { hits++; out.accept("✅ " + found.get(i)[0] + " 22" + found.get(i)[1] + "：不踩 " + r + "／踩 " + p + "／再踩 " + p2); }
-            }
-            if (hits == 0) out.accept("沒有找到跟煞車連動的資料（這幾段範圍沒有）");
-            out.accept("（另外列出有變動但不規則的：可能是一直在變的感測值）");
-            int other = 0;
-            for (int i = 0; i < found.size() && other < 15; i++) {
-                String a = found.get(i)[2], p = pressed[i], r = released[i];
-                if (p != null && r != null && !(p.equals(a) && r.equals(a)) && !(!p.equals(r) && r.equals(a))) { other++; out.accept("　" + found.get(i)[0] + " 22" + found.get(i)[1] + "：" + a + " → " + p + " → " + r); }
-            }
-            out.accept("✅ 煞車試讀完成");
+            } else out.accept("❌ 連不到 ABS 電腦");
+            out.accept("✅ 測試完成");
         } catch (Exception e) {
             out.accept("❌ 錯誤：" + e.getMessage());
         } finally {
+            try { if (m != null) m.close(); } catch (Exception ignored) { }
             try { if (sock != null) sock.close(); } catch (IOException ignored) { }
         }
     }
 
-    private String[] readAll(java.util.List<String[]> found) throws IOException {
-        String[] v = new String[found.size()];
-        String hdr = "";
-        for (int i = 0; i < found.size(); i++) {
-            String[] f = found.get(i);
-            if (!f[0].equals(hdr)) { cmd("ATSH" + f[0], 1500); hdr = f[0]; }
-            v[i] = payload(cmd("22" + f[1], 800), "62" + f[1]);
-        }
-        out.accept("　讀完 " + found.size() + " 項");
-        return v;
+    private interface Fmt { String of(FordModules.Reply r); }
+    private boolean show(FordModules m, String rax, String did, String name, Fmt f) throws IOException {
+        FordModules.Reply r = m.read(did, rax);
+        String txt;
+        if (r.hex != null) { try { txt = "✅ " + f.of(r) + "　[" + r.hex + "]"; } catch (Exception e) { txt = "✅ [" + r.hex + "]"; } }
+        else if (r.nrc != null) txt = "車子明確拒絕（代碼 " + r.nrc + (r.nrc.equals("31") ? "＝這台車沒有這項" : "") + "）";
+        else txt = "沒有回應（" + r.raw + "）";
+        out.accept(name + "（22" + did + "）：" + txt);
+        return r.hex != null;
     }
 
     // 監聽 CAN 匯流排上的所有訊號一段時間（看接收器到底有沒有接到車上的匯流排）

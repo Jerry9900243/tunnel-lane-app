@@ -200,7 +200,7 @@ public class LaneAutoPlugin extends Plugin {
         }, "dashcam-probe").start();
     }
 
-    /** 煞車試讀（約 3～4 分鐘，中間會請使用者踩／放煞車） */
+    /** 胎壓・電瓶・煞車測試（約 1 分鐘，最後 25 秒請使用者踩／放煞車） */
     @PluginMethod
     public void obdBrake(PluginCall call) {
         if (!btOk()) { call.reject("需要「附近的裝置」權限"); return; }
@@ -208,7 +208,7 @@ public class LaneAutoPlugin extends Plugin {
         if (addr.isEmpty()) { call.reject("沒有選接收器"); return; }
         tw.tunnellane.app.obd.ObdLink.pause();
         new Thread(() -> {
-            new tw.tunnellane.app.obd.ObdTester(line -> { JSObject ev = new JSObject(); ev.put("line", line); notifyListeners("obdLine", ev); }).runBrake(addr);
+            new tw.tunnellane.app.obd.ObdTester(line -> { JSObject ev = new JSObject(); ev.put("line", line); notifyListeners("obdLine", ev); }).runModules(addr);
             tw.tunnellane.app.obd.ObdLink.resume();
             call.resolve();
         }, "obd-brake").start();
