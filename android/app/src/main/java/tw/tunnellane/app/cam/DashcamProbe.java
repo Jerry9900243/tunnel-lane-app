@@ -117,6 +117,7 @@ public final class DashcamProbe {
         try { cm.unregisterNetworkCallback(cb); } catch (Exception ignored) { }
         if (nets.isEmpty()) out.accept("手機現在沒有連任何 Wi-Fi");
         Network cam = null;
+        boolean sure = false;
         for (java.util.Map.Entry<Network, NetworkCapabilities> e : nets.entrySet()) {
             NetworkCapabilities c = e.getValue();
             String name = Build.VERSION.SDK_INT >= 29 && c.getTransportInfo() instanceof android.net.wifi.WifiInfo ? ((android.net.wifi.WifiInfo) c.getTransportInfo()).getSSID() : "";
@@ -128,8 +129,9 @@ public final class DashcamProbe {
             if (kind == null) {
                 net = e.getKey();
                 boolean ok = isCam(a[1]);
-                if (ok && cam == null) cam = e.getKey();
-                kind = ok ? "✅ 是記錄器" : "看起來不是記錄器";
+                if (ok && !sure) { cam = e.getKey(); sure = true; }
+                else if (cam == null) cam = e.getKey();
+                kind = ok ? "✅ 是記錄器" : "不能上網，可能是記錄器，照樣測";
             }
             out.accept("手機連著的 Wi-Fi：" + (name.isEmpty() ? "（看不到名稱，請確認手機定位有開）" : name) + "，" + a[1] + " → " + kind);
         }
@@ -145,10 +147,17 @@ public final class DashcamProbe {
 
     private void probeHost(String h) {
         out.accept("── 記錄器 " + h + " ──");
-        int[] ports = { 80, 554, 8192, 8080, 8081, 7878, 6666, 3333, 8554 };
-        StringBuilder open = new StringBuilder();
-        for (int p : ports) if (tcp(h, p)) open.append(p).append(' ');
-        out.accept("開著的埠：" + (open.length() == 0 ? "（都沒有）" : open.toString().trim()));
+        out.accept("連線狀況：" + why(h, 80) + (vpn() ? "　⚠️ 手機開著 VPN，可能會擋住，關掉 VPN 再測一次" : ""));
+        int[] ports = { 21, 80, 443, 554, 1935, 3333, 3334, 3335, 5000, 5555, 6666, 7777, 7878, 8000, 8080, 8081, 8082, 8192, 8193, 8554, 8787, 8888, 9000, 9090, 15555 };
+        java.util.List<Integer> open = scan(h, ports, 1200);
+        if (open.isEmpty()) {       // 常見的都沒有：把 1～10000 找一遍，一次就知道它用哪個
+            out.accept("常見的埠都沒開，改找全部（最多約 1 分鐘）…");
+            int[] all = new int[10000]; for (int k = 0; k < all.length; k++) all[k] = k + 1;
+            open = scan(h, all, 250);
+        }
+        out.accept("開著的埠：" + (open.isEmpty() ? "（都沒有）" : open.toString()));
+        if (open.isEmpty()) return;
+        for (int p : open) if (p != 80 && p != 554 && p != 8192) out.accept(p + " 埠：" + get("http://" + h + ":" + p + "/"));
         // 常見晶片（聯詠 Novatek）的 HTTP 指令：心跳、型號、即時畫面網址、切換前後鏡頭
         String[][] http = {
             { "/?custom=1&cmd=3016", "心跳（聯詠）" }, { "/?custom=1&cmd=3012", "韌體版本（聯詠）" },
@@ -158,6 +167,37 @@ public final class DashcamProbe {
         for (String[] q : http) out.accept(q[1] + " " + q[0] + "：" + get("http://" + h + q[0]));
         if (tcp(h, 8192)) out.accept("8192 埠（常見 MJPEG 即時畫面）：" + head("http://" + h + ":8192/"));
         if (tcp(h, 554)) for (String path : new String[]{ "/xxx.mov", "/live", "/stream0", "/" }) out.accept("RTSP " + path + "：" + rtsp(h, path));
+    }
+
+    /** 同時試多個埠，回傳有開的 */
+    private java.util.List<Integer> scan(String h, int[] ports, int timeout) {
+        java.util.List<Integer> open = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
+        java.util.concurrent.ExecutorService ex = java.util.concurrent.Executors.newFixedThreadPool(ports.length > 100 ? 48 : 8);
+        for (int p : ports) ex.execute(() -> {
+            try (Socket s = new Socket()) { net.bindSocket(s); s.connect(new InetSocketAddress(h, p), timeout); open.add(p); } catch (Exception ignored) { }
+        });
+        ex.shutdown();
+        try { if (!ex.awaitTermination(75, java.util.concurrent.TimeUnit.SECONDS)) { ex.shutdownNow(); out.accept("（時間到，沒有全部找完）"); } } catch (InterruptedException ignored) { }
+        java.util.List<Integer> r; synchronized (open) { r = new java.util.ArrayList<>(open); }
+        java.util.Collections.sort(r);
+        return r;
+    }
+
+    /** 連不上的真正原因：被拒絕＝有連到機器；逾時＝沒回應；EPERM＝被手機（VPN）擋住 */
+    private String why(String h, int port) {
+        try (Socket s = new Socket()) { net.bindSocket(s); s.connect(new InetSocketAddress(h, port), 2500); return port + " 埠連得上"; }
+        catch (Exception e) {
+            String m = String.valueOf(e.getMessage()) + (e.getCause() == null ? "" : " " + e.getCause().getMessage());
+            return port + " 埠" + (m.contains("REFUSED") || m.contains("refused") ? "沒開，但機器有回應" : m.contains("EPERM") ? "被手機系統擋住（多半是 VPN）" : "連不上") + "（" + m + "）";
+        }
+    }
+
+    private boolean vpn() {
+        try {
+            ConnectivityManager cm = ctx.getSystemService(ConnectivityManager.class);
+            NetworkCapabilities c = cm.getNetworkCapabilities(cm.getActiveNetwork());
+            return c != null && c.hasTransport(NetworkCapabilities.TRANSPORT_VPN);
+        } catch (Exception e) { return false; }
     }
 
     private boolean tcp(String h, int port) {
