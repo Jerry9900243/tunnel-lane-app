@@ -713,6 +713,8 @@ function initUi() {
     evaluate(); renderPanel();
     if (state.voice) speak(info.layer === 'ground' ? '已切換到高架' : '已切換到平面');
   });
+  $('#zoomOutBtn').addEventListener('click', () => zoomBy(-1));
+  $('#zoomInBtn').addEventListener('click', () => zoomBy(1));
   $('#northBtn').addEventListener('click', () => {
     state.view = { '3d': '2d', '2d': 'north', north: '3d' }[state.view] || '3d';
     state.perfReset = true; // 手動切換：效能統計重新算（不會一切回 3D 就馬上又被自動切走）
@@ -852,7 +854,7 @@ function stopDr() { DR.on = false; DR.h0 = null; renderGpsWeak(); }
 
 function renderNorth() {
   const b = $('#northBtn');
-  if (b) b.textContent = { '3d': '🧭 3D 車頭朝上', '2d': '🧭 2D 車頭朝上', north: '🧭 北方朝上' }[state.view];
+  if (b) b.textContent = { '3d': '3D', '2d': '2D', north: '北方' }[state.view];
 }
 
 // 導航視角：依車速自動縮放、車頭朝上、車子放在地圖下方看得到前方
@@ -974,7 +976,7 @@ function startNavLoop() {
           slow3d = 0; gaps.length = 0;
           state.view = '2d'; localStorage.setItem('car-view', '2d'); localStorage.setItem('car-3d-slow', '1');
           renderNorth();
-          showAlert({ title: '已自動切換為 2D 地圖', body: '這支手機跑 3D 地圖比較吃力，為了順暢先改用 2D。想再試 3D，按地圖下方「🧭」按鈕切換。' });
+          showAlert({ title: '已自動切換為 2D 地圖', body: '這支手機跑 3D 地圖比較吃力，為了順暢先改用 2D。想再試 3D，按地圖下方「2D」按鈕切換。' });
         }
       } else slow3d = 0;
     }

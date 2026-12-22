@@ -573,3 +573,11 @@ body.no-led #ledBoard { display:none; }
 /* 車機第一顆：跑車＝後鏡頭 */
 #rearKey { display:flex; align-items:center; justify-content:center; color:#e2e8f0; padding:0; }
 #rearKey.lit { background:#2563eb; color:#fff; --panel2:#2563eb; }
+
+/* 地圖左下：視角、縮小、放大（取代 Android Auto 的大圓鈕） */
+#northBtn { min-width:64px; padding:0 12px; }
+.zb { width:52px; padding:0; font-size:22px; }
+/* 地圖上排：每顆一行字，右上留給 Android Auto 的定位鈕；放不下的「最近地點」不顯示 */
+.nav-start { right:calc(var(--ir) + 92px); flex-wrap:wrap; max-height:clamp(42px, 10vh, 52px); overflow:hidden; }
+.nav-start[hidden] { display:none; }
+.nav-start .mbtn { white-space:nowrap; flex:none; }

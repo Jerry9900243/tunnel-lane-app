@@ -78,7 +78,6 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
     private Runnable pendingUp;
     private float density = 1f;
     private Rect visible;
-    private boolean voiceOn = true;
     private FrameLayout root;
     private YouTubePanel yt;
     private boolean ytShown, moving;
@@ -197,22 +196,13 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
         // 看後鏡頭時只留一顆關閉鈕，畫面不被按鈕擋住（按鈕是 Android Auto 畫在最上層的，App 只能決定放幾顆）
         if (rearShown()) return new NavigationTemplate.Builder().setActionStrip(new ActionStrip.Builder().addAction(new Action.Builder()
                 .setIcon(icon(R.drawable.ic_car_close)).setOnClickListener(() -> { if (rear != null) rear.userHide(); }).build()).build()).build();
+        // Android Auto 畫的大圓鈕會擋住我們的按鈕，大小又不能改 → 只留最少：
+        // 右上一定要有一顆（系統規定），放定位；靜音在左下、縮放在地圖左下，由我們自己畫。
+        // PAN 要留著（觸控車機不會顯示），沒有它就收不到拖曳地圖的手勢
         ActionStrip strip = new ActionStrip.Builder()
-                .addAction(new Action.Builder()
-                        .setIcon(icon(voiceOn ? R.drawable.ic_car_voice_on : R.drawable.ic_car_voice_off))
-                        .setOnClickListener(() -> cmd("voice"))
-                        .build())
-                .addAction(new Action.Builder()
-                        .setIcon(icon(R.drawable.ic_car_my_location))
-                        .setOnClickListener(() -> cmd("recenter"))
-                        .build())
+                .addAction(new Action.Builder().setIcon(icon(R.drawable.ic_car_my_location)).setOnClickListener(() -> cmd("recenter")).build())
                 .build();
-        // （行駛中只會顯示使用者指定的後鏡頭）
-        ActionStrip mapStrip = new ActionStrip.Builder()
-                .addAction(Action.PAN)
-                .addAction(new Action.Builder().setIcon(icon(R.drawable.ic_car_zoom_in)).setOnClickListener(() -> cmd("zoomIn")).build())
-                .addAction(new Action.Builder().setIcon(icon(R.drawable.ic_car_zoom_out)).setOnClickListener(() -> cmd("zoomOut")).build())
-                .build();
+        ActionStrip mapStrip = new ActionStrip.Builder().addAction(Action.PAN).build();
         return new NavigationTemplate.Builder().setActionStrip(strip).setMapActionStrip(mapStrip).build();
     }
 
@@ -221,11 +211,7 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
     }
 
     private void cmd(String name) {
-        if (engine == null) return;
-        engine.eval("window.__car&&window.__car.cmd('" + name + "')", v -> {
-            boolean on = v == null || !v.contains("off");
-            if (on != voiceOn) { voiceOn = on; invalidate(); }
-        });
+        if (engine != null) engine.eval("window.__car&&window.__car.cmd('" + name + "')");
     }
 
     // ── 車機畫布 ──
@@ -288,7 +274,6 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
                 // 新建的畫面有時要「畫布重接一次」車機才開始顯示（紀錄：按拼接模式後才出現）→ 載入完主動重接一次
                 main.postDelayed(() -> kickSurface("載入後"), 300);
                 applyArea();
-                cmdQueryVoice();
                 pushDark();
                 startCarSpeed();
                 startCarMotion();
@@ -326,13 +311,6 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
             release();
             drawError(surface, e);
         }
-    }
-
-    private void cmdQueryVoice() {
-        engine.eval("window.__car&&window.__car.voiceOn()", v -> {
-            boolean on = !"false".equals(v);
-            if (on != voiceOn) { voiceOn = on; invalidate(); }
-        });
     }
 
     @Override
