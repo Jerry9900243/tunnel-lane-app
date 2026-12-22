@@ -201,6 +201,13 @@ public class LaneAutoPlugin extends Plugin {
         }, "dashcam-probe").start();
     }
 
+    /** 記錄器即時畫面預覽（手機上看，停車測試） */
+    @PluginMethod
+    public void dashcamPreview(PluginCall call) {
+        getActivity().startActivity(new android.content.Intent(getContext(), tw.tunnellane.app.cam.CamPreviewActivity.class).putExtra("pass", call.getString("pass", "")));
+        call.resolve();
+    }
+
     /** 胎壓・電瓶・煞車測試（約 1 分鐘，最後 25 秒請使用者踩／放煞車） */
     @PluginMethod
     public void obdBrake(PluginCall call) {

@@ -81,6 +81,55 @@ public final class DashcamProbe {
         }
     }
 
+    private ConnectivityManager.NetworkCallback held;
+
+    /**
+     * App 自己連記錄器（只有這個 App 用，手機其他功能照走行動網路）。
+     * 連線會一直保持到 leave()。第一次系統會跳視窗請使用者確認。
+     */
+    Network join(String pass, String[] at) {
+        if (Build.VERSION.SDK_INT < 29) return null;
+        try {
+            ConnectivityManager cm = ctx.getSystemService(ConnectivityManager.class);
+            WifiNetworkSpecifier.Builder sb = new WifiNetworkSpecifier.Builder().setSsidPattern(new PatternMatcher("5G-PERNIS", PatternMatcher.PATTERN_PREFIX));
+            if (pass != null && pass.length() >= 8) sb.setWpa2Passphrase(pass);
+            final java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+            final Network[] got = new Network[1];
+            held = new ConnectivityManager.NetworkCallback() {
+                @Override public void onAvailable(Network n) { got[0] = n; done.countDown(); }
+                @Override public void onUnavailable() { done.countDown(); }
+            };
+            out.accept("App 自己連記錄器中，請在跳出的視窗選 5G-PERNIS…");
+            cm.requestNetwork(new NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).setNetworkSpecifier(sb.build()).build(), held, 60_000);
+            done.await(65, java.util.concurrent.TimeUnit.SECONDS);
+            if (got[0] == null) { leave(); return null; }
+            Thread.sleep(500);          // 等位址資料到齊
+            net = got[0]; at[0] = addr(cm, net)[1];
+            String w = why(at[0], 80);
+            if (!w.contains("連得上")) out.accept("連線狀況：" + w);
+            return net;
+        } catch (Throwable e) { out.accept("❌ " + e); leave(); return null; }
+    }
+
+    void leave() {
+        ConnectivityManager.NetworkCallback cb = held; held = null;
+        if (cb != null) try { ctx.getSystemService(ConnectivityManager.class).unregisterNetworkCallback(cb); } catch (Exception ignored) { }
+    }
+
+    /** 給預覽用：找手機已連著的記錄器，位址放進 at[0]；沒有就回 null */
+    Network connected(String[] at) {
+        try {
+            ConnectivityManager cm = ctx.getSystemService(ConnectivityManager.class);
+            Network n = findConnected(cm);
+            if (n == null) return null;
+            net = n; at[0] = addr(cm, n)[1];
+            String w = why(at[0], 80);
+            if (!w.contains("連得上")) out.accept("連線狀況：" + w + (vpn() ? "　⚠️ 請先關掉 VPN" : ""));
+            return n;
+        } catch (Throwable e) { out.accept("❌ " + e); return null; }
+    }
+
     private static String[] addr(ConnectivityManager cm, Network n) {
         LinkProperties lp = cm.getLinkProperties(n);
         String me = "", gw = "";

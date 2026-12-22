@@ -31,6 +31,8 @@
 
         <activity android:name=".YouTubeLoginActivity" android:exported="false" android:theme="@style/AppTheme.NoActionBar" android:configChanges="orientation|screenSize|keyboardHidden" />
 
+        <activity android:name=".cam.CamPreviewActivity" android:exported="false" android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode" />
+
         <!-- Android Auto 車機畫面 -->
         <service android:name=".car.LaneCarAppService" android:exported="true">
             <intent-filter>

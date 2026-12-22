@@ -53,6 +53,8 @@ dependencies {
     implementation "androidx.car.app:app:1.4.0"
     implementation "androidx.car.app:app-projected:1.4.0" // Android Auto：讀車輛資料（車速）
     implementation "androidx.webkit:webkit:$androidxWebkitVersion"
+    implementation "androidx.media3:media3-exoplayer:1.8.0" // 行車記錄器即時畫面
+    implementation "androidx.media3:media3-exoplayer-rtsp:1.8.0"
     testImplementation "junit:junit:$junitVersion"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"

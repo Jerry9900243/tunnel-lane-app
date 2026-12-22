@@ -608,6 +608,7 @@ function initCam() {
     try { localStorage.setItem('cam-pass', $('#camPass').value); await LaneAuto.dashcamProbe({ pass: $('#camPass').value.trim() }); } catch (e) { lines.push(`❌ ${e.message || e}`); outEl.textContent = lines.join('\n'); }
     on = false; b.disabled = false; b.textContent = '開始探測記錄器';
   });
+  $('#camView').addEventListener('click', () => { localStorage.setItem('cam-pass', $('#camPass').value); LaneAuto.dashcamPreview({ pass: $('#camPass').value.trim() }).catch((e) => { outEl.textContent = `❌ ${e.message || e}`; }); });
   $('#camCopy').addEventListener('click', async () => {
     try { await navigator.clipboard.writeText(`記錄器探測結果\n${outEl.textContent}`); $('#camCopy').textContent = '✅ 已複製'; } catch { $('#camCopy').textContent = '❌ 無法複製'; }
     setTimeout(() => { $('#camCopy').textContent = '複製結果'; }, 2000);
