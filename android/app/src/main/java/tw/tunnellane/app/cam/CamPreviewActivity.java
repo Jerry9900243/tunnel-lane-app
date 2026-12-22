@@ -158,7 +158,7 @@ public class CamPreviewActivity extends Activity {
                 ui.postDelayed(() -> { if (!closed) play(); }, 1000);
             }
         });
-        player.setMediaSource(new RtspMediaSource.Factory().setSocketFactory(net.getSocketFactory()).setForceUseRtpTcp(!udp).setTimeoutMs(6000)
+        player.setMediaSource(new RtspMediaSource.Factory().setSocketFactory(new RtspNameFix(net.getSocketFactory())).setForceUseRtpTcp(!udp).setTimeoutMs(6000)
             .createMediaSource(MediaItem.fromUri("rtsp://" + host + "/xxx.mov")));
         player.setPlayWhenReady(true);
         player.prepare();
