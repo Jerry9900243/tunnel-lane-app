@@ -205,6 +205,7 @@ public final class ObdTester {
             cmd("ATZ", 4000); SystemClock.sleep(1500);
             cmd("ATE0", 1500); cmd("ATL0", 1500); cmd("ATS0", 1500); cmd("ATH0", 1500); cmd("ATSP6", 1500);
             if (!ok(cmd("0100", 6000), "4100")) { out.accept("❌ 讀不到車子（引擎要發動；拔插接收器再試）"); return; }
+            if (moving()) return;
             cmd("ATSTFF", 1500);
 
             // 先確認舊做法到底是誰在回答（驗證「切換沒生效」的推測）
@@ -275,6 +276,7 @@ public final class ObdTester {
             cmd("ATZ", 4000); SystemClock.sleep(1500);
             cmd("ATE0", 1500); cmd("ATL0", 1500); cmd("ATS0", 1500); cmd("ATH0", 1500); cmd("ATSP6", 1500);
             if (!ok(cmd("0100", 6000), "4100")) { out.accept("❌ 讀不到車子（引擎要發動；拔插接收器再試）"); return; }
+            if (moving()) return;
             // 先確認接收器真的會「只聽指定編號」：設成只聽 3A6 後，引擎電腦（7E8）的回應應該要被擋掉
             cmd("ATCRA3A6", 1500);
             boolean fake = ok(cmd("0100", 3000), "4100");
@@ -325,6 +327,14 @@ public final class ObdTester {
         else txt = "沒有回應（" + r.raw + "）";
         out.accept(name + "（22" + did + "）：" + txt);
         return r.hex != null;
+    }
+
+    /** 會問引擎以外的電腦、或改變收發方式的測試，只准停著做 */
+    private boolean moving() throws IOException {
+        String v = payload(cmd("010D", 2000), "410D");
+        if (v != null && b(v, 0) == 0) return false;
+        out.accept(v == null ? "❌ 讀不到車速，為了安全不做這項測試" : "❌ 車子在動，這項測試只能停車（P 檔）做");
+        return true;
     }
 
     private void init() throws IOException {

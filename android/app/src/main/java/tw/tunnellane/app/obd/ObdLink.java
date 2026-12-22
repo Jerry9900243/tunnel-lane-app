@@ -78,12 +78,14 @@ public final class ObdLink {
                 connect();
                 if (!init()) throw new IOException("讀不到車子（引擎沒發動？）");
                 status("ok");
+                diag("OBD 開始讀取（" + (blisOn(appCtx, port.id) ? "引擎＋盲點" : "只問引擎") + "）");
                 fails = 0;
                 poll();
             } catch (Exception e) {
                 if (stopped) break;
                 Log.w(TAG, "OBD 中斷：" + e.getMessage());
                 status("error:" + e.getMessage());
+                diag("OBD 中斷：" + e.getMessage());
             } finally { close(); }
             fails++;
             SystemClock.sleep(fails < 3 ? 4000 : 15000);
@@ -97,7 +99,7 @@ public final class ObdLink {
         long lastVerySlow = 0, lastBcm = SystemClock.elapsedRealtime() - 50_000;
         int bad = 0;
         modules = new FordModules(this::cmd, l -> { });       // 可能換了接收器：切換方式重新找
-        bcmFails = appCtx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getBoolean("modules:" + port.id, true) ? 0 : 3;   // 已知不會切換：不去白問
+        bcmFails = appCtx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getBoolean("modules:" + port.id, false) ? 0 : 3;   // 預設不問：背景只問引擎電腦；手動測試確認這顆接收器真的能切換，才問車身電腦
         final boolean blis = blisOn(appCtx, port.id);
         while (!stopped) {
             // 連續 5 輪轉速都讀不到（接收器的 CAN 卡住）→ 拋出去重新連線、重置
@@ -182,6 +184,10 @@ public final class ObdLink {
         return "?" + Integer.toHexString(v);
     }
 
+    // 寫進「車機畫面紀錄」（同一句不重複寫）：車子跳警告時可以對照時間
+    private String lastDiag;
+    private void diag(String m) { if (!m.equals(lastDiag)) { lastDiag = m; tw.tunnellane.app.car.CarDiag.log(appCtx, m); } }
+
     private void status(String s) {
         try { JSONObject o = new JSONObject(); o.put("status", s); LaneEngine.obd(o.toString()); } catch (Exception ignored) { }
     }
@@ -212,7 +218,7 @@ public final class ObdLink {
     private String cmd(String c, long timeoutMs) throws IOException {
         if (in == null) throw new IOException("沒有連線");
         while (in.available() > 0) in.read();
-        SystemClock.sleep(c.startsWith("AT") ? 10 : 60);   // 向車子要資料之間留空檔；AT 是接收器自己的設定，不用等
+        SystemClock.sleep(60);   // 指令間留空檔
         os.write((c + "\r").getBytes()); os.flush();
         StringBuilder sb = new StringBuilder();
         long end = SystemClock.elapsedRealtime() + timeoutMs;

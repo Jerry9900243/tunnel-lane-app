@@ -210,7 +210,9 @@ public class LaneAutoPlugin extends Plugin {
         tw.tunnellane.app.obd.ObdLink.pause();
         new Thread(() -> {
             tw.tunnellane.app.obd.ObdTester mt = new tw.tunnellane.app.obd.ObdTester(getContext(), line -> { JSObject ev = new JSObject(); ev.put("line", line); notifyListeners("obdLine", ev); });
+            tw.tunnellane.app.car.CarDiag.log(getContext(), "OBD 測試開始：胎壓・電瓶・煞車");
             mt.runModules(addr);
+            tw.tunnellane.app.car.CarDiag.log(getContext(), "OBD 測試結束：胎壓・電瓶・煞車");
             if (mt.modulesOk != null) tw.tunnellane.app.obd.ObdLink.saveModules(getContext(), addr, mt.modulesOk);
             tw.tunnellane.app.obd.ObdLink.resume();
             call.resolve();
@@ -226,7 +228,9 @@ public class LaneAutoPlugin extends Plugin {
         tw.tunnellane.app.obd.ObdLink.pause();
         new Thread(() -> {
             tw.tunnellane.app.obd.ObdTester bt = new tw.tunnellane.app.obd.ObdTester(getContext(), line -> { JSObject ev = new JSObject(); ev.put("line", line); notifyListeners("obdLine", ev); });
+            tw.tunnellane.app.car.CarDiag.log(getContext(), "OBD 測試開始：盲點訊號");
             bt.runBroadcast(addr);
+            tw.tunnellane.app.car.CarDiag.log(getContext(), "OBD 測試結束：盲點訊號");
             if (bt.blisFound != null) tw.tunnellane.app.obd.ObdLink.saveBlis(getContext(), addr, bt.blisFound);
             tw.tunnellane.app.obd.ObdLink.resume();
             call.resolve();
