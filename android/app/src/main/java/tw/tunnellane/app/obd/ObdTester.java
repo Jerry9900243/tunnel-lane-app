@@ -70,6 +70,13 @@ public final class ObdTester {
                 out.accept("試 " + pr[1] + "：" + clean(first));
             }
             if (!ok(first, "4100")) {
+                out.accept("試著救回接收器（關閉通訊協定＋暖開機）…");
+                cmd("ATPC", 1500); cmd("ATWS", 3000); SystemClock.sleep(1000);
+                cmd("ATE0", 1500); cmd("ATL0", 1500); cmd("ATS0", 1500); cmd("ATH0", 1500); cmd("ATSP6", 1500);
+                first = cmd("0100", 6000);
+                out.accept("暖開機後：" + clean(first));
+            }
+            if (!ok(first, "4100")) {
                 // ── 診斷：Torque 讀得到、我們讀不到 → 逐一試常見差異 ──
                 out.accept("── 診斷 ──");
                 out.accept("CAN 狀態：" + clean(cmd("ATCS", 2000)));

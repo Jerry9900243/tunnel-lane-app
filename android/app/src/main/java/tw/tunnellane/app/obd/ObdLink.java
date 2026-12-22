@@ -94,8 +94,11 @@ public final class ObdLink {
     private void poll() throws IOException, org.json.JSONException {
         int i = 0;
         long lastVerySlow = 0;
+        int bad = 0;
         while (!stopped) {
-            read("010C"); read("221E12"); read("010B");
+            // 連續 5 輪轉速都讀不到（接收器的 CAN 卡住）→ 拋出去重新連線、重置
+            if (!read("010C")) { if (++bad >= 5) throw new IOException("車子沒有回應（接收器可能卡住）"); } else bad = 0;
+            read("221E12"); read("010B");
             read(slow[i++ % slow.length]);
             long now = SystemClock.elapsedRealtime();
             if (now - lastVerySlow > 30_000) { read("22DD01"); read("22054B"); lastVerySlow = now; }
@@ -105,11 +108,11 @@ public final class ObdLink {
     }
 
     // 送一個讀取指令並解碼存進 data
-    private void read(String c) throws IOException, org.json.JSONException {
+    private boolean read(String c) throws IOException, org.json.JSONException {
         String r = cmd(c, 1500);
         String pre = c.startsWith("01") ? "41" + c.substring(2) : "62" + c.substring(2);
         String h = payload(r, pre);
-        if (h == null || h.length() < 2) return;
+        if (h == null || h.length() < 2) return false;
         switch (c) {
             case "010C": data.put("rpm", (b(h, 0) * 256 + b(h, 1)) / 4); break;
             case "010B": data.put("map", b(h, 0)); break;
@@ -130,6 +133,7 @@ public final class ObdLink {
             case "22054B": data.put("oilLife", b(h, 0)); break;
             default: break;
         }
+        return true;
     }
 
     // 福特檔位碼（實車對照）：0x46=P、0x3C=R、0x32=N、1～10＝D 檔的第幾檔
@@ -168,6 +172,10 @@ public final class ObdLink {
         for (String c : new String[]{ "ATE0", "ATL0", "ATS0", "ATH0", "ATAT1", "ATSP6" }) cmd(c, 1500);
         // 福特：標準資料和福特專屬資料都直接問引擎電腦（7E0），不用切換標頭
         cmd("ATSH7E0", 1500);
+        if (payload(cmd("0100", 6000), "4100") != null) return true;
+        // 讀不到：關閉通訊協定、暖開機再試一次（救回卡住的 CAN）
+        cmd("ATPC", 1500); cmd("ATWS", 3000); SystemClock.sleep(1000);
+        for (String c : new String[]{ "ATE0", "ATL0", "ATS0", "ATH0", "ATAT1", "ATSP6", "ATSH7E0" }) cmd(c, 1500);
         return payload(cmd("0100", 6000), "4100") != null;
     }
 
@@ -176,7 +184,7 @@ public final class ObdLink {
     private String cmd(String c, long timeoutMs) throws IOException {
         if (in == null) throw new IOException("沒有連線");
         while (in.available() > 0) in.read();
-        SystemClock.sleep(20);
+        SystemClock.sleep(60);   // 指令間留空檔：便宜晶片被連續猛讀容易卡住
         os.write((c + "\r").getBytes()); os.flush();
         StringBuilder sb = new StringBuilder();
         long end = SystemClock.elapsedRealtime() + timeoutMs;
