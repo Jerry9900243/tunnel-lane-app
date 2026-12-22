@@ -214,6 +214,20 @@ public class LaneAutoPlugin extends Plugin {
         }, "obd-brake").start();
     }
 
+    /** 盲點・廣播訊號測試（約 30 秒；收得到盲點就再記錄 5 分鐘） */
+    @PluginMethod
+    public void obdBroadcast(PluginCall call) {
+        if (!btOk()) { call.reject("需要「附近的裝置」權限"); return; }
+        String addr = call.getString("address", "");
+        if (addr.isEmpty()) { call.reject("沒有選接收器"); return; }
+        tw.tunnellane.app.obd.ObdLink.pause();
+        new Thread(() -> {
+            new tw.tunnellane.app.obd.ObdTester(line -> { JSObject ev = new JSObject(); ev.put("line", line); notifyListeners("obdLine", ev); }).runBroadcast(addr);
+            tw.tunnellane.app.obd.ObdLink.resume();
+            call.resolve();
+        }, "obd-broadcast").start();
+    }
+
     /** 檔位對照測試（45 秒） */
     @PluginMethod
     public void obdGear(PluginCall call) {

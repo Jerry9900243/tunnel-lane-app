@@ -280,6 +280,51 @@ public final class ObdTester {
         }
     }
 
+    /** 盲點・廣播訊號測試：先看哪些廣播收得到，收得到盲點就連續記錄 5 分鐘的變化（開車前按下、停好車再看結果） */
+    @SuppressLint("MissingPermission")
+    public void runBroadcast(String address) {
+        CanBroadcast cb = null;
+        try {
+            BluetoothAdapter ad = BluetoothAdapter.getDefaultAdapter();
+            dev = ad.getRemoteDevice(address);
+            out.accept("連線中…");
+            connect();
+            cmd("ATZ", 4000); SystemClock.sleep(1500);
+            cmd("ATE0", 1500); cmd("ATL0", 1500); cmd("ATS0", 1500); cmd("ATH0", 1500); cmd("ATSP6", 1500);
+            if (!ok(cmd("0100", 6000), "4100")) { out.accept("❌ 讀不到車子（引擎要發動；拔插接收器再試）"); return; }
+            cb = new CanBroadcast(this::cmd);
+            cb.begin();
+            out.accept("── OBD 孔收得到哪些廣播 ──");
+            List<String> live = new ArrayList<>();
+            for (String[] m : CanBroadcast.MSGS) {
+                int[] d = cb.read(m[0]);
+                if (d == null) d = cb.read(m[0]);           // 有的一秒才送一次，再聽一次
+                if (d != null) live.add(m[0]);
+                out.accept(m[1] + "（" + m[0] + "）：" + (d == null ? "收不到（" + cb.lastRaw + "）" : "✅ " + CanBroadcast.describe(m[0], d) + "　[" + cb.lastRaw + "]"));
+            }
+            if (live.isEmpty()) { out.accept("❌ 都收不到：車上的閘道沒有把廣播送到 OBD 孔（或接收器不支援這種收法）"); return; }
+            if (!live.contains("3A6") && !live.contains("3A7")) { out.accept("❌ 有收到其他廣播，但沒有盲點的"); return; }
+            out.accept("🚗 開始記錄盲點 5 分鐘，只記有變化的。可以上路了，開車時不要看手機，停好車再複製結果");
+            live.retainAll(java.util.Arrays.asList("3A6", "3A7", "083"));
+            java.util.Map<String, String> last = new java.util.HashMap<>();
+            long t0 = SystemClock.elapsedRealtime();
+            int n = 0;
+            while (SystemClock.elapsedRealtime() - t0 < 300_000) for (String id : live) {
+                int[] d = cb.read(id); n++;
+                if (d == null) continue;
+                String v = CanBroadcast.describe(id, d);
+                if (v.equals(last.put(id, v))) continue;
+                out.accept(String.format(Locale.US, "　%5.1f 秒｜%s：%s", (SystemClock.elapsedRealtime() - t0) / 1000f, id.equals("3A6") ? "左盲點" : id.equals("3A7") ? "右盲點" : "方向燈", v));
+            }
+            out.accept(String.format(Locale.US, "✅ 記錄完成（每秒聽 %.1f 次）", n / 300f));
+        } catch (Exception e) {
+            out.accept("❌ 錯誤：" + e.getMessage());
+        } finally {
+            try { if (cb != null) cb.end(); } catch (Exception ignored) { }
+            try { if (sock != null) sock.close(); } catch (IOException ignored) { }
+        }
+    }
+
     private interface Fmt { String of(FordModules.Reply r); }
     private boolean show(FordModules m, String rax, String did, String name, Fmt f) throws IOException {
         FordModules.Reply r = m.read(did, rax);

@@ -136,7 +136,8 @@
           <h3 class="sec">🔧 OBD 測試（讀車況）</h3>
           <p class="sub">1. 接收器插上 OBD 孔，車子發動（或電門 ON）　2. 手機「設定 → 藍牙」先配對接收器（密碼通常 1234 或 0000）　3. <b>先把 Torque／廠商 App「強制停止」</b>（它們會在背景一直搶連接收器，造成斷線）　4. 下面選接收器、按開始，約 1 分鐘。只會讀取，不會改車子任何設定。</p>
           <div class="st-actions"><select id="obdDev" class="obd-sel"></select><button class="secondary" id="obdRefresh" style="flex:0 0 64px">↻</button></div>
-          <div class="st-actions"><button class="secondary" id="obdStart">開始測試</button><button class="secondary" id="obdGear">檔位對照測試</button><button class="secondary" id="obdBrake">胎壓・電瓶・煞車</button><button class="secondary" id="obdCopy">複製結果</button></div>
+          <div class="st-actions"><button class="secondary" id="obdStart">開始測試</button><button class="secondary" id="obdGear">檔位對照測試</button></div>
+          <div class="st-actions"><button class="secondary" id="obdBrake">胎壓・電瓶・煞車</button><button class="secondary" id="obdBlis">盲點訊號</button><button class="secondary" id="obdCopy">複製結果</button></div>
           <pre id="obdOut" class="st-result" style="white-space:pre-wrap;max-height:320px;overflow:auto;font-size:12px"></pre>
         </div>
         <p class="sub">車機畫面：手機 Android Auto 設定 → 點「版本」10 下開啟開發人員模式 → 右上角 ⋮「開發人員設定」→ 勾「未知來源」，車機 App 清單就會出現「Time Master」。</p>
