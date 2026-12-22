@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>OBD 監聽測試</title>
+<style>
+  body { margin:0; background:#0b1220; color:#e6eefb; font:16px/1.6 system-ui, "Noto Sans TC", "Microsoft JhengHei", sans-serif; }
+  main { max-width:760px; margin:0 auto; padding:28px 20px 60px; }
+  h1 { font-size:24px; margin:0 0 6px; } p, li { color:#b9c7de; } ol { padding-left:22px; }
+  button { font:inherit; font-weight:600; padding:10px 20px; border-radius:10px; border:0; background:#2563eb; color:#fff; cursor:pointer; margin-right:8px; }
+  button.sec { background:#24324b; } button:disabled { opacity:.5; cursor:default; }
+  #verdict { margin:18px 0; padding:14px 16px; border-radius:10px; background:#16233a; font-weight:600; }
+  #live { display:flex; gap:12px; margin:16px 0; } #live[hidden], #verdict[hidden] { display:none; }
+  #live div { flex:1; padding:18px; border-radius:10px; background:#16233a; text-align:center; font-size:20px; }
+  #live div.on { background:#b91c1c; }
+  pre { background:#050a14; border-radius:10px; padding:14px; white-space:pre-wrap; word-break:break-all; font-size:13px; min-height:120px; max-height:420px; overflow:auto; }
+</style>
+</head>
+<body><main>
+<h1>OBD 監聽測試</h1>
+<p>確認車子有沒有把盲點訊號送到 OBD 孔。只聽，不對車子送任何訊息。</p>
+<ol>
+  <li>車子停好、打 P 檔、發動引擎，ELS27 線接上 OBD 孔和筆電。</li>
+  <li>關掉 FORScan（同一條線不能兩個程式一起用）。</li>
+  <li>用 Chrome 或 Edge 開這一頁，按「開始」，選 USB Serial Port。</li>
+</ol>
+<p><button id="go">開始</button><button id="copy" class="sec">複製結果</button></p>
+<div id="verdict" hidden></div>
+<div id="live" hidden><div id="L">左</div><div id="R">右</div></div>
+<pre id="out"></pre>
+<script>
+const $ = (s) => document.querySelector(s);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const say = (t) => { $('#out').textContent += t + '\n'; $('#out').scrollTop = 1e9; };
+const verdict = (t) => { $('#verdict').hidden = false; $('#verdict').textContent = t; say('── ' + t); };
+const MSGS = [['3A6', '盲點 左'], ['3A7', '盲點 右'], ['083', '方向燈'], ['165', '煞車踏板・定速'], ['18A', 'ACC・車道置中'], ['3CA', '車道維持'], ['3B5', '四輪胎壓'], ['43C', '電瓶電量']];
+const BAUDS = [38400, 115200, 500000, 9600, 230400, 1000000, 2000000, 57600];
+let port, reader, writer, buf = '', lost = false;
+
+async function open(baud) {
+  await port.open({ baudRate: baud, bufferSize: 65536 });
+  buf = ''; writer = port.writable.getWriter(); reader = port.readable.getReader();
+  const rd = reader, dec = new TextDecoder('latin1');
+  (async () => { try { for (;;) { const { value, done } = await rd.read(); if (done) break; buf += dec.decode(value); } } catch { lost = true; } })();
+}
+async function close() {
+  try { await reader.cancel(); } catch {} try { reader.releaseLock(); } catch {}
+  try { writer.releaseLock(); } catch {} try { await port.close(); } catch {}
+}
+const send = (s) => writer.write(new TextEncoder().encode(s));
+async function cmd(c, ms = 1500) {
+  buf = ''; await send(c + '\r');
+  const end = performance.now() + ms;
+  while (performance.now() < end && !buf.includes('>')) { if (lost) throw new Error('線斷開了'); await sleep(5); }
+  return buf.split('>')[0].replace(c, '').replace(/[\r\n]+/g, ' ').trim();
+}
+// 聽一段時間（ATMA）。裝置緩衝滿了會自己停，重下一次繼續聽。回傳 {frames:[{id,d}], raw}
+async function listen(ms, onFrame) {
+  const frames = []; let raw = '', full = 0;
+  const end = performance.now() + ms;
+  const eat = (text) => { for (const line of text.split(/[\r\n]+/)) {
+    const l = line.replace(/ /g, '').toUpperCase();
+    if (!/^[0-7][0-9A-F]{2}([0-9A-F]{2}){1,8}$/.test(l)) continue;
+    const f = { id: l.slice(0, 3), d: l.slice(3).match(/../g).map((x) => parseInt(x, 16)) };
+    frames.push(f); if (onFrame) onFrame(f);
+  } };
+  while (performance.now() < end) {
+    buf = ''; await send('ATMA\r');
+    let seen = 0;
+    while (performance.now() < end && !buf.includes('>')) {
+      if (lost) throw new Error('線斷開了');
+      await sleep(20);
+      const cut = buf.lastIndexOf('\r'); if (cut > seen) { eat(buf.slice(seen, cut)); seen = cut; }
+    }
+    if (!buf.includes('>')) { await send('\r'); const e2 = performance.now() + 1000; while (performance.now() < e2 && !buf.includes('>')) await sleep(5); }
+    eat(buf.slice(seen).split('>')[0]);
+    raw += buf.slice(0, 200);
+    if (/BUFFER/.test(buf)) full++;
+    if (/\?/.test(buf) && !frames.length) return { frames, raw, unsupported: true, full };
+  }
+  return { frames, raw, full };
+}
+const bits = (d, start, len) => { let v = 0, by = start >> 3, bi = start & 7; for (let i = 0; i < len; i++) { v = v << 1 | ((d[by] ?? 0) >> bi & 1); if (--bi < 0) { bi = 7; by++; } } return v; };
+const SOD = ['沒車', '有車（燈亮）', '有車（燈閃）', '感測器故障', '感測器被遮住'];
+const hex = (d) => d.map((x) => x.toString(16).padStart(2, '0').toUpperCase()).join(' ');
+
+$('#go').onclick = async () => {
+  if (!('serial' in navigator)) { verdict('這個瀏覽器不支援，請用電腦版 Chrome 或 Edge'); return; }
+  $('#out').textContent = ''; $('#verdict').hidden = true; $('#live').hidden = true; lost = false;
+  try { port = await navigator.serial.requestPort(); } catch { return; }
+  $('#go').disabled = true;
+  let opened = false;
+  try {
+    say('找線的通訊速率…');
+    let ok = 0;
+    for (const b of BAUDS) {
+      try { await open(b); opened = true; } catch (e) { throw new Error('線打不開（FORScan 有沒有關掉？）：' + e.message); }
+      await cmd('', 300); const r = await cmd('ATI', 800);
+      if (/ELM|ELS|OBD/i.test(r)) { ok = b; say(`✅ ${r}（${b}）`); break; }
+      await close(); opened = false;
+    }
+    if (!ok) { verdict('線沒有回應：確認 OBD 那頭有插好、車子有發動'); return; }
+    for (const c of ['ATE0', 'ATL0', 'ATS1', 'ATH1', 'ATCAF0', 'ATSP6']) await cmd(c);
+    const csm = await cmd('ATCSM1');                   // 安靜監聽：連「收到」的回應都不送
+    say('安靜監聽模式：' + (/OK/.test(csm) ? '已開啟' : '這條線沒有這個選項（' + csm + '）'));
+    if (!/OK/.test(csm)) say('（這條線監聽時可能會回「收到」的確認，不會送出資料）');
+
+    say('\n聽全部訊息 4 秒…');
+    const all = await listen(4000);
+    if (all.unsupported) { verdict('這條線不支援監聽，測不出來'); return; }
+    const ids = [...new Set(all.frames.map((f) => f.id))].sort();
+    say(`收到 ${all.frames.length} 筆，${ids.length} 種編號${all.full ? '（訊息太多，緩衝滿 ' + all.full + ' 次，正常）' : ''}`);
+    if (ids.length) say(ids.join(' ')); else say('原始回應：' + all.raw.replace(/[\r\n]+/g, ' ').slice(0, 200));
+
+    say('\n逐一聽指定的訊息…');
+    const got = {};
+    for (const [id, name] of MSGS) {
+      await cmd('ATCRA' + id);
+      const r = await listen(1600);
+      const mine = r.frames.filter((f) => f.id === id);
+      got[id] = mine.length;
+      say(`${name}（${id}）：${mine.length ? `✅ ${mine.length} 筆　[${hex(mine[mine.length - 1].d)}]` : '收不到'}`);
+    }
+    const any = all.frames.length || Object.values(got).some(Boolean);
+    if (got['3A6'] || got['3A7']) {
+      verdict('✅ 收得到盲點訊號！可以走 OBD 監聽');
+      say('接下來 60 秒即時顯示左右盲點，請人從車側後方走過看看');
+      $('#live').hidden = false;
+      await cmd('ATAR'); await cmd('ATCF3A6'); await cmd('ATCM7FE');   // 3A6、3A7 一起收
+      const last = {}, t0 = performance.now();
+      await listen(60000, (f) => {
+        if (f.id !== '3A6' && f.id !== '3A7') return;
+        const v = bits(f.d, 23, 3), el = f.id === '3A6' ? $('#L') : $('#R'), n = f.id === '3A6' ? '左' : '右';
+        if (last[f.id] === v) return; last[f.id] = v;
+        el.textContent = `${n}：${SOD[v] || '未知 ' + v}`; el.className = v === 1 || v === 2 ? 'on' : '';
+        say(`${((performance.now() - t0) / 1000).toFixed(1)} 秒｜${el.textContent}　[${hex(f.d)}]`);
+      });
+      say('✅ 結束，請按「複製結果」');
+    } else if (any) verdict('OBD 孔有廣播訊息，但沒有盲點訊號 → 走 ESP32 接後照鏡燈');
+    else verdict('OBD 孔完全沒有廣播訊息（多半是閘道擋住）→ 走 ESP32 接後照鏡燈');
+  } catch (e) { say('❌ ' + e.message); }
+  finally {
+    if (opened) { try { if (!lost) await cmd('ATZ', 1500); } catch {} await close(); }   // 還原線的設定，FORScan 才能正常用
+    $('#go').disabled = false;
+  }
+};
+$('#copy').onclick = async () => { await navigator.clipboard.writeText('OBD 監聽測試\n' + $('#out').textContent); $('#copy').textContent = '✅ 已複製'; setTimeout(() => { $('#copy').textContent = '複製結果'; }, 2000); };
+</script>
+</main></body></html>
