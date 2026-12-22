@@ -512,6 +512,12 @@ body.nav-on:not(.compact) .alert, body.nav-on:not(.compact) .gps-weak { top:calc
 .clu-cool svg { width:15px; height:17px; }
 .clu-cool small { font-size:12px; vertical-align:5px; }
 .clu-cool.warn { color:#ff8a80; }
+/* 機油壓力：水溫那條線的下面 */
+.clu-oilp { position:absolute; right:9px; top:48px; color:#eef5ff; font-size:19px; display:flex; align-items:center; gap:5px; font-variant-numeric: tabular-nums; }
+.clu-oilp svg { width:21px; height:14px; }
+.clu-oilp small { font-size:11px; margin-left:2px; }
+/* 左下、右下整組往下移（距離由 cluster.js 依看板高度算） */
+.clu-low { margin-top: var(--low, 0px); }
 /* 電瓶在上下兩條線（132、170）中間；電壓放在下面那條線之下、同樣距離的位置 */
 .clu-volt { position:absolute; left:316px; top:180px; color:#eef5ff; font-size:16px; display:flex; align-items:center; gap:4px; }
 .clu-volt svg { width:21px; height:15px; }
@@ -524,14 +530,14 @@ body.nav-on:not(.compact) .alert, body.nav-on:not(.compact) .gps-weak { top:calc
 .clu-fuel .bar i { display:block; height:100%; width:0; border-radius:3px; background: linear-gradient(90deg, #2f78e6, #63b9ff, #dff3ff); box-shadow:0 0 6px rgba(99,185,255,.8); transition: width .6s ease; }
 .clu-fuel.low .bar i { background: linear-gradient(90deg, #b3261e, #ff8a80); box-shadow:0 0 6px rgba(255,90,80,.8); }
 .clu-fuel span { color:#eef5ff; font-size:11px; min-width:24px; text-align:right; font-variant-numeric: tabular-nums; }
-.clu-cool[hidden], .clu-volt[hidden], .clu-odo[hidden], .clu-fuel[hidden], .clu-line[hidden] { display:none; }
+.clu-cool[hidden], .clu-oilp[hidden], .clu-volt[hidden], .clu-odo[hidden], .clu-fuel[hidden], .clu-line[hidden] { display:none; }
 .clu-gear sub { font-size:14px; vertical-align:0; margin-left:1px; }
 /* 換模塊滑動時，超出左側區塊的部分裁掉（不蓋到標題列、下排按鈕） */
 #viewMain { overflow:hidden; }
 
 /* 接了 OBD：左側模塊底部預留電子看板的高度（背景照樣鋪滿，只有內容往上縮，見 cluster.js／obdpages.js 的 layout） */
 /* OBD 斷線中：OBD 的數值變暗 */
-body.obd-stale .clu-cool, body.obd-stale .clu-volt, body.obd-stale .clu-odo, body.obd-stale .clu-fuel, body.obd-stale .obdp-box { opacity:.35; transition: opacity .4s; }
+body.obd-stale .clu-cool, body.obd-stale .clu-oilp, body.obd-stale .clu-volt, body.obd-stale .clu-odo, body.obd-stale .clu-fuel, body.obd-stale .obdp-box { opacity:.35; transition: opacity .4s; }
 /* 預留看板空間時，換頁小點也跟著內容區置中，並貼到最右邊不壓到電瓶 % */
 body.obd-res .clu-dots, body.obd-res .obdp-dots { top: calc((100% - var(--ledres, 64px)) / 2); right:1px; }
 .clu-dots, .obdp-dots { gap:4px; }

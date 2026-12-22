@@ -1,9 +1,5 @@
 package tw.tunnellane.app.obd;
 
-import android.annotation.SuppressLint;
-import android.bluetooth.BluetoothAdapter;
-import android.bluetooth.BluetoothDevice;
-import android.bluetooth.BluetoothSocket;
 import android.content.Context;
 import android.os.SystemClock;
 import android.util.Log;
@@ -14,7 +10,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.Locale;
-import java.util.UUID;
 
 import tw.tunnellane.app.LaneEngine;
 
@@ -27,16 +22,15 @@ import tw.tunnellane.app.LaneEngine;
  */
 public final class ObdLink {
     private static final String TAG = "ObdLink";
-    private static final UUID SPP = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB");
     private static final String PREF = "obd";
     private static ObdLink cur;
 
-    public static void saveAddress(Context c, String addr) { c.getApplicationContext().getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putString("addr", addr).apply(); }
+    public static void saveAddress(Context c, String addr) { if (!ObdPort.USB.equals(addr)) c.getApplicationContext().getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putString("addr", addr).apply(); }
     public static String address(Context c) { return c.getApplicationContext().getSharedPreferences(PREF, Context.MODE_PRIVATE).getString("addr", null); }
 
     /** 「盲點訊號」測試確認 OBD 孔收得到盲點才會打開；沒測過或收不到就不花時間去聽 */
-    public static void saveBlis(Context c, boolean on) { c.getApplicationContext().getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putBoolean("blis", on).apply(); }
-    private static boolean blisOn(Context c) { return c.getSharedPreferences(PREF, Context.MODE_PRIVATE).getBoolean("blis", false); }
+    public static void saveBlis(Context c, String addr, boolean on) { c.getApplicationContext().getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putBoolean("blis:" + addr, on).apply(); }
+    private static boolean blisOn(Context c, String addr) { return c.getSharedPreferences(PREF, Context.MODE_PRIVATE).getBoolean("blis:" + addr, false); }
 
     /** 這顆接收器能不能問引擎以外的電腦（照接收器分開記，換一顆會重新試） */
     public static void saveModules(Context c, String addr, boolean ok) { c.getApplicationContext().getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putBoolean("modules:" + addr, ok).apply(); }
@@ -50,7 +44,7 @@ public final class ObdLink {
         wanted = true;
         if (cur != null) return;
         String a = address(c);
-        if (a == null) return;           // 還沒在手機設定選過接收器
+        if (a == null && !ObdPort.usbReady(appCtx)) return;   // 還沒在手機設定選過接收器
         cur = new ObdLink(a);
         cur.t.start();
     }
@@ -69,7 +63,7 @@ public final class ObdLink {
     private final String addr;
     private final Thread t = new Thread(this::loop, "obd-link");
     private volatile boolean stopped;
-    private BluetoothSocket sock;
+    private volatile ObdPort port;
     private InputStream in;
     private OutputStream os;
     private final JSONObject data = new JSONObject();
@@ -96,14 +90,15 @@ public final class ObdLink {
         }
     }
 
-    private final String[] slow = { "0105", "012F", "0142", "0146", "221E1C", "0133", "0134", "010F", "0111", "015E", "0104", "010D" };
+    private final String[] slow = { "0105", "220415", "012F", "0142", "0146", "221E1C", "220415", "0133", "0134", "010F", "0111", "220415", "015E", "0104", "010D" };   // 機油壓力變化快：一輪讀 3 次
 
     private void poll() throws IOException, org.json.JSONException {
         int i = 0;
         long lastVerySlow = 0, lastBcm = SystemClock.elapsedRealtime() - 50_000;
         int bad = 0;
-        if (!appCtx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getBoolean("modules:" + addr, true)) bcmFails = 3;   // 已知不會切換：不去白問
-        final boolean blis = blisOn(appCtx);
+        modules = new FordModules(this::cmd, l -> { });       // 可能換了接收器：切換方式重新找
+        bcmFails = appCtx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getBoolean("modules:" + port.id, true) ? 0 : 3;   // 已知不會切換：不去白問
+        final boolean blis = blisOn(appCtx, port.id);
         while (!stopped) {
             // 連續 5 輪轉速都讀不到（接收器的 CAN 卡住）→ 拋出去重新連線、重置
             if (!read("010C")) { if (++bad >= 5) throw new IOException("車子沒有回應（接收器可能卡住）"); } else bad = 0;
@@ -134,7 +129,7 @@ public final class ObdLink {
     }
 
     private int bcmFails;
-    private final FordModules modules = new FordModules(this::cmd, l -> { });
+    private FordModules modules = new FordModules(this::cmd, l -> { });
     private void readBcm() throws IOException, org.json.JSONException {
         boolean got = false;
         try {
@@ -143,7 +138,7 @@ public final class ObdLink {
                 if (r.hex != null && r.u8() <= 100) { data.put("soc", r.u8()); got = true; }
             }
         } finally { modules.close(); }   // 一定換回引擎電腦，不然後面全部讀不到
-        if (modules.fakeSwitch && modules.style < 0) { saveModules(appCtx, addr, false); bcmFails = 3; return; }
+        if (modules.fakeSwitch && modules.style < 0) { saveModules(appCtx, port.id, false); bcmFails = 3; return; }
         bcmFails = got ? 0 : bcmFails + 1;
         if (bcmFails >= 3) data.put("soc", JSONObject.NULL);   // 送 null：畫面退回手機電量，不留舊數字
     }
@@ -171,6 +166,7 @@ public final class ObdLink {
             case "010D": data.put("speed", b(h, 0)); break;
             case "221E1C": data.put("trans", Math.round((b(h, 0) * 256 + b(h, 1)) / 1.6f) / 10.0); break;
             case "22DD01": data.put("odo", ((long) b(h, 0) << 16) | (b(h, 1) << 8) | b(h, 2)); break;
+            case "220415": data.put("oilP", b(h, 0) * 256 + b(h, 1)); break;   // 機油壓力 kPa
             case "22054B": data.put("oilLife", b(h, 0)); break;
             default: break;
         }
@@ -190,22 +186,13 @@ public final class ObdLink {
         try { JSONObject o = new JSONObject(); o.put("status", s); LaneEngine.obd(o.toString()); } catch (Exception ignored) { }
     }
 
-    @SuppressLint("MissingPermission")
+    /** USB 線接著（而且允許過）就優先用，不然用選過的藍牙接收器 */
     private void connect() throws IOException {
-        BluetoothAdapter ad = BluetoothAdapter.getDefaultAdapter();
-        if (ad == null || !ad.isEnabled()) throw new IOException("藍牙沒開");
-        BluetoothDevice dev = ad.getRemoteDevice(addr);
-        IOException last = null;
-        for (int i = 0; i < 2 && !stopped; i++) {
-            try {
-                sock = i == 0 ? dev.createInsecureRfcommSocketToServiceRecord(SPP) : dev.createRfcommSocketToServiceRecord(SPP);
-                sock.connect();
-                in = sock.getInputStream(); os = sock.getOutputStream();
-                SystemClock.sleep(300);
-                return;
-            } catch (IOException e) { last = e; try { sock.close(); } catch (IOException ignored) { } SystemClock.sleep(500); }
-        }
-        throw last != null ? last : new IOException("已停止");
+        boolean usb = ObdPort.usbReady(appCtx);
+        if (!usb && addr == null) throw new IOException("沒有接收器");
+        ObdPort p = ObdPort.open(appCtx, usb ? ObdPort.USB : addr, false);
+        if (stopped) { p.close(); throw new IOException("已停止"); }
+        port = p; in = p.in; os = p.out;
     }
 
     private boolean init() throws IOException {
@@ -220,7 +207,7 @@ public final class ObdLink {
         return payload(cmd("0100", 6000), "4100") != null;
     }
 
-    private void close() { try { if (sock != null) sock.close(); } catch (IOException ignored) { } sock = null; }
+    private void close() { ObdPort p = port; if (p != null) p.close(); }
 
     private String cmd(String c, long timeoutMs) throws IOException {
         if (in == null) throw new IOException("沒有連線");

@@ -3,7 +3,7 @@ package tw.tunnellane.app.obd;
 import android.annotation.SuppressLint;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
-import android.bluetooth.BluetoothSocket;
+import android.content.Context;
 import android.os.SystemClock;
 
 import java.io.IOException;
@@ -12,7 +12,6 @@ import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.UUID;
 import java.util.function.Consumer;
 
 /**
@@ -21,17 +20,19 @@ import java.util.function.Consumer;
  * 只送「讀取」指令，不會寫入或清除任何東西。每一行結果都即時回報給畫面。
  */
 public final class ObdTester {
-    private static final UUID SPP = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB");
     private final Consumer<String> out;
-    private BluetoothSocket sock;
+    private final Context ctx;
+    private ObdPort port;
     private InputStream in;
     private OutputStream os;
 
-    public ObdTester(Consumer<String> out) { this.out = out; }
+    public ObdTester(Context c, Consumer<String> out) { ctx = c.getApplicationContext(); this.out = out; }
 
     @SuppressLint("MissingPermission")
-    public static List<String[]> paired() {
+    public static List<String[]> paired(Context c, boolean bt) {
         List<String[]> list = new ArrayList<>();
+        if (ObdPort.findUsb(c) != null) list.add(new String[]{ "有線 OBD（USB 線）", ObdPort.USB });
+        if (!bt) return list;
         BluetoothAdapter ad = BluetoothAdapter.getDefaultAdapter();
         if (ad == null) return list;
         for (BluetoothDevice d : ad.getBondedDevices()) list.add(new String[]{ d.getName() == null ? "(沒有名稱)" : d.getName(), d.getAddress() });
@@ -42,13 +43,11 @@ public final class ObdTester {
     public void run(String address) {
         long t0 = SystemClock.elapsedRealtime();
         try {
-            BluetoothAdapter ad = BluetoothAdapter.getDefaultAdapter();
-            if (ad == null || !ad.isEnabled()) { out.accept("❌ 手機藍牙沒開"); return; }
-            dev = ad.getRemoteDevice(address);
-            out.accept("連線到 " + dev.getName() + "（" + address + "）…");
-            try { ad.cancelDiscovery(); } catch (SecurityException ignored) { /* 沒有掃描權限就略過（只是加速連線用） */ }
+            addr = address;
+            boolean usb = ObdPort.USB.equals(address);
+            out.accept(usb ? "連線到 USB 線（第一次會跳出視窗，請按「確定」）…" : "連線到 " + address + "…");
             connect();
-            out.accept("✅ 藍牙已連線");
+            out.accept(usb ? "✅ USB 線已連線" : "✅ 藍牙已連線");
 
             // ── 初始化：跟 Torque 一樣先 ATZ 完整重置（仿製晶片沒重置時 CAN 常常起不來）──
             String z = cmd("ATZ", 4000); SystemClock.sleep(1500);
@@ -151,36 +150,25 @@ public final class ObdTester {
         } catch (Exception e) {
             out.accept("❌ 錯誤：" + e.getMessage());
         } finally {
-            try { if (sock != null) sock.close(); } catch (IOException ignored) { }
+            if (port != null) port.close();
         }
     }
 
-    private BluetoothDevice dev;
+    private String addr;
     private int reconnects;
 
-    @SuppressLint("MissingPermission")
     private void connect() throws IOException {
-        try { if (sock != null) sock.close(); } catch (IOException ignored) { }
-        IOException last = null;
-        // 便宜接收器：有的只接受「不安全」連線，有的相反；兩種都試
-        for (int i = 0; i < 2; i++) {
-            try {
-                sock = i == 0 ? dev.createInsecureRfcommSocketToServiceRecord(SPP) : dev.createRfcommSocketToServiceRecord(SPP);
-                sock.connect();
-                in = sock.getInputStream(); os = sock.getOutputStream();
-                SystemClock.sleep(300);
-                return;
-            } catch (IOException e) { last = e; try { sock.close(); } catch (IOException ignored) { } SystemClock.sleep(500); }
-        }
-        throw last;
+        if (port != null) port.close();
+        port = null;
+        port = ObdPort.open(ctx, addr, true);
+        in = port.in; os = port.out;
     }
 
     /** 檔位對照測試：每 0.4 秒讀一次福特檔位、車速、轉速，數值有變就記一行（約 45 秒，期間請依序換 P→R→N→D） */
     @SuppressLint("MissingPermission")
     public void runGear(String address) {
         try {
-            BluetoothAdapter ad = BluetoothAdapter.getDefaultAdapter();
-            dev = ad.getRemoteDevice(address);
+            addr = address;
             out.accept("連線中…");
             connect();
             cmd("ATZ", 4000); SystemClock.sleep(1500);
@@ -207,7 +195,7 @@ public final class ObdTester {
         } catch (Exception e) {
             out.accept("❌ 錯誤：" + e.getMessage());
         } finally {
-            try { if (sock != null) sock.close(); } catch (IOException ignored) { }
+            if (port != null) port.close();
         }
     }
 
@@ -219,8 +207,7 @@ public final class ObdTester {
     public void runModules(String address) {
         FordModules m = null;
         try {
-            BluetoothAdapter ad = BluetoothAdapter.getDefaultAdapter();
-            dev = ad.getRemoteDevice(address);
+            addr = address;
             out.accept("連線中…");
             connect();
             cmd("ATZ", 4000); SystemClock.sleep(1500);
@@ -277,7 +264,7 @@ public final class ObdTester {
             out.accept("❌ 錯誤：" + e.getMessage());
         } finally {
             try { if (m != null) m.close(); } catch (Exception ignored) { }
-            try { if (sock != null) sock.close(); } catch (IOException ignored) { }
+            if (port != null) port.close();
         }
     }
 
@@ -290,8 +277,7 @@ public final class ObdTester {
     public void runBroadcast(String address) {
         CanBroadcast cb = null;
         try {
-            BluetoothAdapter ad = BluetoothAdapter.getDefaultAdapter();
-            dev = ad.getRemoteDevice(address);
+            addr = address;
             out.accept("連線中…");
             connect();
             cmd("ATZ", 4000); SystemClock.sleep(1500);
@@ -334,7 +320,7 @@ public final class ObdTester {
             out.accept("❌ 錯誤：" + e.getMessage());
         } finally {
             try { if (cb != null) cb.end(); } catch (Exception ignored) { }
-            try { if (sock != null) sock.close(); } catch (IOException ignored) { }
+            if (port != null) port.close();
         }
     }
 

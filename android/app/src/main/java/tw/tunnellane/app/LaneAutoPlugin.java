@@ -181,9 +181,10 @@ public class LaneAutoPlugin extends Plugin {
     /** 手機已配對的藍牙裝置（給使用者選 OBD 接收器） */
     @PluginMethod
     public void obdDevices(PluginCall call) {
-        if (!btOk()) { call.reject("需要「附近的裝置」權限"); return; }
+        java.util.List<String[]> list = tw.tunnellane.app.obd.ObdTester.paired(getContext(), btOk());
+        if (list.isEmpty() && !btOk()) { call.reject("需要「附近的裝置」權限"); return; }
         com.getcapacitor.JSArray arr = new com.getcapacitor.JSArray();
-        for (String[] d : tw.tunnellane.app.obd.ObdTester.paired()) {
+        for (String[] d : list) {
             JSObject o = new JSObject(); o.put("name", d[0]); o.put("address", d[1]); arr.put(o);
         }
         JSObject r = new JSObject(); r.put("devices", arr);
@@ -203,12 +204,12 @@ public class LaneAutoPlugin extends Plugin {
     /** 胎壓・電瓶・煞車測試（約 1 分鐘，最後 25 秒請使用者踩／放煞車） */
     @PluginMethod
     public void obdBrake(PluginCall call) {
-        if (!btOk()) { call.reject("需要「附近的裝置」權限"); return; }
         String addr = call.getString("address", "");
+        if (!addr.equals("usb") && !btOk()) { call.reject("需要「附近的裝置」權限"); return; }
         if (addr.isEmpty()) { call.reject("沒有選接收器"); return; }
         tw.tunnellane.app.obd.ObdLink.pause();
         new Thread(() -> {
-            tw.tunnellane.app.obd.ObdTester mt = new tw.tunnellane.app.obd.ObdTester(line -> { JSObject ev = new JSObject(); ev.put("line", line); notifyListeners("obdLine", ev); });
+            tw.tunnellane.app.obd.ObdTester mt = new tw.tunnellane.app.obd.ObdTester(getContext(), line -> { JSObject ev = new JSObject(); ev.put("line", line); notifyListeners("obdLine", ev); });
             mt.runModules(addr);
             if (mt.modulesOk != null) tw.tunnellane.app.obd.ObdLink.saveModules(getContext(), addr, mt.modulesOk);
             tw.tunnellane.app.obd.ObdLink.resume();
@@ -219,14 +220,14 @@ public class LaneAutoPlugin extends Plugin {
     /** 盲點・廣播訊號測試（約 30 秒；收得到盲點就再記錄 5 分鐘） */
     @PluginMethod
     public void obdBroadcast(PluginCall call) {
-        if (!btOk()) { call.reject("需要「附近的裝置」權限"); return; }
         String addr = call.getString("address", "");
+        if (!addr.equals("usb") && !btOk()) { call.reject("需要「附近的裝置」權限"); return; }
         if (addr.isEmpty()) { call.reject("沒有選接收器"); return; }
         tw.tunnellane.app.obd.ObdLink.pause();
         new Thread(() -> {
-            tw.tunnellane.app.obd.ObdTester bt = new tw.tunnellane.app.obd.ObdTester(line -> { JSObject ev = new JSObject(); ev.put("line", line); notifyListeners("obdLine", ev); });
+            tw.tunnellane.app.obd.ObdTester bt = new tw.tunnellane.app.obd.ObdTester(getContext(), line -> { JSObject ev = new JSObject(); ev.put("line", line); notifyListeners("obdLine", ev); });
             bt.runBroadcast(addr);
-            if (bt.blisFound != null) tw.tunnellane.app.obd.ObdLink.saveBlis(getContext(), bt.blisFound);
+            if (bt.blisFound != null) tw.tunnellane.app.obd.ObdLink.saveBlis(getContext(), addr, bt.blisFound);
             tw.tunnellane.app.obd.ObdLink.resume();
             call.resolve();
         }, "obd-broadcast").start();
@@ -235,12 +236,12 @@ public class LaneAutoPlugin extends Plugin {
     /** 檔位對照測試（45 秒） */
     @PluginMethod
     public void obdGear(PluginCall call) {
-        if (!btOk()) { call.reject("需要「附近的裝置」權限"); return; }
         String addr = call.getString("address", "");
+        if (!addr.equals("usb") && !btOk()) { call.reject("需要「附近的裝置」權限"); return; }
         if (addr.isEmpty()) { call.reject("沒有選接收器"); return; }
         tw.tunnellane.app.obd.ObdLink.pause();
         new Thread(() -> {
-            new tw.tunnellane.app.obd.ObdTester(line -> { JSObject ev = new JSObject(); ev.put("line", line); notifyListeners("obdLine", ev); }).runGear(addr);
+            new tw.tunnellane.app.obd.ObdTester(getContext(), line -> { JSObject ev = new JSObject(); ev.put("line", line); notifyListeners("obdLine", ev); }).runGear(addr);
             tw.tunnellane.app.obd.ObdLink.resume();
             call.resolve();
         }, "obd-gear").start();
@@ -249,14 +250,14 @@ public class LaneAutoPlugin extends Plugin {
     /** 跑一次 OBD 測試：每一行結果用 obdLine 事件即時送出，跑完回傳全部文字 */
     @PluginMethod
     public void obdTest(PluginCall call) {
-        if (!btOk()) { call.reject("需要「附近的裝置」權限"); return; }
         String addr = call.getString("address", "");
+        if (!addr.equals("usb") && !btOk()) { call.reject("需要「附近的裝置」權限"); return; }
         if (addr.isEmpty()) { call.reject("沒有選接收器"); return; }
-        tw.tunnellane.app.obd.ObdLink.saveAddress(getContext(), addr); // 測試過的接收器 = 車機畫面要用的接收器
+        tw.tunnellane.app.obd.ObdLink.saveAddress(getContext(), addr); // 測試過的藍牙接收器 = 車機畫面要用的接收器（USB 線不用記：接著就優先用）
         tw.tunnellane.app.obd.ObdLink.pause();                          // 接收器同時只能給一個連：測試時先讓出，測完接回來
         new Thread(() -> {
             StringBuilder all = new StringBuilder();
-            new tw.tunnellane.app.obd.ObdTester(line -> {
+            new tw.tunnellane.app.obd.ObdTester(getContext(), line -> {
                 all.append(line).append('\n');
                 JSObject ev = new JSObject(); ev.put("line", line);
                 notifyListeners("obdLine", ev);

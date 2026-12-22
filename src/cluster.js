@@ -66,6 +66,8 @@ const IC_BATT = `<g fill="none" stroke="${C}" stroke-width="1.5"><rect x="1" y="
 
 // 水溫計（溫度計插在波浪上）、油箱
 const IC_COOL = `<g fill="none" stroke="${C}" stroke-width="1.4" stroke-linecap="round"><path d="M7.5 1.5 v8.2"/><path d="M7.5 3.5 h2.6 M7.5 6 h2.6"/><circle cx="7.5" cy="11" r="2" fill="${C}"/><path d="M1 15.2 q1.6 -1.2 3.2 0 t3.2 0 t3.2 0 t3.2 0"/></g>`;
+// 機油壺（機油壓力）
+const IC_OIL = `<g fill="none" stroke="${C}" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"><path d="M5 5.5 h7 l2.4 1.8 L19.4 4 l.8 1.2 -5.6 7.3 H5z"/><path d="M5 7 L1.4 5.6 v3 L5 10.4 M8.5 5.5 V3 M6.8 3 h3.4"/></g><path d="M20.6 8.4 q1.3 1.9 0 2.7 q-1.3 -.8 0 -2.7z" fill="${C}"/>`;
 // 閃電（電壓）
 const IC_BOLT = `<path d="M8.6 .8 L2 9.2 h4.4 L5.2 15.2 L12 6.4 H7.4z" fill="none" stroke="${C}" stroke-width="1.4" stroke-linejoin="round"/>`;
 const IC_FUEL = `<g fill="none" stroke="${C}" stroke-width="1.3" stroke-linejoin="round"><rect x="1" y="1.5" width="7" height="11.5" rx="1"/><path d="M2.6 4 h3.8 v2.6 h-3.8z" fill="${C}"/><path d="M8 5.5 h1.6 q1 0 1 1 v4.4 q0 1 .9 1 q.9 0 .9 -1 v-6.2 l-1.8 -1.9"/></g>`;
@@ -84,7 +86,7 @@ export class Cluster {
     el.innerHTML = `<div class="clu-bg"></div>
 <div class="clu-box">
   <div class="clu-line" style="left:0;top:40px;width:96px"></div>
-  <div class="clu-line r" style="right:0;top:132px;width:78px"></div><div class="clu-line r" style="right:0;top:170px;width:78px"></div>
+  <div class="clu-line r clu-low" style="right:0;top:132px;width:78px"></div><div class="clu-line r clu-low" style="right:0;top:170px;width:78px"></div>
   <div class="clu-temp clu-f" hidden></div>
   <div class="clu-fly">${svg('clu-gauge', '0 0 223 223', GAUGE_SVG)}<div class="clu-spd"><span class="clu-spdw"><b class="clu-num">0</b><span class="clu-unit">km/h</span></span></div></div>
   <div class="clu-gear clu-f"><span>P</span></div>
@@ -93,13 +95,14 @@ export class Cluster {
   ${svg('clu-ic clu-f lda', '0 0 28 17', IC_LDA)}
   ${svg('clu-ic clu-f ccs', '0 0 19 16', IC_CCS)}
   ${svg('clu-ic clu-f pedal', '0 0 18 16', IC_PEDAL)}
-  <div class="clu-batt clu-f" hidden>${svg('', '0 0 22 14', IC_BATT)}<span class="clu-pct"></span></div>
+  <div class="clu-batt clu-f clu-low" hidden>${svg('', '0 0 22 14', IC_BATT)}<span class="clu-pct"></span></div>
   <div class="clu-line r clu-obdl" style="right:0;top:40px;width:96px" hidden></div>
   <div class="clu-cool clu-f" hidden>${svg('', '0 0 15 17', IC_COOL)}<span></span></div>
-  <div class="clu-volt clu-f" hidden>${svg('', '0 0 14 16', IC_BOLT)}<span></span></div>
-  <div class="clu-line clu-obdl" style="left:0;top:198px;width:110px" hidden></div>
-  <div class="clu-odo clu-f" hidden></div>
-  <div class="clu-fuel clu-f" hidden>${svg('', '0 0 13 14', IC_FUEL)}<div class="bar"><i></i></div><span></span></div>
+  <div class="clu-oilp clu-f" hidden>${svg('', '0 0 22 14', IC_OIL)}<span></span></div>
+  <div class="clu-volt clu-f clu-low" hidden>${svg('', '0 0 14 16', IC_BOLT)}<span></span></div>
+  <div class="clu-line clu-obdl clu-low" style="left:0;top:198px;width:110px" hidden></div>
+  <div class="clu-odo clu-f clu-low" hidden></div>
+  <div class="clu-fuel clu-f clu-low" hidden>${svg('', '0 0 13 14', IC_FUEL)}<div class="bar"><i></i></div><span></span></div>
 </div>
 <div class="clu-dots" hidden><i class="on"></i><i></i><i></i></div>`;
     host.appendChild(el);
@@ -125,6 +128,9 @@ export class Cluster {
     if (!W || !H) return;
     const s = Math.min(W / W0, (H * 0.92) / H0);
     const ox = (W - W0 * s) / 2, oy = Math.max(0, (H - H0 * s) / 2 - H * 0.03);
+    // 接了 OBD：左下（里程）、右下（電瓶・電壓・油量）往下靠到看板上緣，中間留給儀表
+    const low = document.body.classList.contains('obd-res') ? Math.max(0, (H - oy) / s - 230) : 0;
+    if (this.low !== low) { this.low = low; this.box.style.setProperty('--low', `${low.toFixed(1)}px`); }
     if (this.s === s && this.ox === ox && this.oy === oy) return;
     this.s = s; this.ox = ox; this.oy = oy;
     this.box.style.transform = `translate(${ox.toFixed(1)}px, ${oy.toFixed(1)}px) scale(${s.toFixed(4)})`;
@@ -160,12 +166,13 @@ export class Cluster {
     const s = b.querySelector('.clu-pct');
     if (s.textContent !== t) s.textContent = t;
   }
-  // OBD 資訊（只有 Android 接了 OBD 才會呼叫）：右上水溫、電瓶下方電壓、左下總里程、右下油量條
+  // OBD 資訊（只有 Android 接了 OBD 才會呼叫）：右上水溫＋機油壓力、電瓶下方電壓、左下總里程、右下油量條
   setObd(o) {
     const q = (c) => this.el.querySelector(c);
     const html = (el, h) => { if (el.innerHTML !== h) el.innerHTML = h; };
     this.el.querySelectorAll('.clu-obdl').forEach((x) => { x.hidden = false; });
     if (o.coolant != null) { const e = q('.clu-cool'); e.hidden = false; html(e.querySelector('span'), `${o.coolant}<small>℃</small>`); e.classList.toggle('warn', o.coolant >= 105); }
+    if (o.oilP != null) { const e = q('.clu-oilp'); e.hidden = false; html(e.querySelector('span'), `${(o.oilP / 100).toFixed(1)}<small>bar</small>`); }
     if (o.volt != null) { const e = q('.clu-volt'); e.hidden = false; html(e.querySelector('span'), `${o.volt.toFixed(1)}<small>V</small>`); }
     if (o.odo != null) { const e = q('.clu-odo'); e.hidden = false; html(e, `${Number(o.odo).toLocaleString('en-US')}<small>km</small>`); }
     if (o.fuel != null) {
