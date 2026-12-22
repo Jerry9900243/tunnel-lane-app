@@ -201,10 +201,18 @@ public class LaneAutoPlugin extends Plugin {
         }, "dashcam-probe").start();
     }
 
+    /** 低速自動顯示後鏡頭的開關；帶 low 就設定，回傳目前狀態 */
+    @PluginMethod
+    public void rearLow(PluginCall call) {
+        Boolean v = call.getBoolean("low");
+        if (v != null) tw.tunnellane.app.cam.RearCam.setLowAuto(getContext(), v);
+        JSObject r = new JSObject(); r.put("low", tw.tunnellane.app.cam.RearCam.lowAuto(getContext())); call.resolve(r);
+    }
+
     /** 模擬急煞：讓車機跳出後鏡頭 8 秒 */
     @PluginMethod
     public void rearTest(PluginCall call) {
-        String why = tw.tunnellane.app.car.LaneCarScreen.testBrake();
+        String why = tw.tunnellane.app.car.LaneCarScreen.testRear(Boolean.TRUE.equals(call.getBoolean("low", false)));
         if (why == null) call.resolve(); else call.reject(why);
     }
 

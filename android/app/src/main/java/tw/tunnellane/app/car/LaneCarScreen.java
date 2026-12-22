@@ -88,18 +88,36 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
     // ── 後鏡頭：手動開關＋急煞自動跳出 8 秒 ──
     private tw.tunnellane.app.cam.RearCam rear;
     private final tw.tunnellane.app.cam.BrakeDetector brake = new tw.tunnellane.app.cam.BrakeDetector();
-    private long carSpeedFedAt;
+    private long carSpeedFedAt, simUntil;
+    private float carKmh = -1f;
+    private final tw.tunnellane.app.cam.LowSpeedRule lowRule = new tw.tunnellane.app.cam.LowSpeedRule();
+    private void feedLow(float kmh) {
+        if (rear == null) return;
+        boolean want = lowRule.feed(kmh, SystemClock.elapsedRealtime());
+        rear.setLow(want && tw.tunnellane.app.cam.RearCam.lowAuto(getCarContext()));
+    }
+    /** 手機 ⚙ 的「模擬低速」：20 → 5（10 秒）→ 20 km/h */
+    private void simLow() {
+        long t0 = SystemClock.elapsedRealtime();
+        simUntil = t0 + 15_000;
+        main.post(new Runnable() { @Override public void run() {
+            long t = SystemClock.elapsedRealtime() - t0;
+            if (t > 14_500) { simUntil = 0; return; }
+            feedLow(t < 1500 || t > 11_500 ? 20 : 5);
+            main.postDelayed(this, 200);
+        } });
+    }
     private void feedBrake(float kmh, boolean gps) {
         if (brake.feed(kmh, SystemClock.elapsedRealtime(), gps) && rear != null) rear.pop(8000);
     }
     /** 手機 ⚙ 的「模擬急煞」：成功回 null，不行回原因 */
-    public static String testBrake() {
+    public static String testRear(boolean lowSpeed) {
         LaneCarScreen[] list;
         synchronized (OPEN) { list = OPEN.toArray(new LaneCarScreen[0]); }
         String why = "車機畫面沒有開著";
         for (LaneCarScreen sc : list) if (sc.rear != null) {
             if (!sc.rear.ready()) { why = "車機還沒連上記錄器：先在車機按一次攝影機按鈕，也要先設定後鏡頭"; continue; }
-            why = null; sc.main.post(() -> { if (sc.rear != null) sc.rear.pop(8000); }); }
+            why = null; sc.main.post(() -> { if (sc.rear == null) return; if (lowSpeed) sc.simLow(); else sc.rear.pop(8000); }); }
         return why;
     }
     private void onRear(boolean shown) {
@@ -128,6 +146,7 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
             }
             if (yt != null) yt.setMoving(moving);
             if (now - carSpeedFedAt > 3000) feedBrake(kmh, true);   // 車子沒給車速才用 GPS
+            if (now >= simUntil) feedLow(now - carSpeedFedAt < 3000 || kmh < 0 ? carKmh : kmh);
             main.postDelayed(this, 500);
         }
     };
@@ -176,7 +195,7 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
     public Template onGetTemplate() {
         // 看後鏡頭時只留一顆關閉鈕，畫面不被按鈕擋住（按鈕是 Android Auto 畫在最上層的，App 只能決定放幾顆）
         if (rearShown()) return new NavigationTemplate.Builder().setActionStrip(new ActionStrip.Builder().addAction(new Action.Builder()
-                .setIcon(icon(R.drawable.ic_car_close)).setOnClickListener(() -> { if (rear != null) rear.hide(); }).build()).build()).build();
+                .setIcon(icon(R.drawable.ic_car_close)).setOnClickListener(() -> { if (rear != null) rear.userHide(); }).build()).build()).build();
         ActionStrip strip = new ActionStrip.Builder()
                 .addAction(new Action.Builder()
                         .setIcon(icon(voiceOn ? R.drawable.ic_car_voice_on : R.drawable.ic_car_voice_off))
@@ -291,7 +310,10 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
             root = new FrameLayout(presentation.getContext());
             root.addView(engine.getView(), new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             presentation.setContentView(root);
-            if (rear == null) rear = new tw.tunnellane.app.cam.RearCam(getCarContext(), this::camPass, s -> CarDiag.log(getCarContext(), s), this::onRear);
+            if (rear == null) rear = new tw.tunnellane.app.cam.RearCam(getCarContext(), this::camPass, s -> CarDiag.log(getCarContext(), s), new tw.tunnellane.app.cam.RearCam.Host() {
+                @Override public void onShown(boolean shown) { onRear(shown); }
+                @Override public void onUserClose() { lowRule.dismissed(); }
+            });
             rear.attach(root);
             presentation.show();
             engine.getView().onResume();
@@ -518,7 +540,8 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
                 if (st == CarValue.STATUS_SUCCESS && val != null) {
                     carSpeedGot = true;
                     carSpeedFedAt = now;
-                    feedBrake(val * 3.6f, false);
+                    carKmh = val * 3.6f;
+                    feedBrake(carKmh, false);
                     // 統計車子每秒送幾次（給手機 ⚙ 設定顯示）
                     carSpeedCount++;
                     if (carSpeedRateAt == 0) carSpeedRateAt = now;

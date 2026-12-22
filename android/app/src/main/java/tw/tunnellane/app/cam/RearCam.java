@@ -31,7 +31,7 @@ import java.util.function.Consumer;
  */
 @OptIn(markerClass = UnstableApi.class)
 public final class RearCam {
-    public interface Host { void onShown(boolean shown); }
+    public interface Host { void onShown(boolean shown); void onUserClose(); }
     private static RearCam active;
     private static boolean paused;      // 手機預覽正在用記錄器
 
@@ -53,6 +53,8 @@ public final class RearCam {
     private volatile long lastFrame;
     private long popMs;                 // 急煞跳出要顯示多久；0＝手動開的，一直顯示
     private long until, shownAt;        // 急煞：從看到畫面那一刻起算的結束時間
+    private boolean auto, low;          // auto＝自動跳出的（出問題就安靜收掉，不用黑畫面擋地圖）；low＝低速顯示中
+    private long lowRetryAt;
     private boolean visible, rendered;  // shown＝要顯示（可能還在載入，地圖照常）；visible＝真的蓋上去了
 
     public RearCam(Context c, Consumer<Consumer<String>> password, Consumer<String> log, Host cb) {
@@ -71,7 +73,7 @@ public final class RearCam {
         Context c = r.getContext();
         panel = new FrameLayout(c);
         panel.setBackgroundColor(Color.BLACK);
-        panel.setOnClickListener(v -> hide());
+        panel.setOnClickListener(v -> userHide());
         panel.setClickable(false);
         video = new TextureView(c);
         panel.addView(video, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
@@ -88,7 +90,7 @@ public final class RearCam {
     public void detach() {
         stopPlayer();
         main.removeCallbacks(tick);
-        shown = false;
+        shown = false; low = false; auto = false;
         if (visible) { visible = false; cb.onShown(false); }
         if (root != null && panel != null) root.removeView(panel);
         root = null; panel = null;
@@ -137,14 +139,30 @@ public final class RearCam {
         return true;
     }
 
-    public void toggle() { if (shown) hide(); else show(0); }
+    public void toggle() { if (shown) userHide(); else { auto = false; low = false; show(0); } }
+    public void userHide() { hide(); cb.onUserClose(); }
+
+    /** 低速自動顯示的開關（手機 ⚙） */
+    public static boolean lowAuto(Context c) { return CamIo.prefs(c).getBoolean("low", true); }
+    public static void setLowAuto(Context c, boolean on) { CamIo.prefs(c).edit().putBoolean("low", on).apply(); }
+
+    /** 低速狀態：車速判斷每次更新都會呼叫。手動開的不去動它 */
+    public void setLow(boolean want) {
+        if (want) {
+            if (shown) { if (auto && !low && visible) { low = true; popMs = 0; until = 0; } return; }   // 急煞跳出後車速已經很低：接著顯示，不要收掉又跳出來
+            long now = SystemClock.elapsedRealtime();
+            if (rear() < 0 || net == null || paused || now < lowRetryAt) return;
+            lowRetryAt = now + 15_000;                  // 沒畫面時不要一直重試
+            auto = true; low = true; show(0);
+        } else { lowRetryAt = 0; if (shown && low) hide(); }
+    }
 
     /** 急煞：跳出 ms 毫秒；已經手動開著就不動，還在急煞就延長 */
     public void pop(long ms) {
         if (shown) { if (popMs > 0 && visible) until = SystemClock.elapsedRealtime() + ms; return; }
         if (rear() < 0 || net == null) { log.accept("急煞：後鏡頭還沒連上，不跳出"); return; }  // 沒畫面就不要擋住地圖
         log.accept("急煞 → 顯示後鏡頭");
-        show(ms);
+        auto = true; low = false; show(ms);
     }
 
     private void show(long ms) {
@@ -168,7 +186,7 @@ public final class RearCam {
         if (popMs > 0) until = SystemClock.elapsedRealtime() + popMs;
         panel.setClickable(true);
         panel.animate().alpha(1f).setDuration(120).start();
-        tag.setText(popMs > 0 ? "急煞・後鏡頭" : "後鏡頭");
+        tag.setText(popMs > 0 ? "急煞・後鏡頭" : low ? "低速・後鏡頭" : "後鏡頭");
         tag.animate().cancel(); tag.setAlpha(1f);
         tag.animate().alpha(0f).setStartDelay(2500).setDuration(400).start();     // 提示字看一下就淡出，不擋畫面
         cb.onShown(true);
@@ -178,7 +196,7 @@ public final class RearCam {
         main.removeCallbacks(tick);
         stopPlayer();
         if (!shown) return;
-        shown = false; until = 0;
+        shown = false; until = 0; low = false; auto = false;
         if (panel != null) { panel.animate().cancel(); panel.setClickable(false); panel.setVisibility(View.GONE); root.requestLayout(); root.invalidate(); }
         if (visible) { visible = false; cb.onShown(false); }
     }
@@ -186,7 +204,7 @@ public final class RearCam {
     /** 有話要說時才蓋黑底文字。急煞還沒出畫面就出問題：直接收掉，不拿黑畫面擋地圖 */
     private void cover(String s) {
         if (cover == null || !shown) return;
-        if (popMs > 0 && !visible) { log.accept("急煞：" + s.replace('\n', ' ')); main.post(this::hide); return; }
+        if (auto && !visible) { log.accept("後鏡頭沒有顯示：" + s.replace('\n', ' ')); main.post(this::hide); return; }
         cover.setText(s); cover.setVisibility(View.VISIBLE);
         reveal();
     }
@@ -196,8 +214,8 @@ public final class RearCam {
             if (!shown) return;
             long now = SystemClock.elapsedRealtime();
             if (until > 0 && now >= until) { hide(); return; }
-            if (popMs > 0 && !visible && now - shownAt > 4000) { log.accept("急煞：4 秒內沒有畫面，不顯示"); hide(); return; }
-            if (popMs == 0 && !visible && now - shownAt > 3000) cover("連接記錄器中…");
+            if (auto && !visible && now - shownAt > 4000) { log.accept("後鏡頭：4 秒內沒有畫面，不顯示"); hide(); return; }
+            if (!auto && !visible && now - shownAt > 3000) cover("連接記錄器中…");
             if (player != null) {
                 CamIo.catchUp(player);
                 if (rendered && lastFrame > 0) {
