@@ -1,0 +1,267 @@
+package tw.tunnellane.app.cam;
+
+import android.content.Context;
+import android.graphics.Color;
+import android.net.Network;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.view.Gravity;
+import android.view.TextureView;
+import android.view.View;
+import android.widget.FrameLayout;
+import android.widget.TextView;
+
+import androidx.annotation.OptIn;
+import androidx.media3.common.PlaybackException;
+import androidx.media3.common.Player;
+import androidx.media3.common.VideoSize;
+import androidx.media3.common.util.UnstableApi;
+import androidx.media3.exoplayer.ExoPlayer;
+
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.function.Consumer;
+
+/**
+ * 車機上的後鏡頭：手動開關，或急煞時跳出 8 秒。
+ * - 只會顯示使用者在手機上指定的「後鏡頭」；沒指定過就不顯示（行駛中不能誤放前鏡頭）。
+ * - 開車期間 Wi-Fi 先連好，畫面要看時才播，省電又來得及。
+ * - 畫面超過 1.5 秒沒更新就整個蓋掉，不讓人把卡住的畫面當成即時的。
+ */
+@OptIn(markerClass = UnstableApi.class)
+public final class RearCam {
+    public interface Host { void onShown(boolean shown); }
+    private static RearCam active;
+    private static boolean paused;      // 手機預覽正在用記錄器
+
+    private final Context ctx;
+    private final Host cb;
+    private final Consumer<String> log;
+    private final Consumer<Consumer<String>> password;   // 要用時才跟網頁設定拿，不另外存
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final ExecutorService io = Executors.newSingleThreadExecutor();
+    private FrameLayout root, panel;
+    private TextureView video;
+    private TextView cover, tag;
+    private ExoPlayer player;
+    private DashcamProbe link;
+    private volatile Network net;
+    private volatile String host, original;
+    private boolean shown, connecting, udp, dead;
+    private int fails;
+    private volatile long lastFrame;
+    private long until;                 // 急煞跳出的結束時間；0＝手動開的，一直顯示
+
+    public RearCam(Context c, Consumer<Consumer<String>> password, Consumer<String> log, Host cb) {
+        ctx = c.getApplicationContext(); this.password = password; this.log = log; this.cb = cb;
+        active = this;
+    }
+
+    public boolean isShown() { return shown; }
+    public boolean ready() { return net != null && rear() >= 0; }
+    private int rear() { return CamIo.prefs(ctx).getInt("rear", -1); }
+
+    /** 車機畫面（重）建立時接上去 */
+    public void attach(FrameLayout r) {
+        detach();
+        root = r;
+        Context c = r.getContext();
+        panel = new FrameLayout(c);
+        panel.setBackgroundColor(Color.BLACK);
+        panel.setClickable(true);
+        panel.setOnClickListener(v -> hide());
+        video = new TextureView(c);
+        panel.addView(video, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
+        cover = new TextView(c);
+        cover.setTextColor(Color.WHITE); cover.setTextSize(20); cover.setGravity(Gravity.CENTER); cover.setBackgroundColor(Color.BLACK);
+        panel.addView(cover, new FrameLayout.LayoutParams(-1, -1));
+        tag = new TextView(c);
+        tag.setTextColor(Color.WHITE); tag.setTextSize(14); tag.setBackgroundColor(0x99000000); tag.setPadding(16, 8, 16, 8);
+        panel.addView(tag, new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
+        panel.setVisibility(View.GONE);
+        r.addView(panel, new FrameLayout.LayoutParams(-1, -1));
+    }
+
+    public void detach() {
+        stopPlayer();
+        if (shown) { shown = false; cb.onShown(false); }
+        if (root != null && panel != null) root.removeView(panel);
+        root = null; panel = null;
+    }
+
+    /** 上車先連好（只有連成功過、也指定過後鏡頭才會自動連，不會無故跳視窗） */
+    public void warmUp() {
+        if (rear() < 0 || CamIo.prefs(ctx).getString("ssid", "").isEmpty()) return;
+        connect(false);
+    }
+
+    public void toggle() { if (shown) hide(); else show(0); }
+
+    /** 急煞：跳出 ms 毫秒；已經手動開著就不動，還在急煞就延長 */
+    public void pop(long ms) {
+        if (shown && until == 0) return;
+        if (!shown && (rear() < 0 || net == null)) { log.accept("急煞：後鏡頭還沒連上，不跳出"); return; }  // 沒畫面就不要擋住地圖
+        long end = SystemClock.elapsedRealtime() + ms;
+        if (shown) { until = end; return; }
+        log.accept("急煞 → 顯示後鏡頭");
+        show(end);
+    }
+
+    private void show(long end) {
+        if (panel == null || dead) return;
+        until = end; shown = true; udp = false; fails = 0;
+        panel.setVisibility(View.VISIBLE); panel.bringToFront();
+        root.requestLayout(); root.invalidate();
+        tag.setText(end > 0 ? "急煞・後鏡頭（點一下關閉）" : "後鏡頭・畫面有延遲（點一下關閉）");
+        cb.onShown(true);
+        if (rear() < 0) { cover("還沒指定後鏡頭\n停車時在手機 ⚙ → 看即時畫面 → 設為後鏡頭"); return; }
+        if (paused) { cover("手機正在看記錄器畫面"); return; }
+        if (net == null) { cover("連接記錄器中…"); connect(true); } else play();
+        main.removeCallbacks(tick); main.post(tick);
+    }
+
+    public void hide() {
+        main.removeCallbacks(tick);
+        stopPlayer();
+        if (!shown) return;
+        shown = false; until = 0;
+        if (panel != null) { panel.setVisibility(View.GONE); root.requestLayout(); root.invalidate(); }
+        cb.onShown(false);
+    }
+
+    private void cover(String s) { if (cover != null) { cover.setText(s); cover.setVisibility(View.VISIBLE); } }
+
+    private final Runnable tick = new Runnable() {
+        @Override public void run() {
+            if (!shown) return;
+            long now = SystemClock.elapsedRealtime();
+            if (until > 0 && now >= until) { hide(); return; }
+            if (player != null) {
+                CamIo.catchUp(player);
+                if (lastFrame > 0) {
+                    boolean stale = now - lastFrame > 1500;
+                    if (stale) cover("後鏡頭畫面中斷，重新連接中…"); else cover.setVisibility(View.GONE);
+                    if (now - lastFrame > 5000) { log.accept("後鏡頭畫面停住，重播"); play(); }
+                }
+            }
+            main.postDelayed(this, 200);
+        }
+    };
+
+    private void play() {
+        stopPlayer();
+        if (net == null || video == null) return;
+        cover("載入後鏡頭…");
+        lastFrame = 0;
+        final ExoPlayer me = player = CamIo.player(ctx, net, host, udp);
+        me.setVideoFrameMetadataListener((pts, release, format, mediaFormat) -> lastFrame = SystemClock.elapsedRealtime());
+        me.setVideoTextureView(video);
+        me.addListener(new Player.Listener() {
+            @Override public void onVideoSizeChanged(VideoSize v) { fit(v.width, v.height); }
+            @Override public void onRenderedFirstFrame() { fails = 0; }
+            @Override public void onPlayerError(PlaybackException e) {
+                if (player != me) return;
+                log.accept("後鏡頭播放錯誤：" + e.getErrorCodeName());
+                boolean had = lastFrame > 0;
+                stopPlayer();
+                if (!shown) return;
+                if (++fails > 4) { cover("後鏡頭目前沒有畫面\n（點一下關閉）"); forget(); return; }
+                cover("後鏡頭畫面中斷，重新連接中…");
+                if (!had) udp = !udp;
+                main.postDelayed(() -> { if (shown && player == null && net != null) play(); }, 800);
+            }
+        });
+        me.prepare();
+    }
+
+    /** 連線看起來已經沒用了：放掉，下次打開時重新連 */
+    private void forget() {
+        final DashcamProbe p = link; net = null; link = null;
+        if (p != null) io.execute(p::leave);
+    }
+
+    private void fit(int w, int h) {
+        if (panel == null || w <= 0 || h <= 0 || panel.getWidth() == 0) return;
+        float s = Math.min(panel.getWidth() / (float) w, panel.getHeight() / (float) h);
+        video.setLayoutParams(new FrameLayout.LayoutParams(Math.round(w * s), Math.round(h * s), Gravity.CENTER));
+        video.setScaleX(CamIo.prefs(ctx).getBoolean("flip", true) ? -1f : 1f);     // 跟後照鏡一樣左右相反
+    }
+
+    private void stopPlayer() { if (player != null) { ExoPlayer p = player; player = null; p.release(); } }
+
+    private void connect(boolean byUser) {
+        if (connecting || dead || paused || net != null) return;
+        connecting = true;
+        final boolean[] answered = { false };
+        main.postDelayed(() -> { if (!answered[0]) { answered[0] = true; connecting = false; } }, 4000);   // 網頁剛好在重建、沒回答：下次再試
+        password.accept(pass -> {
+            if (dead || answered[0]) return;
+            answered[0] = true;
+            io.execute(() -> join(pass, byUser));
+        });
+    }
+
+    private void join(String pass, boolean byUser) {
+        StringBuilder why = new StringBuilder();
+        DashcamProbe p = new DashcamProbe(ctx, s -> { why.append(s).append('\n'); log.accept("後鏡頭：" + s); });
+        String[] at = new String[1];
+        Network n = null; String msg = null;
+        try {
+            n = p.camOnly(at);
+            if (n == null && p.otherWifi) msg = "手機正連著別的 Wi-Fi（例如無線 Android Auto）\n後鏡頭要改用實體線接車";
+            else if (n == null) n = p.join(pass, at, true, () -> main.post(() -> lost(p)));
+            if (n != null) {
+                String set = CamIo.http(n, at[0], "/?custom=1&cmd=3014");
+                if (set.startsWith("失敗")) { p.leave(); n = null; msg = set.contains("EPERM") ? "手機的 VPN 擋住記錄器\n請先關掉 VPN" : "記錄器沒有回應"; }
+                else { original = CamIo.value(set, "3028"); CamIo.http(n, at[0], "/?custom=1&cmd=3028&par=" + rear()); }
+            }
+        } catch (Throwable e) { log.accept("後鏡頭連線錯誤：" + e); n = null; }
+        final Network got = n; final String m = msg;
+        main.post(() -> {
+            connecting = false;
+            if (dead || paused) { if (got != null) io.execute(() -> { restore(got, at[0]); p.leave(); }); return; }
+            if (got == null) { if (shown) cover(m != null ? m : "連不上記錄器\n確認記錄器 Wi-Fi 有開、手機上有填密碼"); return; }
+            net = got; host = at[0]; link = p;
+            log.accept("後鏡頭已連上");
+            if (shown) play();
+        });
+    }
+
+    /** 記錄器斷線（關機、訊號不好）：正在看就重連；沒在看就等一下悄悄重連一次 */
+    private void lost(DashcamProbe p) {
+        if (link != p) return;
+        log.accept("記錄器 Wi-Fi 斷線");
+        p.leave(); link = null; net = null; stopPlayer();
+        if (dead || paused) return;
+        if (shown) { cover("記錄器斷線，重新連接中…"); connect(true); }
+        else main.postDelayed(this::warmUp, 15_000);
+    }
+
+    private void restore(Network n, String h) { CamIo.http(n, h, "/?custom=1&cmd=3028&par=" + (original == null ? "0" : original)); }
+
+    private void drop() {
+        hide();
+        final Network n = net; final DashcamProbe p = link; final String h = host;
+        net = null; link = null;
+        if (n != null && !io.isShutdown()) io.execute(() -> { restore(n, h); p.leave(); });
+    }
+
+    public void release() {
+        dead = true; detach(); drop();
+        main.removeCallbacksAndMessages(null);
+        io.shutdown();
+        if (active == this) active = null;
+    }
+
+    /** 手機要看預覽：車機先放掉記錄器（同一個 App 一次只能有一條這種連線），看完再接回來 */
+    static boolean busy() { RearCam r = active; return r != null && (r.net != null || r.connecting); }
+    static void pauseForPhone(boolean on) {
+        new Handler(Looper.getMainLooper()).post(() -> {
+            paused = on;
+            RearCam r = active;
+            if (r == null || r.dead) return;
+            if (on) r.drop(); else r.warmUp();
+        });
+    }
+}

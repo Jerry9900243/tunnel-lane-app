@@ -84,6 +84,37 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
     private boolean ytShown, moving;
     private long stillSince;
     private final Handler main = new Handler(Looper.getMainLooper());
+
+    // ── 後鏡頭：手動開關＋急煞自動跳出 8 秒 ──
+    private tw.tunnellane.app.cam.RearCam rear;
+    private final tw.tunnellane.app.cam.BrakeDetector brake = new tw.tunnellane.app.cam.BrakeDetector();
+    private long carSpeedFedAt;
+    private void feedBrake(float kmh, boolean gps) {
+        if (brake.feed(kmh, SystemClock.elapsedRealtime(), gps) && rear != null) rear.pop(8000);
+    }
+    /** 手機 ⚙ 的「模擬急煞」：成功回 null，不行回原因 */
+    public static String testBrake() {
+        LaneCarScreen[] list;
+        synchronized (OPEN) { list = OPEN.toArray(new LaneCarScreen[0]); }
+        String why = "車機畫面沒有開著";
+        for (LaneCarScreen sc : list) if (sc.rear != null) {
+            if (!sc.rear.ready()) { why = "車機還沒連上記錄器：先在車機按一次攝影機按鈕，也要先設定後鏡頭"; continue; }
+            why = null; sc.main.post(() -> { if (sc.rear != null) sc.rear.pop(8000); }); }
+        return why;
+    }
+    private void onRear(boolean shown) {
+        // 地圖被蓋住時先暫停動畫，把效能讓給影像；音樂畫面本來就暫停著，不動它
+        if (engine != null && !ytShown) engine.eval("window.__car&&window.__car.hidden&&window.__car.hidden(" + shown + ")");
+    }
+    /** 記錄器密碼跟手機設定共用同一份，需要時才讀 */
+    private void camPass(java.util.function.Consumer<String> got) {
+        if (engine == null) { got.accept(""); return; }
+        engine.eval("localStorage.getItem('cam-pass')||''", v -> {
+            String p = "";
+            try { p = new org.json.JSONArray("[" + v + "]").optString(0, "").trim(); } catch (Exception ignored) { }
+            got.accept(p);
+        });
+    }
     private final Runnable speedTick = new Runnable() {
         @Override public void run() {
             if (engine == null) return;
@@ -95,6 +126,7 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
                 if (now - stillSince > 1000) moving = false;
             }
             if (yt != null) yt.setMoving(moving);
+            if (now - carSpeedFedAt > 3000) feedBrake(kmh, true);   // 車子沒給車速才用 GPS
             main.postDelayed(this, 500);
         }
     };
@@ -150,7 +182,12 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
                         .setIcon(icon(R.drawable.ic_car_my_location))
                         .setOnClickListener(() -> cmd("recenter"))
                         .build())
+                .addAction(new Action.Builder()
+                        .setIcon(icon(R.drawable.ic_car_rear_cam))
+                        .setOnClickListener(() -> { if (rear != null) rear.toggle(); })
+                        .build())
                 .build();
+        // （行駛中只會顯示使用者指定的後鏡頭）
         ActionStrip mapStrip = new ActionStrip.Builder()
                 .addAction(Action.PAN)
                 .addAction(new Action.Builder().setIcon(icon(R.drawable.ic_car_zoom_in)).setOnClickListener(() -> cmd("zoomIn")).build())
@@ -236,6 +273,7 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
                 startCarSpeed();
                 startCarMotion();
                 tw.tunnellane.app.obd.ObdLink.start(getCarContext());   // 手機設定選過 OBD 接收器才會啟動
+                main.postDelayed(() -> { if (rear != null) rear.warmUp(); }, 8000);     // 開場結束後先把記錄器連好
                 main.postDelayed(this::runCarInfoTest, 12000); // 等開機動畫、地圖都載入完才測，不跟開頭搶效能
             });
             // 網頁繪圖程序被回收 → 用目前的畫布整個重建
@@ -249,6 +287,8 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
             root = new FrameLayout(presentation.getContext());
             root.addView(engine.getView(), new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             presentation.setContentView(root);
+            if (rear == null) rear = new tw.tunnellane.app.cam.RearCam(getCarContext(), this::camPass, s -> CarDiag.log(getCarContext(), s), this::onRear);
+            rear.attach(root);
             presentation.show();
             engine.getView().onResume();
             engine.getView().resumeTimers();
@@ -320,12 +360,14 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
         if (root == null) return;
         // 上一下的「放開」還沒送出就先送掉，避免快速連點時按下／放開交錯而被網頁丟掉
         if (pendingUp != null) { main.removeCallbacks(pendingUp); pendingUp.run(); }
-        if (!ytShown && engine != null) engine.eval("window.__car&&window.__car.tapAt&&window.__car.tapAt(" + x / density + "," + y / density + ")");
+        if (!ytShown && !rearShown() && engine != null) engine.eval("window.__car&&window.__car.tapAt&&window.__car.tapAt(" + x / density + "," + y / density + ")");
         final long t = SystemClock.uptimeMillis();
         touch(t, t, MotionEvent.ACTION_DOWN, x, y);
         pendingUp = () -> { pendingUp = null; touch(t, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, x, y); };
         main.postDelayed(pendingUp, 30);
     }
+
+    private boolean rearShown() { return rear != null && rear.isShown(); }
 
     private void touch(long down, long time, int action, float x, float y) {
         if (root == null) return;
@@ -337,6 +379,7 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
 
     @Override
     public void onScroll(float distanceX, float distanceY) {
+        if (rearShown()) return;
         if (ytShown && yt != null) { yt.scroll(distanceX / density, distanceY / density); return; }
         if (engine != null) engine.eval("window.__car&&window.__car.scroll(" + distanceX / density + "," + distanceY / density + ")");
     }
@@ -346,6 +389,7 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
 
     @Override
     public void onScale(float focusX, float focusY, float scaleFactor) {
+        if (rearShown()) return;
         if (engine != null) engine.eval("window.__car&&window.__car.scale(" + focusX / density + "," + focusY / density + "," + scaleFactor + ")");
     }
 
@@ -418,6 +462,7 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
         synchronized (OPEN) { OPEN.remove(this); }
         tw.tunnellane.app.obd.ObdLink.stop();
         CarDiag.log(getCarContext(), "車機畫面關閉");
+        if (rear != null) { rear.release(); rear = null; }
         release();
     }
 
@@ -468,6 +513,8 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
                 long now = SystemClock.elapsedRealtime();
                 if (st == CarValue.STATUS_SUCCESS && val != null) {
                     carSpeedGot = true;
+                    carSpeedFedAt = now;
+                    feedBrake(val * 3.6f, false);
                     // 統計車子每秒送幾次（給手機 ⚙ 設定顯示）
                     carSpeedCount++;
                     if (carSpeedRateAt == 0) carSpeedRateAt = now;
@@ -810,6 +857,7 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
         boolean wasActive = engine != null;
         main.removeCallbacks(speedTick);
         if (pendingUp != null) { main.removeCallbacks(pendingUp); pendingUp = null; }
+        if (rear != null) rear.detach();
         if (yt != null) { yt.destroy(); yt = null; }
         ytShown = false;
         root = null;

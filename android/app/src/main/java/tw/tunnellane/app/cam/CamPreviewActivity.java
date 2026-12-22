@@ -11,7 +11,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.view.Gravity;
-import android.view.SurfaceView;
+import android.view.TextureView;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
@@ -20,28 +20,19 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import androidx.annotation.OptIn;
-import androidx.media3.common.C;
 import androidx.media3.common.Format;
-import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.common.VideoSize;
 import androidx.media3.common.util.UnstableApi;
-import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.ExoPlayer;
-import androidx.media3.exoplayer.rtsp.RtspMediaSource;
 
 import java.io.ByteArrayOutputStream;
-import java.io.InputStream;
-import java.net.HttpURLConnection;
 import java.net.InetSocketAddress;
 import java.net.Socket;
-import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
  * 記錄器即時畫面預覽（停車測試用）。
@@ -53,7 +44,7 @@ public class CamPreviewActivity extends Activity {
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final StringBuilder log = new StringBuilder();
     private FrameLayout box;
-    private SurfaceView surface;
+    private TextureView surface;
     private TextView status;
     private ExoPlayer player;
     private volatile Network net;
@@ -71,7 +62,7 @@ public class CamPreviewActivity extends Activity {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         box = new FrameLayout(this);
         box.setBackgroundColor(Color.BLACK);
-        surface = new SurfaceView(this);
+        surface = new TextureView(this);
         box.addView(surface, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
         status = new TextView(this);
         status.setTextColor(Color.WHITE); status.setTextSize(12); status.setBackgroundColor(0x99000000);
@@ -79,16 +70,29 @@ public class CamPreviewActivity extends Activity {
         box.addView(status, new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START));
         LinearLayout bar = new LinearLayout(this);
         for (int i = 0; i < 4; i++) { final int n = i; bar.addView(button("鏡頭 " + (i + 1), v -> view(n))); }
+        bar.addView(button("設為後鏡頭", v -> {
+            if (lens < 0) { note("先按鏡頭 1～4，看到後鏡頭的畫面再按這個"); return; }
+            CamIo.prefs(this).edit().putInt("rear", lens).apply();
+            note("✅ 已把鏡頭 " + (lens + 1) + " 設為後鏡頭，車機會顯示這個"); flip();
+        }));
+        bar.addView(button("左右翻轉", v -> {
+            boolean f = !CamIo.prefs(this).getBoolean("flip", true);
+            CamIo.prefs(this).edit().putBoolean("flip", f).apply();
+            flip(); note("車機後鏡頭左右翻轉：" + (f ? "開（跟後照鏡一樣）" : "關"));
+        }));
         bar.addView(button("複製結果", v -> copy()));
         bar.addView(button("關閉", v -> finish()));
         box.addView(bar, new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
         setContentView(box);
         note("找記錄器中…");
+        final boolean wait = RearCam.busy();
+        RearCam.pauseForPhone(true);
+        if (wait) io.execute(() -> SystemClock.sleep(3000));       // 等車機放掉記錄器
         io.execute(this::prepare);
     }
 
     private Button button(String t, View.OnClickListener l) {
-        Button x = new Button(this); x.setText(t); x.setAllCaps(false); x.setOnClickListener(l); return x;
+        Button x = new Button(this); x.setText(t); x.setAllCaps(false); x.setTextSize(12); x.setMinWidth(0); x.setMinimumWidth(0); x.setOnClickListener(l); return x;
     }
 
     private void note(String s) {
@@ -116,30 +120,22 @@ public class CamPreviewActivity extends Activity {
         }
         net = n; host = at[0];
         String set = http("/?custom=1&cmd=3014");
-        original = value(set, "3028");
+        original = CamIo.value(set, "3028");
         note("錄影狀態（播放前）：" + rec(set) + "；鏡頭設定：" + (original == null ? "讀不到" : original));
         note("影像格式：" + describe());
         ui.post(() -> { if (!closed) play(); });
     }
 
     private static String rec(String xml) {
-        String v = value(xml, "2001");
+        String v = CamIo.value(xml, "2001");
         return v == null ? "讀不到" : v.equals("1") ? "開（1）" : "關（" + v + "）";
-    }
-
-    /** 從設定清單找某個指令目前的值 */
-    static String value(String xml, String cmd) {
-        Matcher m = Pattern.compile("<Cmd>" + cmd + "</Cmd>\\s*<Status>(-?\\d+)</Status>").matcher(xml == null ? "" : xml);
-        return m.find() ? m.group(1) : null;
     }
 
     private void play() {
         release();
         first = false; t0 = SystemClock.elapsedRealtime();
-        player = new ExoPlayer.Builder(this)
-            .setLoadControl(new DefaultLoadControl.Builder().setBufferDurationsMs(300, 1500, 50, 100).setPrioritizeTimeOverSizeThresholds(true).build()).build();
-        player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true).build()); // 不要聲音，也不搶音樂
-        player.setVideoSurfaceView(surface);
+        player = CamIo.player(this, net, host, udp);
+        player.setVideoTextureView(surface);
         final ExoPlayer me = player;
         player.addListener(new Player.Listener() {
             @Override public void onVideoSizeChanged(VideoSize v) { fit(v.width, v.height); }
@@ -158,9 +154,6 @@ public class CamPreviewActivity extends Activity {
                 ui.postDelayed(() -> { if (!closed) play(); }, 1000);
             }
         });
-        player.setMediaSource(new RtspMediaSource.Factory().setSocketFactory(new RtspNameFix(net.getSocketFactory())).setForceUseRtpTcp(!udp).setTimeoutMs(6000)
-            .createMediaSource(MediaItem.fromUri("rtsp://" + host + "/xxx.mov")));
-        player.setPlayWhenReady(true);
         player.prepare();
         ui.removeCallbacks(catchUp); ui.postDelayed(catchUp, 1000);
     }
@@ -169,8 +162,7 @@ public class CamPreviewActivity extends Activity {
     private final Runnable catchUp = new Runnable() {
         @Override public void run() {
             if (player == null) return;
-            float want = player.getTotalBufferedDuration() > 500 ? 1.15f : 1f;
-            if (player.getPlaybackParameters().speed != want) player.setPlaybackSpeed(want);
+            CamIo.catchUp(player);
             ui.postDelayed(this, 500);
         }
     };
@@ -181,13 +173,18 @@ public class CamPreviewActivity extends Activity {
         surface.setLayoutParams(new FrameLayout.LayoutParams(Math.round(w * s), Math.round(h * s), Gravity.CENTER));
     }
 
+    private int lens = -1;
+    /** 只有看後鏡頭時才翻轉，跟車機上看到的一樣 */
+    private void flip() { surface.setScaleX(lens >= 0 && lens == CamIo.prefs(this).getInt("rear", -1) && CamIo.prefs(this).getBoolean("flip", true) ? -1f : 1f); }
+
     private void view(int n) {
         if (net == null) return;
+        lens = n; flip();
         if (original == null) note("（讀不到原本的鏡頭設定，離開時會還原成鏡頭 1）");
         io.execute(() -> {
             changed = true;
             String r = http("/?custom=1&cmd=3028&par=" + n);
-            String v = value(r, "3028");
+            String v = CamIo.value(r, "3028");
             note("切到鏡頭 " + (n + 1) + "：" + ("0".equals(v) ? "記錄器說好" : "記錄器回 " + (v == null ? r : v)));
         });
     }
@@ -197,17 +194,7 @@ public class CamPreviewActivity extends Activity {
         note("✅ 已複製");
     }
 
-    private String http(String path) {
-        try {
-            HttpURLConnection c = (HttpURLConnection) net.openConnection(new URL("http://" + host + path));
-            c.setConnectTimeout(2500); c.setReadTimeout(4000);
-            try (InputStream is = c.getInputStream()) {
-                ByteArrayOutputStream o = new ByteArrayOutputStream(); byte[] b = new byte[4096]; int n;
-                while ((n = is.read(b)) > 0 && o.size() < 200000) o.write(b, 0, n);
-                return o.toString("UTF-8");
-            } finally { c.disconnect(); }
-        } catch (Exception e) { return "失敗（" + e.getClass().getSimpleName() + " " + e.getMessage() + "）"; }
-    }
+    private String http(String path) { return CamIo.http(net, host, path); }
 
     /** 記錄器自己說的影像格式，播不出來時用來找原因 */
     private String describe() {
@@ -227,7 +214,7 @@ public class CamPreviewActivity extends Activity {
     @Override protected void onDestroy() {
         closed = true; ui.removeCallbacksAndMessages(null); release();
         if (changed && net != null) io.execute(() -> http("/?custom=1&cmd=3028&par=" + (original == null ? "0" : original)));
-        io.execute(() -> { if (leave != null) leave.run(); });   // 還原鏡頭後才斷開 App 自己的連線
+        io.execute(() -> { if (leave != null) leave.run(); RearCam.pauseForPhone(false); });   // 還原鏡頭後才斷開 App 自己的連線
         io.shutdown();
         super.onDestroy();
     }

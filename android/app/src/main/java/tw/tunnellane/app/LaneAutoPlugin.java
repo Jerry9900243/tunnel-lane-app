@@ -201,6 +201,13 @@ public class LaneAutoPlugin extends Plugin {
         }, "dashcam-probe").start();
     }
 
+    /** 模擬急煞：讓車機跳出後鏡頭 8 秒 */
+    @PluginMethod
+    public void rearTest(PluginCall call) {
+        String why = tw.tunnellane.app.car.LaneCarScreen.testBrake();
+        if (why == null) call.resolve(); else call.reject(why);
+    }
+
     /** 記錄器即時畫面預覽（手機上看，停車測試） */
     @PluginMethod
     public void dashcamPreview(PluginCall call) {

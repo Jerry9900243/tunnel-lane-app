@@ -87,18 +87,22 @@ public final class DashcamProbe {
      * App 自己連記錄器（只有這個 App 用，手機其他功能照走行動網路）。
      * 連線會一直保持到 leave()。第一次系統會跳視窗請使用者確認。
      */
-    Network join(String pass, String[] at) {
+    Network join(String pass, String[] at) { return join(pass, at, false, null); }
+
+    /** saved＝用上次連成功的那一台（系統記得使用者同意過，就不會再跳視窗）；lost＝連上之後斷線時通知 */
+    Network join(String pass, String[] at, boolean saved, Runnable lost) {
         if (Build.VERSION.SDK_INT < 29) return null;
         try {
             ConnectivityManager cm = ctx.getSystemService(ConnectivityManager.class);
-            WifiNetworkSpecifier.Builder sb = new WifiNetworkSpecifier.Builder().setSsidPattern(new PatternMatcher("5G-PERNIS", PatternMatcher.PATTERN_PREFIX));
+            android.content.SharedPreferences pf = CamIo.prefs(ctx);
+            String ssid = pf.getString("ssid", ""), bssid = pf.getString("bssid", "");
+            WifiNetworkSpecifier.Builder sb = new WifiNetworkSpecifier.Builder();
+            if (saved && !ssid.isEmpty()) { sb.setSsid(ssid); if (!bssid.isEmpty()) sb.setBssid(android.net.MacAddress.fromString(bssid)); }
+            else sb.setSsidPattern(new PatternMatcher("5G-PERNIS", PatternMatcher.PATTERN_PREFIX));
             if (pass != null && pass.length() >= 8) sb.setWpa2Passphrase(pass);
             final java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
             final Network[] got = new Network[1];
-            held = new ConnectivityManager.NetworkCallback() {
-                @Override public void onAvailable(Network n) { got[0] = n; done.countDown(); }
-                @Override public void onUnavailable() { done.countDown(); }
-            };
+            held = Build.VERSION.SDK_INT >= 31 ? new Held(ConnectivityManager.NetworkCallback.FLAG_INCLUDE_LOCATION_INFO, got, done, lost) : new Held(got, done, lost);
             out.accept("App 自己連記錄器中，請在跳出的視窗選 5G-PERNIS…");
             cm.requestNetwork(new NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
                 .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).setNetworkSpecifier(sb.build()).build(), held, 60_000);
@@ -112,9 +116,35 @@ public final class DashcamProbe {
         } catch (Throwable e) { out.accept("❌ " + e); leave(); return null; }
     }
 
+    private final class Held extends ConnectivityManager.NetworkCallback {
+        final Network[] got; final java.util.concurrent.CountDownLatch done; final Runnable lost;
+        Held(Network[] g, java.util.concurrent.CountDownLatch d, Runnable l) { got = g; done = d; lost = l; }
+        @androidx.annotation.RequiresApi(31) Held(int flags, Network[] g, java.util.concurrent.CountDownLatch d, Runnable l) { super(flags); got = g; done = d; lost = l; }
+        @Override public void onAvailable(Network n) { got[0] = n; done.countDown(); }
+        @Override public void onUnavailable() { done.countDown(); }
+        @Override public void onLost(Network n) { if (lost != null) lost.run(); }
+        @Override public void onCapabilitiesChanged(Network n, NetworkCapabilities c) {     // 記住是哪一台（只存名稱，不存密碼）
+            if (Build.VERSION.SDK_INT < 29 || !(c.getTransportInfo() instanceof android.net.wifi.WifiInfo)) return;
+            android.net.wifi.WifiInfo w = (android.net.wifi.WifiInfo) c.getTransportInfo();
+            String s = w.getSSID() == null ? "" : w.getSSID().replace("\"", ""), b = w.getBSSID();
+            if (s.startsWith("5G-PERNIS") && b != null && !b.startsWith("02:00:00")) CamIo.prefs(ctx).edit().putString("ssid", s).putString("bssid", b).apply();
+        }
+    }
+
     void leave() {
         ConnectivityManager.NetworkCallback cb = held; held = null;
         if (cb != null) try { ctx.getSystemService(ConnectivityManager.class).unregisterNetworkCallback(cb); } catch (Exception ignored) { }
+    }
+
+    /** 車機用：手機正連著別的 Wi-Fi（例如無線 Android Auto）→ 不能去連記錄器，會害車機斷線 */
+    boolean otherWifi;
+    Network camOnly(String[] at) {
+        ConnectivityManager cm = ctx.getSystemService(ConnectivityManager.class);
+        Network n = findConnected(cm);
+        otherWifi = wifis > 0 && (n == null || !sureCam);
+        if (n == null || !sureCam) return null;
+        net = n; at[0] = addr(cm, n)[1];
+        return n;
     }
 
     /** 給預覽用：找手機已連著的記錄器，位址放進 at[0]；沒有就回 null */
@@ -153,6 +183,8 @@ public final class DashcamProbe {
      * 列出手機現在連著的 Wi-Fi，找出記錄器那一個。
      * 車機的無線盒（smartBox）和能上網的 Wi-Fi 都不是記錄器，跳過不去碰。
      */
+    private int wifis;
+    private boolean sureCam;
     private Network findConnected(ConnectivityManager cm) {
         final java.util.Map<Network, NetworkCapabilities> nets = new java.util.concurrent.ConcurrentHashMap<>();
         ConnectivityManager.NetworkCallback cb = Build.VERSION.SDK_INT >= 31
@@ -164,6 +196,7 @@ public final class DashcamProbe {
         cm.registerNetworkCallback(new NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(), cb);
         try { Thread.sleep(1500); } catch (InterruptedException ignored) { }
         try { cm.unregisterNetworkCallback(cb); } catch (Exception ignored) { }
+        wifis = nets.size();
         if (nets.isEmpty()) out.accept("手機現在沒有連任何 Wi-Fi");
         Network cam = null;
         boolean sure = false;
@@ -185,6 +218,7 @@ public final class DashcamProbe {
             out.accept("手機連著的 Wi-Fi：" + (name.isEmpty() ? "（看不到名稱，請確認手機定位有開）" : name) + "，" + a[1] + " → " + kind);
         }
         net = null;
+        sureCam = sure;
         return cam;
     }
 
