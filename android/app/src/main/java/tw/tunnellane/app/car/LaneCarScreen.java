@@ -103,6 +103,7 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
         return why;
     }
     private void onRear(boolean shown) {
+        invalidate();
         // 地圖被蓋住時先暫停動畫，把效能讓給影像；音樂畫面本來就暫停著，不動它
         if (engine != null && !ytShown) engine.eval("window.__car&&window.__car.hidden&&window.__car.hidden(" + shown + ")");
     }
@@ -173,6 +174,9 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
     @NonNull
     @Override
     public Template onGetTemplate() {
+        // 看後鏡頭時只留一顆關閉鈕，畫面不被按鈕擋住（按鈕是 Android Auto 畫在最上層的，App 只能決定放幾顆）
+        if (rearShown()) return new NavigationTemplate.Builder().setActionStrip(new ActionStrip.Builder().addAction(new Action.Builder()
+                .setIcon(icon(R.drawable.ic_car_close)).setOnClickListener(() -> { if (rear != null) rear.hide(); }).build()).build()).build();
         ActionStrip strip = new ActionStrip.Builder()
                 .addAction(new Action.Builder()
                         .setIcon(icon(voiceOn ? R.drawable.ic_car_voice_on : R.drawable.ic_car_voice_off))

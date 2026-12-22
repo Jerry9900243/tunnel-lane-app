@@ -90,10 +90,47 @@ public final class RearCam {
         root = null; panel = null;
     }
 
-    /** 上車先連好（只有連成功過、也指定過後鏡頭才會自動連，不會無故跳視窗） */
-    public void warmUp() {
-        if (rear() < 0 || CamIo.prefs(ctx).getString("ssid", "").isEmpty()) return;
-        connect(false);
+    /**
+     * 主動偵測：還沒連上時，每 15 秒看一次附近有沒有記錄器的 Wi-Fi，看到才去連（沒開就不會跳視窗）。
+     * 只有指定過後鏡頭才做；自動連失敗 3 次就停，等使用者自己按，避免手機一直跳視窗。
+     */
+    public void warmUp() { autoFails = 0; main.removeCallbacks(seek); main.post(seek); }
+
+    private int autoFails;
+    private long lastPassive = -60_000;
+    private boolean seen;
+    private final Runnable seek = new Runnable() {
+        @Override public void run() {
+            if (dead || paused || net != null || rear() < 0 || autoFails >= 3) return;
+            main.postDelayed(this, 15_000);
+            if (connecting) return;
+            try { if (found()) connect(false); } catch (Exception e) { log.accept("偵測記錄器失敗：" + e); }
+        }
+    };
+
+    @SuppressWarnings({ "deprecation", "MissingPermission" })
+    private boolean found() {
+        android.net.wifi.WifiManager wm = ctx.getSystemService(android.net.wifi.WifiManager.class);
+        if (wm == null) return false;
+        long now = SystemClock.elapsedRealtime();
+        android.net.wifi.WifiInfo wi = wm.getConnectionInfo();
+        if (wi != null && wi.getSupplicantState() == android.net.wifi.SupplicantState.COMPLETED) {
+            // 手機已連著某個 Wi-Fi：可能就是記錄器，也可能是無線 Android Auto → 不掃描（會干擾車機），每分鐘確認一次就好
+            if (now - lastPassive < 60_000) return false;
+            lastPassive = now;
+            return true;
+        }
+        String ssid = CamIo.prefs(ctx).getString("ssid", "");
+        android.net.wifi.ScanResult hit = null;
+        for (android.net.wifi.ScanResult r : wm.getScanResults()) {
+            if (now - r.timestamp / 1000 > 40_000) continue;                 // 太舊的結果不算
+            if (r.SSID == null || !(ssid.isEmpty() ? r.SSID.startsWith("5G-PERNIS") : r.SSID.equals(ssid))) continue;
+            if (hit == null || r.level > hit.level) hit = r;
+        }
+        if (hit == null) { seen = false; wm.startScan(); return false; }
+        if (!seen) { seen = true; log.accept("偵測到記錄器 Wi-Fi，自動連線"); }
+        CamIo.prefs(ctx).edit().putString("ssid", hit.SSID).putString("bssid", hit.BSSID).apply();
+        return true;
     }
 
     public void toggle() { if (shown) hide(); else show(0); }
@@ -179,6 +216,7 @@ public final class RearCam {
     private void forget() {
         final DashcamProbe p = link; net = null; link = null;
         if (p != null) io.execute(p::leave);
+        main.postDelayed(this::warmUp, 5000);
     }
 
     private void fit(int w, int h) {
@@ -221,8 +259,8 @@ public final class RearCam {
         main.post(() -> {
             connecting = false;
             if (dead || paused) { if (got != null) io.execute(() -> { restore(got, at[0]); p.leave(); }); return; }
-            if (got == null) { if (shown) cover(m != null ? m : "連不上記錄器\n確認記錄器 Wi-Fi 有開、手機上有填密碼"); return; }
-            net = got; host = at[0]; link = p;
+            if (got == null) { if (!byUser && !p.otherWifi) autoFails++; if (shown) cover(m != null ? m : "連不上記錄器\n確認記錄器 Wi-Fi 有開、手機上有填密碼"); return; }
+            net = got; host = at[0]; link = p; autoFails = 0; main.removeCallbacks(seek);
             log.accept("後鏡頭已連上");
             if (shown) play();
         });
@@ -235,7 +273,7 @@ public final class RearCam {
         p.leave(); link = null; net = null; stopPlayer();
         if (dead || paused) return;
         if (shown) { cover("記錄器斷線，重新連接中…"); connect(true); }
-        else main.postDelayed(this::warmUp, 15_000);
+        main.postDelayed(this::warmUp, 15_000);
     }
 
     private void restore(Network n, String h) { CamIo.http(n, h, "/?custom=1&cmd=3028&par=" + (original == null ? "0" : original)); }
