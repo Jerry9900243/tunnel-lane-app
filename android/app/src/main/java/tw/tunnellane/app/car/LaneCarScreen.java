@@ -273,6 +273,7 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
                 applyArea();
                 pushDark();
                 startCarSpeed();
+                tw.tunnellane.app.blis.BlisLink.startCar(getCarContext());   // 盲點感應器（ESP32）收過才會聽
                 tw.tunnellane.app.obd.ObdLink.start(getCarContext());   // 手機設定選過 OBD 接收器才會啟動
                 main.postDelayed(() -> { if (rear != null) rear.warmUp(); }, 8000);     // 開場結束後先把記錄器連好
                 main.postDelayed(this::runCarInfoTest, 12000); // 等開機動畫、地圖都載入完才測，不跟開頭搶效能
@@ -459,6 +460,7 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
     public void onDestroy(@NonNull LifecycleOwner owner) {
         synchronized (OPEN) { OPEN.remove(this); }
         tw.tunnellane.app.obd.ObdLink.stop();
+        tw.tunnellane.app.blis.BlisLink.stop("car");
         CarDiag.log(getCarContext(), "車機畫面關閉");
         if (rear != null) { rear.release(); rear = null; }
         release();

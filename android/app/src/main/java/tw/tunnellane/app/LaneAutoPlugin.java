@@ -74,6 +74,9 @@ public class LaneAutoPlugin extends Plugin {
             case "bluetooth":
                 perms = Build.VERSION.SDK_INT >= 31 ? new String[]{Manifest.permission.BLUETOOTH_CONNECT} : new String[0];
                 break;
+            case "btscan":
+                perms = Build.VERSION.SDK_INT >= 31 ? new String[]{Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT} : new String[]{Manifest.permission.ACCESS_FINE_LOCATION};
+                break;
             case "location":
                 perms = new String[]{Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION};
                 break;
@@ -172,6 +175,25 @@ public class LaneAutoPlugin extends Plugin {
     @PluginMethod
     public void clearCarDiag(PluginCall call) {
         tw.tunnellane.app.car.CarDiag.clear(getContext());
+        call.resolve();
+    }
+
+    // ── 盲點感應器測試（ESP32）──
+    @PluginMethod
+    public void blisStart(PluginCall call) {
+        if (!tw.tunnellane.app.blis.BlisLink.allowed(getContext())) { call.reject("需要「附近的裝置」權限"); return; }
+        tw.tunnellane.app.blis.BlisLink.start(getContext(), "test", (mode, l, r, rssi, err) -> {
+            JSObject ev = new JSObject();
+            ev.put("mode", mode); ev.put("l", l); ev.put("r", r); ev.put("rssi", rssi);
+            if (err != null) ev.put("error", err);
+            notifyListeners("blis", ev);
+        });
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void blisStop(PluginCall call) {
+        tw.tunnellane.app.blis.BlisLink.stop("test");
         call.resolve();
     }
 

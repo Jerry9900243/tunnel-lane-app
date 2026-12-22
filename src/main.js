@@ -593,6 +593,40 @@ function initNavPlaces() {
 
 // 車道數／限速行車紀錄（車機畫面或背景語音記錄，存在同一個 App 的 localStorage）
 const CAR_INFO_NAMES = { speed: '車速', model: '車型', car_gps: '車子的 GPS', dark: '日夜模式', api: '車機版本', error: '錯誤' };
+// ⚠️ 盲點感應器（ESP32 廣播）測試
+function initBlis() {
+  const sec = $('#blisSec');
+  if (!sec) return;
+  if (!isAndroidApp()) { sec.remove(); return; }
+  const btn = $('#blisBtn'), out = $('#blisOut');
+  const MODE = ['還沒設定：請按一下 ESP32 的 BOOT 鍵', '左側', '右側', '兩側'], ST = ['⚪ 沒亮', '🔴 有車（恆亮）', '🚨 閃爍警告'];
+  const side = {};   // 左右可能是兩顆 ESP32，各記各的
+  let on = false, timer = 0, err = '', unset = 0;
+  const draw = () => {
+    const now = Date.now();
+    const row = (k, n) => { const s = side[k]; return `${n}：${!s ? '沒收到' : now - s.at > 4000 ? '⚠️ 斷訊' : `${ST[s.v] || '?'}（訊號 ${s.rssi} dBm・${MODE[s.mode]}模式）`}`; };
+    out.textContent = err ? `❌ ${err}` : [row('l', '左'), row('r', '右'), ...(now - unset < 4000 ? [`⚠️ 有一顆${MODE[0]}`] : [])].join('\n');
+  };
+  LaneAuto.addListener('blis', (d) => {
+    err = d.error || '';
+    if (!err) {
+      if (!d.mode) unset = Date.now();
+      for (const k of ['l', 'r']) if (d[k] <= 2) side[k] = { v: d[k], rssi: d.rssi, mode: d.mode, at: Date.now() };
+    }
+    if (on) draw();
+  });
+  const stop = () => { on = false; clearInterval(timer); btn.textContent = '開始聽'; LaneAuto.blisStop().catch(() => {}); };
+  btn.addEventListener('click', async () => {
+    if (on) { stop(); return; }
+    delete side.l; delete side.r; err = '';
+    try { await LaneAuto.blisStart(); } catch (e) {
+      out.textContent = `❌ ${e.message || e}\n請在跳出的視窗按「允許」，再按一次「開始聽」`;
+      LaneAuto.request({ name: 'btscan' }).catch(() => {});
+      return;
+    }
+    on = true; btn.textContent = '停止'; draw(); timer = setInterval(draw, 500);
+  });
+}
 // 📹 行車記錄器探測（結果用 camLine 事件即時送出）
 function initCam() {
   const sec = $('#camSec');
@@ -848,6 +882,7 @@ function initSettings() {
   initRecords();
   initCarDiag();
   initObd();
+  initBlis();
   initCam();
   initNavPlaces();
   // 🧭 搜尋地址導航：選好地點 → 車機畫面（Android Auto／車載模式）接手導航

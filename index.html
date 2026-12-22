@@ -133,6 +133,12 @@
           <div class="st-actions" style="flex-wrap:wrap"><button class="secondary" id="camView">📷 看即時畫面</button><button class="secondary" id="camBrake">🛑 模擬急煞</button><button class="secondary" id="camLow">🐢 模擬低速</button><button class="secondary" id="camLowSw">低速自動顯示</button><button class="secondary" id="camProbe">開始探測記錄器</button><button class="secondary" id="camCopy">複製結果</button></div>
           <pre id="camOut" class="st-result" style="white-space:pre-wrap;max-height:320px;overflow:auto;font-size:12px"></pre>
         </div>
+        <div id="blisSec">
+          <h3 class="sec">⚠️ 盲點感應器測試（ESP32）</h3>
+          <p class="sub">ESP32 通電後按「開始聽」。沒接車也能試：用一條線把 ESP32 的 <b>GPIO4 碰 GND</b>，等於盲點燈亮。收到過一次之後，車機畫面會自動聽。</p>
+          <div class="st-actions"><button class="secondary" id="blisBtn">開始聽</button></div>
+          <pre id="blisOut" class="st-result" style="white-space:pre-wrap;font-size:14px"></pre>
+        </div>
         <div id="obdSec">
           <h3 class="sec">🔧 OBD 測試（讀車況）</h3>
           <p class="sub">1. 接收器插上 OBD 孔，車子發動（或電門 ON）　2. 手機「設定 → 藍牙」先配對接收器（密碼通常 1234 或 0000）　3. <b>先把 Torque／廠商 App「強制停止」</b>（它們會在背景一直搶連接收器，造成斷線）　4. 下面選接收器、按開始，約 1 分鐘。只會讀取，不會改車子任何設定。</p>
