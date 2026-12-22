@@ -237,8 +237,8 @@ public final class ObdTester {
             m = new FordModules(this::cmd, out);
             out.accept("── 車身電腦（BCM）──");
             boolean bcm = m.open("726", "72E", "4028", "2813", "F188");
-            if (!bcm) out.accept(m.fakeSwitch ? "❌ 這顆接收器不會切換到別台電腦（回 OK 但永遠是引擎電腦在回答），讀不到胎壓、電瓶電量、煞車" : "❌ 四種寫法都連不到車身電腦");
             modulesOk = bcm ? Boolean.TRUE : m.fakeSwitch ? Boolean.FALSE : null;
+            if (!bcm) out.accept(m.fakeSwitch ? "❌ 這顆接收器不會切換到別台電腦（回 OK 但永遠是引擎電腦在回答），讀不到胎壓、電瓶電量、煞車" : "❌ 四種寫法都連不到車身電腦");
             else {
                 show(m, "72E", "4028", "電瓶電量", r -> r.u8() + "%");
                 show(m, "72E", "402A", "電瓶電壓（電瓶感測器）", r -> String.format(Locale.US, "%.2f V", r.u8() / 20f + 6));
