@@ -230,6 +230,12 @@ window.__obd = (d) => {
   state.pages?.update(state.obd, gauge.disp);
   syncPages();
 };
+// OBD 超過 12 秒沒有新資料（接收器斷線、正在重連）：數值變暗，看得出不是即時的
+setInterval(() => {
+  if (!state.obdSeen) return;
+  const stale = performance.now() - (state.obd?.at || 0) > 12_000;
+  if (document.body.classList.contains('obd-stale') !== stale) document.body.classList.toggle('obd-stale', stale);
+}, 2000);
 // 左側模塊：1＝儀表、2＝數據格、3＝增壓錶（要有 OBD 才有 2、3；記住上次看的）
 state.leftPage = Math.min(3, Math.max(1, +localStorage.getItem('left-module') || 1));
 function syncPages() {
@@ -241,6 +247,8 @@ function syncPages() {
   const key = `${page}|${visible}|${avail}`;
   if (state.pagesKey === key) return;
   state.pagesKey = key;
+  // 接了 OBD：左側模塊底部預留看板的空間（模塊內容縮在看板上方）
+  if (document.body.classList.contains('obd-res') !== avail) { document.body.classList.toggle('obd-res', avail); requestAnimationFrame(() => { clu.layout(); pages.layout(); }); }
   pages.show(page, visible);
   clu.setDots(page, avail && visible);
 }
@@ -1628,7 +1636,9 @@ function renderMain() {
   } else if (rec?.laneNav) {
     led = { tag: ['導航'], lines: [L(rec.text, 'green')] };
   } else if (cb) {
-    led = { tag: [cb.d < 0.15 ? '看板' : `前方`, cb.d < 0.15 ? '' : fmtAhead(cb.d), cb.d < 0.15 ? '' : '看板'].filter(Boolean), lines: cb.c.lines.slice(0, 3).map((t) => L(t, cmsColor(t))) };
+    // 距離不明（例如不在國道上、看板沒有里程）就只寫「看板」，不會出現「前方 NaN 公尺」
+    const near = !Number.isFinite(cb.d) || cb.d < 0.15;
+    led = { tag: [near ? '看板' : `前方`, near ? '' : fmtAhead(cb.d), near ? '' : '看板'].filter(Boolean), lines: cb.c.lines.slice(0, 3).map((t) => L(t, cmsColor(t))) };
   } else if (adv?.inZone || adv?.zone) {
     const zz = adv.inZone || adv.zone;
     led = adv.inZone
@@ -1664,6 +1674,9 @@ function renderMain() {
     setHtml($('#lbText'), led.lines.map((l) => `<div class="${l.c}">${esc(l.t)}</div>`).join(''));
     lb.hidden = false;
     $('#rec').hidden = true;
+    // 記下看板高度：左側模塊底部永遠預留這麼高的空間，看板突然出現時不會蓋到模塊內容
+    const h = lb.offsetHeight + 6;
+    if (h > 20 && h > (state.ledRes || 0)) { state.ledRes = h; document.documentElement.style.setProperty('--ledres', `${h}px`); state.clu?.layout(); state.pages?.layout(); }
   } else lb.hidden = true;
 }
 

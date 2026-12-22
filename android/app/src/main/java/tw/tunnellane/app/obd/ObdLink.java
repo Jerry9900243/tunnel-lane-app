@@ -34,14 +34,25 @@ public final class ObdLink {
     public static void saveAddress(Context c, String addr) { c.getApplicationContext().getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putString("addr", addr).apply(); }
     public static String address(Context c) { return c.getApplicationContext().getSharedPreferences(PREF, Context.MODE_PRIVATE).getString("addr", null); }
 
+    private static Context appCtx;
+    private static boolean wanted;      // 車機畫面開著＝要讀
+
+    /** 車機畫面開啟時呼叫 */
     public static synchronized void start(Context c) {
+        appCtx = c.getApplicationContext();
+        wanted = true;
         if (cur != null) return;
         String a = address(c);
         if (a == null) return;           // 還沒在手機設定選過接收器
         cur = new ObdLink(a);
         cur.t.start();
     }
-    public static synchronized void stop() {
+    /** 車機畫面關閉時呼叫 */
+    public static synchronized void stop() { wanted = false; halt(); }
+    /** 手機上跑 OBD 測試時先讓出接收器（測試完呼叫 resume 接回來） */
+    public static synchronized void pause() { halt(); }
+    public static synchronized void resume() { if (wanted && appCtx != null) start(appCtx); }
+    private static void halt() {
         if (cur == null) return;
         cur.stopped = true;
         cur.close();

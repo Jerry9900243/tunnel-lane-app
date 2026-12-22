@@ -528,3 +528,8 @@ body.nav-on:not(.compact) .alert, body.nav-on:not(.compact) .gps-weak { top:calc
 .clu-gear sub { font-size:14px; vertical-align:0; margin-left:1px; }
 /* 換模塊滑動時，超出左側區塊的部分裁掉（不蓋到標題列、下排按鈕） */
 #viewMain { overflow:hidden; }
+
+/* 接了 OBD：左側模塊（儀表、模塊二、三）底部預留電子看板的高度 */
+body.obd-res #viewMain .clu, body.obd-res #viewMain .obdp { bottom: var(--ledres, 64px); }
+/* OBD 斷線中：OBD 的數值變暗 */
+body.obd-stale .clu-cool, body.obd-stale .clu-volt, body.obd-stale .clu-odo, body.obd-stale .clu-fuel, body.obd-stale .obdp-box { opacity:.35; transition: opacity .4s; }

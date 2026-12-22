@@ -117,7 +117,8 @@ export class Cluster {
 
   // 等比縮放：391×242 放進左側區塊，置中（稍微偏上）
   layout() {
-    const W = this.host.clientWidth, H = this.host.clientHeight;
+    // 用儀表自己的大小（底部可能預留了看板空間）
+    const W = this.el.clientWidth || this.host.clientWidth, H = this.el.clientHeight || this.host.clientHeight;
     if (!W || !H) return;
     const s = Math.min(W / W0, (H * 0.92) / H0);
     const ox = (W - W0 * s) / 2, oy = Math.max(0, (H - H0 * s) / 2 - H * 0.03);

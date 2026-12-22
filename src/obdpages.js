@@ -70,7 +70,7 @@ export class ObdPages {
   }
 
   layout() {
-    const W = this.host.clientWidth, H = this.host.clientHeight;
+    const W = this.el.clientWidth || this.host.clientWidth, H = this.el.clientHeight || this.host.clientHeight;
     if (!W || !H) return;
     const s = Math.min(W / W0, H / H0);
     const ox = (W - W0 * s) / 2, oy = (H - H0 * s) / 2;
