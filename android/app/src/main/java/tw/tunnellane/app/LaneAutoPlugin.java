@@ -241,54 +241,6 @@ public class LaneAutoPlugin extends Plugin {
         }, "obd-brake").start();
     }
 
-    /** 盲點・廣播訊號測試（約 30 秒；收得到盲點就再記錄 5 分鐘） */
-    @PluginMethod
-    public void obdBroadcast(PluginCall call) {
-        String addr = call.getString("address", "");
-        if (!addr.equals("usb") && !btOk()) { call.reject("需要「附近的裝置」權限"); return; }
-        if (addr.isEmpty()) { call.reject("沒有選接收器"); return; }
-        tw.tunnellane.app.obd.ObdLink.pause();
-        new Thread(() -> {
-            tw.tunnellane.app.obd.ObdTester bt = new tw.tunnellane.app.obd.ObdTester(getContext(), line -> { JSObject ev = new JSObject(); ev.put("line", line); notifyListeners("obdLine", ev); });
-            tw.tunnellane.app.car.CarDiag.log(getContext(), "OBD 測試開始：盲點訊號");
-            bt.runBroadcast(addr);
-            tw.tunnellane.app.car.CarDiag.log(getContext(), "OBD 測試結束：盲點訊號");
-            if (bt.blisFound != null) tw.tunnellane.app.obd.ObdLink.saveBlis(getContext(), addr, bt.blisFound);
-            tw.tunnellane.app.obd.ObdLink.resume();
-            call.resolve();
-        }, "obd-broadcast").start();
-    }
-
-    /** 接收器切換測試（停車 P 檔，約 1 分鐘） */
-    @PluginMethod
-    public void obdSwitch(PluginCall call) {
-        String addr = call.getString("address", "");
-        if (!addr.equals("usb") && !btOk()) { call.reject("需要「附近的裝置」權限"); return; }
-        if (addr.isEmpty()) { call.reject("沒有選接收器"); return; }
-        tw.tunnellane.app.obd.ObdLink.pause();
-        new Thread(() -> {
-            tw.tunnellane.app.car.CarDiag.log(getContext(), "OBD 測試開始：接收器切換");
-            new tw.tunnellane.app.obd.ObdTester(getContext(), line -> { JSObject ev = new JSObject(); ev.put("line", line); notifyListeners("obdLine", ev); }).runSwitch(addr);
-            tw.tunnellane.app.car.CarDiag.log(getContext(), "OBD 測試結束：接收器切換");
-            tw.tunnellane.app.obd.ObdLink.resume();
-            call.resolve();
-        }, "obd-switch").start();
-    }
-
-    /** 檔位對照測試（45 秒） */
-    @PluginMethod
-    public void obdGear(PluginCall call) {
-        String addr = call.getString("address", "");
-        if (!addr.equals("usb") && !btOk()) { call.reject("需要「附近的裝置」權限"); return; }
-        if (addr.isEmpty()) { call.reject("沒有選接收器"); return; }
-        tw.tunnellane.app.obd.ObdLink.pause();
-        new Thread(() -> {
-            new tw.tunnellane.app.obd.ObdTester(getContext(), line -> { JSObject ev = new JSObject(); ev.put("line", line); notifyListeners("obdLine", ev); }).runGear(addr);
-            tw.tunnellane.app.obd.ObdLink.resume();
-            call.resolve();
-        }, "obd-gear").start();
-    }
-
     /** 跑一次 OBD 測試：每一行結果用 obdLine 事件即時送出，跑完回傳全部文字 */
     @PluginMethod
     public void obdTest(PluginCall call) {

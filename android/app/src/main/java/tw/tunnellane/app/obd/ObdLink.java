@@ -28,10 +28,6 @@ public final class ObdLink {
     public static void saveAddress(Context c, String addr) { if (!ObdPort.USB.equals(addr)) c.getApplicationContext().getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putString("addr", addr).apply(); }
     public static String address(Context c) { return c.getApplicationContext().getSharedPreferences(PREF, Context.MODE_PRIVATE).getString("addr", null); }
 
-    /** 「盲點訊號」測試確認 OBD 孔收得到盲點才會打開；沒測過或收不到就不花時間去聽 */
-    public static void saveBlis(Context c, String addr, boolean on) { c.getApplicationContext().getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putBoolean("blis:" + addr, on).apply(); }
-    private static boolean blisOn(Context c, String addr) { return c.getSharedPreferences(PREF, Context.MODE_PRIVATE).getBoolean("blis:" + addr, false); }
-
     /** 這顆接收器能不能問引擎以外的電腦（照接收器分開記，換一顆會重新試） */
     public static void saveModules(Context c, String addr, boolean ok) { c.getApplicationContext().getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putBoolean("modules:" + addr, ok).apply(); }
 
@@ -78,7 +74,7 @@ public final class ObdLink {
                 connect();
                 if (!init()) throw new IOException("讀不到車子（引擎沒發動？）");
                 status("ok");
-                diag("OBD 開始讀取（" + (blisOn(appCtx, port.id) ? "引擎＋盲點" : "只問引擎") + "）");
+                diag("OBD 開始讀取（只問引擎）");
                 fails = 0;
                 poll();
             } catch (Exception e) {
@@ -100,13 +96,10 @@ public final class ObdLink {
         int bad = 0;
         modules = new FordModules(this::cmd, l -> { });       // 可能換了接收器：切換方式重新找
         bcmFails = appCtx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getBoolean("modules:" + port.id, false) ? 0 : 3;   // 預設不問：背景只問引擎電腦；手動測試確認這顆接收器真的能切換，才問車身電腦
-        final boolean blis = blisOn(appCtx, port.id);
         while (!stopped) {
             // 連續 5 輪轉速都讀不到（接收器的 CAN 卡住）→ 拋出去重新連線、重置
             if (!read("010C")) { if (++bad >= 5) throw new IOException("車子沒有回應（接收器可能卡住）"); } else bad = 0;
-            if (blis) readBlis();
             read("221E12"); read("010B");
-            if (blis) readBlis();
             read(slow[i++ % slow.length]);
             long now = SystemClock.elapsedRealtime();
             if (now - lastVerySlow > 30_000) { read("22DD01"); read("22054B"); lastVerySlow = now; }
@@ -115,19 +108,6 @@ public final class ObdLink {
             data.put("t", System.currentTimeMillis());
             LaneEngine.obd(data.toString());
         }
-    }
-
-    // 盲點：兩側各聽一次就馬上送給畫面（不等整輪讀完）；沒聽到就不送，畫面 4 秒沒更新會自己變灰
-    private final CanBroadcast bus = new CanBroadcast(this::cmd);
-    private void readBlis() throws IOException {
-        int[] l, r;
-        try { bus.begin(); l = bus.read("3A6"); r = bus.read("3A7"); } finally { bus.end(); }
-        sendBlis(l, r);
-    }
-    /** 送左右盲點狀態給車機畫面：0 沒車、1 燈亮、2 燈閃、3 故障、4 被遮住；null＝這次沒聽到 */
-    static void sendBlis(int[] l, int[] r) {
-        if (l == null && r == null) return;
-        LaneEngine.obd("{\"blis\":{" + (l == null ? "" : "\"l\":" + CanBroadcast.bits(l, 23, 3)) + (l != null && r != null ? "," : "") + (r == null ? "" : "\"r\":" + CanBroadcast.bits(r, 23, 3)) + "}}");
     }
 
     private int bcmFails;

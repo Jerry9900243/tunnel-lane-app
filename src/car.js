@@ -331,17 +331,14 @@ const carSpeedFresh = () => state.carSpd && performance.now() - state.carSpd.t <
 // 停車時車子不一定持續送車速：1 分鐘內收過就算「車子有連著」（地下室沒 GPS 時儀表照樣顯示，不會一下有一下沒有）
 const carSpeedSeen = () => state.carSpd && performance.now() - state.carSpd.t < 60_000;
 
-// ── 加速度（煞車力道用）：車上的加速度計優先，沒有就用手機的 ──
+// ── 加速度（煞車力道用）：用手機的感測器（這台車沒有提供）──
 // 取「水平方向」的加速度大小（去掉重力），再平滑；只在減速時當成煞車力道
 const motion = { m: 0, at: 0, src: '', g: null };
 function noteAccel(h, src) {
   const now = performance.now();
-  // 車上的資料進來後，手機的就不用了
-  if (src === 'phone' && motion.src === 'car' && now - motion.at < 1500) return;
   motion.m += (h - motion.m) * 0.35;
   motion.at = now; motion.src = src;
 }
-window.__carAccel = (x, y, z) => { void z; noteAccel(Math.hypot(x, y), 'car'); };
 window.addEventListener('devicemotion', (e) => {
   const ig = e.accelerationIncludingGravity;
   if (!ig || ig.x == null) return;
@@ -356,13 +353,12 @@ window.addEventListener('devicemotion', (e) => {
 });
 const motionFresh = () => performance.now() - motion.at < 1000;
 
-// ── 轉彎角速度（隧道推算用）：車上的陀螺儀優先，沒有就用手機的；只取繞「垂直軸」的轉動（度／秒）──
+// ── 轉彎角速度（隧道推算用）：用手機的陀螺儀，只取繞「垂直軸」的轉動（度／秒）──
 const yaw = { r: 0, at: 0, src: '' };
-window.__carGyro = (x, y, z) => { void x; void y; yaw.r = (z * 180) / Math.PI; yaw.at = performance.now(); yaw.src = 'car'; };
 window.addEventListener('deviceorientation', () => {}); // 讓部分瀏覽器開始送感測器資料
 window.addEventListener('devicemotion', (e) => {
   const rr = e.rotationRate;
-  if (!rr || rr.alpha == null || (yaw.src === 'car' && performance.now() - yaw.at < 1500)) return;
+  if (!rr || rr.alpha == null) return;
   const g = motion.g;
   if (!g) return;
   // 手機的角速度（度／秒，alpha=z、beta=x、gamma=y）投影到重力方向＝車子左右轉
@@ -465,7 +461,6 @@ function applyLocation(loc) {
   const cityDefault = off == null && osm == null && !state.match && !limits.nearMajor(loc) ? CITY_DEFAULT_LIMIT : null;
   state.limit = off?.limit ?? osm ?? cityDefault;
   state.limitSrc = off ? `官方・${off.name}` : osm != null ? '開放街圖' : cityDefault != null ? '市區預設' : null;
-  logLane();
   // 行車紀錄（車機畫面／車載模式才記，背景語音不重複記）
   if (MODE === 'car') {
     state.trip ||= new TripRecorder();
@@ -540,23 +535,6 @@ function officialLimit(loc) {
   if (!m || !m.dirKnown || !tr?.sections?.length || m.road.kind !== 'freeway') return null;
   const km = estimateKm(m.road.dirs[m.dir], loc) ?? m.point.km;
   return sectionLimit(tr.sections, m.road.name, m.dir, km);
-}
-
-// 車道／限速紀錄：每經過一個偵測點記一筆（手機 App ⚙ 設定可以複製給開發者核對車道數）
-function logLane() {
-  const m = state.match;
-  if (!m || m.point.vdId === state.lastLogVd) return;
-  state.lastLogVd = m.point.vdId;
-  try {
-    const log = JSON.parse(localStorage.getItem('lane-log') || '[]');
-    const p = m.point;
-    log.push({
-      t: new Date().toLocaleString('zh-TW', { hour12: false }), road: m.road.name, dir: m.dir, km: p.km, vd: p.vdId,
-      lanes: p.laneTotal, ids: p.lanes.map((l) => l.laneId).join(','), sh: p.shoulder ? Math.round(p.shoulder.speed) : null,
-      info: p.info || '', cms: state.cmsShown ? state.cmsShown.split('|').slice(1).join('／') : '', lim: state.limit ?? null, src: state.limitSrc || '', layer: state.levelInfo ? `${state.levelInfo.layer}${state.levelInfo.ambiguous ? '(重疊)' : ''}` : '',
-    });
-    localStorage.setItem('lane-log', JSON.stringify(log.slice(-500)));
-  } catch { /* ignore */ }
 }
 
 function evaluate() {

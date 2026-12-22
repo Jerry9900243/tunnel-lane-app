@@ -156,41 +156,6 @@ public final class ObdTester {
         in = port.in; os = port.out;
     }
 
-    /** 檔位對照測試：每 0.4 秒讀一次福特檔位、車速、轉速，數值有變就記一行（約 45 秒，期間請依序換 P→R→N→D） */
-    @SuppressLint("MissingPermission")
-    public void runGear(String address) {
-        try {
-            addr = address;
-            out.accept("連線中…");
-            connect();
-            cmd("ATZ", 4000); SystemClock.sleep(1500);
-            cmd("ATE0", 1500); cmd("ATL0", 1500); cmd("ATS0", 1500); cmd("ATH0", 1500); cmd("ATSP6", 1500);
-            if (!ok(cmd("0100", 6000), "4100")) { out.accept("❌ 讀不到車子"); return; }
-            out.accept("✅ 開始記錄（45 秒）：踩住煞車，每一檔停 3 秒：P → R → N → D → N → P");
-            String last = "";
-            long end = SystemClock.elapsedRealtime() + 45_000, t0 = SystemClock.elapsedRealtime();
-            while (SystemClock.elapsedRealtime() < end) {
-                cmd("ATSH7E0", 1500);
-                String g = payload(cmd("221E12", 2000), "621E12");
-                String g2 = payload(cmd("221E1F", 2000), "621E1F");
-                cmd("ATSH7DF", 1500);
-                String v = payload(cmd("010D", 2000), "410D"), r = payload(cmd("010C", 2000), "410C");
-                String now = "檔位=" + g + " 候選=" + g2;
-                if (!now.equals(last)) {
-                    out.accept(String.format(Locale.US, "%4.1f 秒｜%s｜車速 %s｜轉速 %s", (SystemClock.elapsedRealtime() - t0) / 1000f, now,
-                        v == null ? "?" : String.valueOf(b(v, 0)), r == null ? "?" : String.valueOf((b(r, 0) * 256 + b(r, 1)) / 4)));
-                    last = now;
-                }
-                SystemClock.sleep(250);
-            }
-            out.accept("✅ 記錄完成");
-        } catch (Exception e) {
-            out.accept("❌ 錯誤：" + e.getMessage());
-        } finally {
-            if (port != null) port.close();
-        }
-    }
-
     /**
      * 胎壓・電瓶・煞車測試：直接讀公開資料庫（OBDb）裡福特同平台車款實測過的代碼，不盲掃。
      * 每一筆都核對是哪台電腦回的（見 FordModules）。只送讀取指令。
@@ -261,63 +226,8 @@ public final class ObdTester {
         }
     }
 
-    /** 盲點・廣播訊號測試：先看哪些廣播收得到，收得到盲點就連續記錄 5 分鐘的變化（開車前按下、停好車再看結果） */
     /** 接收器能不能切換到車身電腦：true／false；null＝沒測出來 */
     public Boolean modulesOk;
-    /** 測試結果：true＝收得到盲點、false＝車子有回應但收不到、null＝沒測成 */
-    public Boolean blisFound;
-    @SuppressLint("MissingPermission")
-    public void runBroadcast(String address) {
-        CanBroadcast cb = null;
-        try {
-            addr = address;
-            out.accept("連線中…");
-            connect();
-            cmd("ATZ", 4000); SystemClock.sleep(1500);
-            cmd("ATE0", 1500); cmd("ATL0", 1500); cmd("ATS0", 1500); cmd("ATH0", 1500); cmd("ATSP6", 1500);
-            if (!ok(cmd("0100", 6000), "4100")) { out.accept("❌ 讀不到車子（引擎要發動；拔插接收器再試）"); return; }
-            if (moving()) return;
-            // 先確認接收器真的會「只聽指定編號」：設成只聽 3A6 後，引擎電腦（7E8）的回應應該要被擋掉
-            cmd("ATCRA3A6", 1500);
-            boolean fake = ok(cmd("0100", 3000), "4100");
-            cmd("ATCRA7E8", 1500);
-            if (fake) { out.accept("❌ 這顆接收器不會過濾訊息（回 OK 但沒作用），無法用它判斷車子有沒有送盲點訊號"); return; }
-            cb = new CanBroadcast(this::cmd);
-            cb.begin();
-            out.accept("── OBD 孔收得到哪些廣播 ──");
-            List<String> live = new ArrayList<>();
-            for (String[] m : CanBroadcast.MSGS) {
-                int[] d = cb.read(m[0]);
-                if (d == null) d = cb.read(m[0]);           // 有的一秒才送一次，再聽一次
-                if (d != null) live.add(m[0]);
-                out.accept(m[1] + "（" + m[0] + "）：" + (d == null ? "收不到（" + cb.lastRaw + "）" : "✅ " + CanBroadcast.describe(m[0], d) + "　[" + cb.lastRaw + "]"));
-            }
-            blisFound = live.contains("3A6") || live.contains("3A7");
-            if (live.isEmpty()) { out.accept("❌ 都收不到：車上的閘道沒有把廣播送到 OBD 孔（或接收器不支援這種收法）"); return; }
-            if (!live.contains("3A6") && !live.contains("3A7")) { out.accept("❌ 有收到其他廣播，但沒有盲點的"); return; }
-            out.accept("✅ 收得到盲點！車機畫面兩側的紅光已啟用，之後自動顯示");
-            out.accept("🚗 開始記錄盲點 5 分鐘，只記有變化的。可以上路了，開車時不要看手機，停好車再複製結果");
-            live.retainAll(java.util.Arrays.asList("3A6", "3A7", "083"));
-            java.util.Map<String, String> last = new java.util.HashMap<>();
-            long t0 = SystemClock.elapsedRealtime();
-            int n = 0;
-            while (SystemClock.elapsedRealtime() - t0 < 300_000) for (String id : live) {
-                int[] d = cb.read(id); n++;
-                if (d == null) continue;
-                if (id.equals("3A6")) ObdLink.sendBlis(d, null); else if (id.equals("3A7")) ObdLink.sendBlis(null, d);   // 車機畫面同步亮
-                String v = CanBroadcast.describe(id, d);
-                if (v.equals(last.put(id, v))) continue;
-                out.accept(String.format(Locale.US, "　%5.1f 秒｜%s：%s", (SystemClock.elapsedRealtime() - t0) / 1000f, id.equals("3A6") ? "左盲點" : id.equals("3A7") ? "右盲點" : "方向燈", v));
-            }
-            out.accept(String.format(Locale.US, "✅ 記錄完成（每秒聽 %.1f 次）", n / 300f));
-        } catch (Exception e) {
-            out.accept("❌ 錯誤：" + e.getMessage());
-        } finally {
-            try { if (cb != null) cb.end(); } catch (Exception ignored) { }
-            if (port != null) port.close();
-        }
-    }
-
     private interface Fmt { String of(FordModules.Reply r); }
     private boolean show(FordModules m, String rax, String did, String name, Fmt f) throws IOException {
         FordModules.Reply r = m.read(did, rax);
@@ -327,33 +237,6 @@ public final class ObdTester {
         else txt = "沒有回應（" + r.raw + "）";
         out.accept(name + "（22" + did + "）：" + txt);
         return r.hex != null;
-    }
-
-    /** 接收器切換測試：換幾種指令順序，看能不能真的問到車身電腦（停車 P 檔，約 1 分鐘） */
-    public void runSwitch(String address) {
-        try {
-            addr = address;
-            out.accept("連線中…");
-            connect();
-            cmd("ATZ", 4000); SystemClock.sleep(1500);
-            for (String c : new String[]{ "ATE0", "ATL0", "ATS0", "ATH0", "ATSP6" }) cmd(c, 1500);
-            if (!ok(cmd("0100", 6000), "4100")) { out.accept("❌ 讀不到車子（引擎要發動；拔插接收器再試）"); return; }
-            if (moving()) return;
-            cmd("ATSH7E0", 1500);
-            String g = payload(cmd("221E12", 2000), "621E12");
-            if (g == null || b(g, 0) != 0x46) { out.accept("❌ 要打在 P 檔才能做這項測試"); return; }
-            out.accept("接收器：" + clean(cmd("ATI", 2000)) + "／" + clean(cmd("AT@1", 2000)));
-            SwitchProbe p = new SwitchProbe((c, t) -> { String r = cmd(c, t); if (c.equals("ATZ")) SystemClock.sleep(1000); return r; }, out);
-            int i = p.run();
-            out.accept(i >= 0 ? "✅ 這顆接收器可以切換！把結果貼給開發者，就能加進車機"
-                : p.engineAnswered ? "❌ 換了順序還是只有引擎電腦回答：這顆接收器確定不會切換"
-                : "❌ 沒有問到車身電腦");
-        } catch (Exception e) {
-            out.accept("❌ 錯誤：" + e.getMessage());
-        } finally {
-            try { if (port != null) cmd0("ATZ", 3000); } catch (Exception ignored) { }   // 還原接收器設定
-            if (port != null) port.close();
-        }
     }
 
     /** 會問引擎以外的電腦、或改變收發方式的測試，只准停著做 */

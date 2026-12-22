@@ -592,7 +592,7 @@ function initNavPlaces() {
 }
 
 // 車道數／限速行車紀錄（車機畫面或背景語音記錄，存在同一個 App 的 localStorage）
-const CAR_INFO_NAMES = { speed: '車速', model: '車型', compass: '指南針', car_gps: '車子的 GPS', accel: '車上加速度計', gyro: '車上陀螺儀', dark: '日夜模式', api: '車機版本', error: '錯誤' };
+const CAR_INFO_NAMES = { speed: '車速', model: '車型', car_gps: '車子的 GPS', dark: '日夜模式', api: '車機版本', error: '錯誤' };
 // 📹 行車記錄器探測（結果用 camLine 事件即時送出）
 function initCam() {
   const sec = $('#camSec');
@@ -653,33 +653,12 @@ async function initObd() {
     try { await LaneAuto.obdTest({ address: sel.value }); } catch (e) { lines.push(`❌ ${e.message || e}`); outEl.textContent = lines.join('\n'); }
     b.disabled = false; b.textContent = '開始測試';
   });
-  $('#obdGear').addEventListener('click', async () => {
-    if (!sel.value) { outEl.textContent = '請先選接收器'; return; }
-    lines = []; outEl.textContent = '開始…';
-    const b = $('#obdGear'); b.disabled = true; b.textContent = '記錄中…';
-    try { await LaneAuto.obdGear({ address: sel.value }); } catch (e) { lines.push(`❌ ${e.message || e}`); outEl.textContent = lines.join('\n'); }
-    b.disabled = false; b.textContent = '檔位對照測試';
-  });
   $('#obdBrake').addEventListener('click', async () => {
     if (!sel.value) { outEl.textContent = '請先選接收器'; return; }
     lines = []; outEl.textContent = '開始…（引擎發動、停在安全的地方、打 P 檔）';
     const b = $('#obdBrake'); b.disabled = true; b.textContent = '測試中…';
     try { await LaneAuto.obdBrake({ address: sel.value }); } catch (e) { lines.push(`❌ ${e.message || e}`); outEl.textContent = lines.join('\n'); }
     b.disabled = false; b.textContent = '胎壓・電瓶・煞車';
-  });
-  $('#obdBlis').addEventListener('click', async () => {
-    if (!sel.value) { outEl.textContent = '請先選接收器'; return; }
-    lines = []; outEl.textContent = '開始…（引擎要發動）';
-    const b = $('#obdBlis'); b.disabled = true; b.textContent = '測試中…';
-    try { await LaneAuto.obdBroadcast({ address: sel.value }); } catch (e) { lines.push(`❌ ${e.message || e}`); outEl.textContent = lines.join('\n'); }
-    b.disabled = false; b.textContent = '盲點訊號';
-  });
-  $('#obdSwitch').addEventListener('click', async () => {
-    if (!sel.value) { outEl.textContent = '請先選接收器'; return; }
-    lines = []; outEl.textContent = '開始…（引擎發動、停車打 P 檔）';
-    const b = $('#obdSwitch'); b.disabled = true; b.textContent = '測試中…';
-    try { await LaneAuto.obdSwitch({ address: sel.value }); } catch (e) { lines.push(`❌ ${e.message || e}`); outEl.textContent = lines.join('\n'); }
-    b.disabled = false; b.textContent = '切換測試';
   });
   $('#obdCopy').addEventListener('click', async () => {
     try { await navigator.clipboard.writeText(`OBD 測試結果（版本 ${__BUILD__}）\n${outEl.textContent}`); $('#obdCopy').textContent = '✅ 已複製'; } catch { $('#obdCopy').textContent = '❌ 無法複製'; }
@@ -709,7 +688,7 @@ function renderCarSpeedTest() {
   if (box) {
     try {
       const r = JSON.parse(localStorage.getItem('car-info-test') || 'null');
-      box.innerHTML = r ? `<div class="sub">🚗 車輛資訊測試（${esc(r.at)}）</div>` + Object.entries(r.items).map(([k, v]) => { v = String(v).replace(/(\S+)\s+\1(?=\s|$)/, '$1'); return `<div class="ci-row"><span>${esc(CAR_INFO_NAMES[k] || k)}</span><span class="${v.startsWith('✓') ? 'ok' : 'no'}">${esc(v)}</span></div>`; }).join('')
+      box.innerHTML = r ? `<div class="sub">🚗 車輛資訊測試（${esc(r.at)}）</div>` + Object.entries(r.items).filter(([k]) => k in CAR_INFO_NAMES).map(([k, v]) => { v = String(v).replace(/(\S+)\s+\1(?=\s|$)/, '$1'); return `<div class="ci-row"><span>${esc(CAR_INFO_NAMES[k] || k)}</span><span class="${v.startsWith('✓') ? 'ok' : 'no'}">${esc(v)}</span></div>`; }).join('')
         : '<div class="sub">🚗 車輛資訊測試：尚未測試（連上 Android Auto 開啟車機畫面，約 15 秒後自動完成）</div>';
     } catch { /* ignore */ }
   }
@@ -742,7 +721,7 @@ function renderTrips() {
 }
 
 // ── 備份與還原：存成 JSON 檔，用手機的分享選單存到雲端（Google 雲端硬碟／iCloud／LINE…）──
-const BACKUP_KEYS = ['nav-places', 'nav-recent', 'trips', 'layer-habit', 'lane-log', 'drive-settings', 'car-voice', 'car-view', 'car-north', 'car-sharp'];
+const BACKUP_KEYS = ['nav-places', 'nav-recent', 'trips', 'layer-habit', 'drive-settings', 'car-voice', 'car-view', 'car-north', 'car-sharp'];
 async function backupSave() {
   const data = { app: 'Time Master', v: 1, at: new Date().toISOString(), items: {} };
   for (const k of BACKUP_KEYS) { const v = localStorage.getItem(k); if (v != null) data.items[k] = v; }
@@ -782,7 +761,7 @@ function backupLoad(text) {
   renderTrips();
 }
 
-function initLaneLog() {
+function initRecords() {
   $('#bkSave').addEventListener('click', backupSave);
   $('#bkLoad').addEventListener('click', () => {
     // Android App 內有些手機選不到檔案：也接受直接貼上備份內容
@@ -798,19 +777,6 @@ function initLaneLog() {
   $('#tripClear').addEventListener('click', () => { if (confirm('確定清除所有行車紀錄？')) { clearTrips(); renderTrips(); } });
   renderCarSpeedTest();
   $('#settingsBtn').addEventListener('click', renderCarSpeedTest);
-  const read = () => { try { return JSON.parse(localStorage.getItem('lane-log') || '[]'); } catch { return []; } };
-  const status = () => { const n = read().length; $('#laneLogStatus').textContent = n ? `目前有 ${n} 筆紀錄（${read()[0].t} 起）` : '目前沒有紀錄（開車經過國道偵測器時會自動記錄）'; };
-  status();
-  $('#settingsBtn').addEventListener('click', status);
-  $('#laneLogCopy').addEventListener('click', async () => {
-    const log = read();
-    const short = (r) => r.replace('國道', '國').replace('號', '');
-    const text = `車道數／限速行車紀錄（${log.length} 筆）\n` + log.map((e) => `${e.t}｜${short(e.road)} ${e.dir === 'S' ? '南下/東向' : '北上/西向'} ${Number(e.km).toFixed(1)}K｜車道 ${e.lanes}（編號 ${e.ids}）${e.sh != null ? `｜路肩開放 ${e.sh}` : ''}｜限速 ${e.lim ?? '無'}${e.src ? `（${e.src}）` : ''}${e.layer ? `｜層 ${e.layer}` : ''}｜${e.vd}｜${e.info}${e.cms ? `｜看板：${e.cms}` : ''}`).join('\n');
-    try { await navigator.clipboard.writeText(text); $('#laneLogCopy').textContent = '✅ 已複製'; }
-    catch { $('#laneLogCopy').textContent = '❌ 無法複製'; }
-    setTimeout(() => { $('#laneLogCopy').textContent = '複製紀錄'; }, 2000);
-  });
-  $('#laneLogClear').addEventListener('click', () => { localStorage.removeItem('lane-log'); status(); });
 }
 
 // ── 車載模式（iPhone／網頁版）──
@@ -879,7 +845,7 @@ function initSettings() {
   $('#carModeBtn').addEventListener('click', openCarMode);
   initAuto();
   initIncidents();
-  initLaneLog();
+  initRecords();
   initCarDiag();
   initObd();
   initCam();
