@@ -190,6 +190,16 @@ public class LaneAutoPlugin extends Plugin {
         call.resolve(r);
     }
 
+    /** 行車記錄器探測：連記錄器 Wi-Fi（只在本機用），試常見的畫面傳輸方式 */
+    @PluginMethod
+    public void dashcamProbe(PluginCall call) {
+        String ssid = call.getString("ssid", "");
+        new Thread(() -> {
+            new tw.tunnellane.app.cam.DashcamProbe(getContext(), line -> { JSObject ev = new JSObject(); ev.put("line", line); notifyListeners("camLine", ev); }).run(ssid);
+            call.resolve();
+        }, "dashcam-probe").start();
+    }
+
     /** 煞車試讀（約 3～4 分鐘，中間會請使用者踩／放煞車） */
     @PluginMethod
     public void obdBrake(PluginCall call) {
