@@ -56,18 +56,11 @@ public final class ObdTester {
             init();
             out.accept("電瓶電壓（接收器量）：" + clean(cmd("ATRV", 2000)));
             // 2008 年後的車幾乎都是 CAN（11 位元 500k＝代號 6）：直接指定，不讓接收器自己試（便宜晶片自動搜尋時容易當掉斷線）
-            // 先直接用 CAN 11 位元 500k（福特都是這個；這顆接收器自動搜尋會失敗），不行再自動搜尋、再逐一試
+            // 先直接用 CAN 11 位元 500k（福特都是這個；這顆接收器自動搜尋會失敗）
             cmd("ATSP6", 1500);
             String first = cmd("0100", 6000);
             out.accept("第一次讀車子（CAN 11位元 500k）：" + clean(first));
-            if (!ok(first, "4100")) { cmd("ATSP0", 1500); first = cmd("0100", 15000); out.accept("自動搜尋：" + clean(first)); }
-            String[][] protos = { { "6", "CAN 11位元 500k" }, { "8", "CAN 11位元 250k" }, { "7", "CAN 29位元 500k" }, { "9", "CAN 29位元 250k" } };
-            for (String[] pr : protos) {
-                if (ok(first, "4100")) break;
-                cmd("ATSP" + pr[0], 1500);
-                first = cmd("0100", 6000);
-                out.accept("試 " + pr[1] + "：" + clean(first));
-            }
+            // 不自動搜尋、不試其他速率：用錯的速率對車上的匯流排送訊號，會造成錯誤訊框，可能干擾其他電腦
             if (!ok(first, "4100")) {
                 out.accept("試著救回接收器（關閉通訊協定＋暖開機）…");
                 cmd("ATPC", 1500); cmd("ATWS", 3000); SystemClock.sleep(1000);
@@ -85,7 +78,6 @@ public final class ObdTester {
                 if (!ok(first, "4100")) { cmd("ATSTFF", 1500); String r = cmd("0100", 8000); out.accept("等待時間拉到最長（ATSTFF）：" + clean(r)); if (ok(r, "4100")) first = r; }
                 if (!ok(first, "4100")) { cmd("ATSH7E0", 1500); String r = cmd("0100", 5000); out.accept("直接問引擎電腦（7E0）：" + clean(r)); if (ok(r, "4100")) first = r; cmd("ATSH7DF", 1500); }
                 if (!ok(first, "4100")) { cmd("ATCAF0", 1500); String r = cmd("020100", 5000); out.accept("手動格式（ATCAF0）：" + clean(r)); cmd("ATCAF1", 1500); }
-                if (!ok(first, "4100")) { cmd("ATH1", 1500); String r = monitor(2500); cmd("ATH0", 1500); out.accept("監聽匯流排 2.5 秒：" + (r.isEmpty() ? "（完全沒有訊號）" : r.substring(0, Math.min(400, r.length())))); }
                 out.accept("CAN 狀態：" + clean(cmd("ATCS", 2000)));
                 cmd("ATH0", 1500);
                 if (ok(first, "4100")) out.accept("✅ 診斷中找到可用方式，繼續");
@@ -335,22 +327,9 @@ public final class ObdTester {
         return r.hex != null;
     }
 
-    // 監聽 CAN 匯流排上的所有訊號一段時間（看接收器到底有沒有接到車上的匯流排）
-    private String monitor(long ms) throws IOException {
-        while (in.available() > 0) in.read();
-        os.write("ATMA\r".getBytes()); os.flush();
-        StringBuilder sb = new StringBuilder();
-        long end = SystemClock.elapsedRealtime() + ms;
-        while (SystemClock.elapsedRealtime() < end) { if (in.available() > 0) sb.append((char) in.read()); else SystemClock.sleep(5); }
-        os.write("\r".getBytes()); os.flush();              // 任意字元停止監聽
-        long e2 = SystemClock.elapsedRealtime() + 1500;
-        while (SystemClock.elapsedRealtime() < e2) { if (in.available() > 0) { int b = in.read(); if (b == '>') break; sb.append((char) b); } else SystemClock.sleep(5); }
-        return clean(sb.toString());
-    }
-
     private void init() throws IOException {
         cmd("ATE0", 1500); cmd("ATL0", 1500); cmd("ATS0", 1500); cmd("ATH0", 1500); cmd("ATAT1", 1500);
-        cmd("ATSP0", 1500);
+        cmd("ATSP6", 1500);
     }
 
     // 送一個指令；連線斷掉就自動重連（最多 3 次）再送一次
@@ -367,7 +346,7 @@ public final class ObdTester {
         }
     }
     private void init0() throws IOException {
-        for (String c : new String[]{ "ATE0", "ATL0", "ATS0", "ATH0", "ATAT1", "ATSP0" }) cmd0(c, 1500);
+        for (String c : new String[]{ "ATE0", "ATL0", "ATS0", "ATH0", "ATAT1", "ATSP6" }) cmd0(c, 1500);
     }
 
     // 送一個指令，讀到提示字元 '>' 為止（指令之間留一點空檔，便宜接收器送太快會斷線）
