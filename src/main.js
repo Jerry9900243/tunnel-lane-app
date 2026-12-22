@@ -611,7 +611,7 @@ function initCam() {
   $('#camView').addEventListener('click', () => { localStorage.setItem('cam-pass', $('#camPass').value); LaneAuto.dashcamPreview({ pass: $('#camPass').value.trim() }).catch((e) => { outEl.textContent = `❌ ${e.message || e}`; }); });
   $('#camBrake').addEventListener('click', () => LaneAuto.rearTest().then(() => { outEl.textContent = '已送出：車機會顯示後鏡頭 8 秒'; }).catch((e) => { outEl.textContent = `❌ ${e.message || e}`; }));
   $('#camLow').addEventListener('click', () => LaneAuto.rearTest({ low: true }).then(() => { outEl.textContent = '已送出：約 2 秒後顯示後鏡頭，10 秒後「加速」自動收起'; }).catch((e) => { outEl.textContent = `❌ ${e.message || e}`; }));
-  let lowOn = true;
+  let lowOn = false;
   const showLow = (r) => { lowOn = r.low; $('#camLowSw').textContent = `低速自動顯示：${lowOn ? '開' : '關'}`; };
   LaneAuto.rearLow({}).then(showLow).catch(() => {});
   $('#camLowSw').addEventListener('click', () => LaneAuto.rearLow({ low: !lowOn }).then(showLow).catch(() => {}));

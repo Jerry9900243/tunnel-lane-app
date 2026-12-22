@@ -116,6 +116,7 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
         synchronized (OPEN) { list = OPEN.toArray(new LaneCarScreen[0]); }
         String why = "車機畫面沒有開著";
         for (LaneCarScreen sc : list) if (sc.rear != null) {
+            if (lowSpeed && !tw.tunnellane.app.cam.RearCam.lowAuto(sc.getCarContext())) { why = "先把「低速自動顯示」打開"; continue; }
             if (!sc.rear.ready()) { why = "車機還沒連上記錄器：先在車機按一次攝影機按鈕，也要先設定後鏡頭"; continue; }
             why = null; sc.main.post(() -> { if (sc.rear == null) return; if (lowSpeed) sc.simLow(); else sc.rear.pop(8000); }); }
         return why;

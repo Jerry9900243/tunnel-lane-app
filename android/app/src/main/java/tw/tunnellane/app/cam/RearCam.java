@@ -143,7 +143,7 @@ public final class RearCam {
     public void userHide() { hide(); cb.onUserClose(); }
 
     /** 低速自動顯示的開關（手機 ⚙） */
-    public static boolean lowAuto(Context c) { return CamIo.prefs(c).getBoolean("low", true); }
+    public static boolean lowAuto(Context c) { return CamIo.prefs(c).getBoolean("low", false); }
     public static void setLowAuto(Context c, boolean on) { CamIo.prefs(c).edit().putBoolean("low", on).apply(); }
 
     /** 低速狀態：車速判斷每次更新都會呼叫。手動開的不去動它 */
