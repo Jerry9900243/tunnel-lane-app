@@ -78,8 +78,9 @@ const svg = (cls, vb, inner) => `<svg class="${cls}" viewBox="${vb}" aria-hidden
 const ledReserve = () => (document.body.classList.contains('obd-res') ? parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ledres')) || 64 : 0);
 
 export class Cluster {
-  constructor(host) {
+  constructor(host, { big = false } = {}) {
     this.host = host;
+    this.big = big;
     const el = document.createElement('div');
     el.id = 'cluster';
     el.className = 'clu off';
@@ -88,6 +89,7 @@ export class Cluster {
   <div class="clu-line" style="left:0;top:40px;width:96px"></div>
   <div class="clu-line r clu-low" style="right:0;top:132px;width:78px"></div><div class="clu-line r clu-low" style="right:0;top:170px;width:78px"></div>
   <div class="clu-temp clu-f" hidden></div>
+  <div class="clu-mid">
   <div class="clu-fly">${svg('clu-gauge', '0 0 223 223', GAUGE_SVG)}<div class="clu-spd"><span class="clu-spdw"><b class="clu-num">0</b><span class="clu-unit">km/h</span></span></div></div>
   <div class="clu-gear clu-f"><span>P</span></div>
   <div class="clu-lim"><b>–</b></div>
@@ -95,6 +97,7 @@ export class Cluster {
   ${svg('clu-ic clu-f lda', '0 0 28 17', IC_LDA)}
   ${svg('clu-ic clu-f ccs', '0 0 19 16', IC_CCS)}
   ${svg('clu-ic clu-f pedal', '0 0 18 16', IC_PEDAL)}
+  </div>
   <div class="clu-batt clu-f clu-low" hidden>${svg('', '0 0 22 14', IC_BATT)}<span class="clu-pct"></span></div>
   <div class="clu-line r clu-obdl" style="right:0;top:40px;width:96px" hidden></div>
   <div class="clu-cool clu-f" hidden>${svg('', '0 0 15 17', IC_COOL)}<span></span></div>
@@ -108,6 +111,8 @@ export class Cluster {
     host.appendChild(el);
     this.el = el;
     this.box = el.querySelector('.clu-box');
+    this.mid = el.querySelector('.clu-mid');
+    el.classList.toggle('big', big);
     this.fly = el.querySelector('.clu-fly');
     this.lim = el.querySelector('.clu-lim');
     this.num = el.querySelector('.clu-num');
@@ -123,16 +128,31 @@ export class Cluster {
 
   // 等比縮放：391×242 放進左側區塊，置中（稍微偏上）
   layout() {
-    // 用儀表自己的大小（底部可能預留了看板空間）
-    const W = this.el.clientWidth || this.host.clientWidth, H = (this.el.clientHeight || this.host.clientHeight) - ledReserve();
+    // 用儀表自己的大小
+    const W = this.el.clientWidth || this.host.clientWidth, full = this.el.clientHeight || this.host.clientHeight;
+    // 上方幾格（車外溫度、水溫、機油壓力）的位置和大小固定用「扣掉 64px」算，跟以前有看板時一樣
+    const H = full - (this.big ? 64 : ledReserve());
     if (!W || !H) return;
     const s = Math.min(W / W0, (H * 0.92) / H0);
     const ox = (W - W0 * s) / 2, oy = Math.max(0, (H - H0 * s) / 2 - H * 0.03);
-    // 接了 OBD：左下（里程）、右下（電瓶・電壓・油量）往下靠到看板上緣，中間留給儀表
-    const low = document.body.classList.contains('obd-res') ? Math.max(0, (H - oy) / s - 230) : 0;
-    if (this.low !== low) { this.low = low; this.box.style.setProperty('--low', `${low.toFixed(1)}px`); }
-    if (this.s === s && this.ox === ox && this.oy === oy) return;
+    // Android：模塊一沒有電子看板，內容用到最底：左下（里程）、右下（電瓶・電壓・油量）靠到底邊，
+    // 中間整組（圓弧、車速、檔位、速限、圖示）等比放大；放大到檔位快碰到右上的機油壓力為止
+    let low = 0, k = 1, my = 0;
+    if (this.big) {
+      const hb = (full - oy) / s;                 // 可用高度（儀表內部座標）
+      low = Math.max(0, hb - 230);
+      const cy = Math.max(120, hb / 2 + 3);
+      k = Math.max(1, Math.min(1.35, (cy - 70) / 68));
+      my = cy - 120 * k;
+    }
+    const mx = 196 * (1 - k);
+    const key = [s, ox, oy, low, k, my].map((v) => v.toFixed(3)).join('|');
+    if (this.key === key) return;
+    this.key = key;
     this.s = s; this.ox = ox; this.oy = oy;
+    this.k = k; this.mx = mx; this.my = my;
+    this.box.style.setProperty('--low', `${low.toFixed(1)}px`);
+    this.mid.style.transform = k === 1 && !my ? '' : `translate(${mx.toFixed(1)}px, ${my.toFixed(1)}px) scale(${k.toFixed(4)})`;
     this.box.style.transform = `translate(${ox.toFixed(1)}px, ${oy.toFixed(1)}px) scale(${s.toFixed(4)})`;
   }
 
@@ -213,8 +233,9 @@ export class Cluster {
   // ── 顯示／切換 ──
   // 目標（車道畫面右上角雙圓）位置換算成儀表內部座標的 transform
   flyTf(cx, cy, size, ex, ey, esz) {
-    const s = this.s;
-    const tx = (cx - this.ox) / s - ex, ty = (cy - this.oy) / s - ey;
+    // 中間整組自己也有縮放（.clu-mid），一起算進去
+    const s = this.s * this.k, ox = this.ox + this.mx * this.s, oy = this.oy + this.my * this.s;
+    const tx = (cx - ox) / s - ex, ty = (cy - oy) / s - ey;
     return `translate(${tx.toFixed(1)}px, ${ty.toFixed(1)}px) scale(${(size / (esz * s)).toFixed(4)})`;
   }
   targets(t) {

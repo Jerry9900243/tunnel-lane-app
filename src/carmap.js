@@ -216,7 +216,9 @@ class GlCarMap {
   // 高度越低時鏡頭幾乎只往下降，不會橫掃（橫掃時圖資來不及載入最容易卡）
   earth(lat, lon) {
     const m = this.map;
+    this.inSpace = true;
     const globe = () => {
+      if (!this.inSpace) return;
       try {
         m.setProjection({ type: 'globe' });
         // 地球邊緣的大氣層光暈（高空才有，降到台灣高度後淡掉）
@@ -235,7 +237,7 @@ class GlCarMap {
     const m = this.map;
     const apply = () => {
       if (on) {
-        if (this.liteOn) return;
+        if (this.liteOn || !this.inSpace) return;
         this.liteOn = { pr: m.getPixelRatio(), hidden: [] };
         try { m.setPixelRatio(1); } catch { /* ignore */ }
         for (const l of m.getStyle().layers) {
@@ -252,6 +254,17 @@ class GlCarMap {
       }
     };
     if (m.isStyleLoaded()) apply(); else m.once('style.load', apply);
+  }
+  // 離開開場的「太空」狀態：平面地圖、車子箭頭與路名恢復顯示。落地、放棄開場（太久沒定位）都走這裡；重複呼叫沒關係
+  // home＝還不知道位置，先停在台灣上空
+  land(home) {
+    if (!this.inSpace) return;
+    this.inSpace = false;
+    const m = this.map;
+    try { m.setProjection({ type: 'mercator' }); m.setSky({ 'atmosphere-blend': 0 }); } catch { /* ignore */ }
+    m.getContainer().classList.remove('space');
+    this.lite(false);
+    if (home) m.jumpTo({ center: [120.95, 23.75], zoom: 6.6, bearing: 0, pitch: 0 });
   }
   flyIntro({ lat, lon, zoom, bearing, pitch, f, duration, onDone }) {
     const m = this.map, h = this.size().y;
@@ -273,6 +286,7 @@ class GlCarMap {
     const t0 = performance.now();
     let flat = false;
     const step = (now) => {
+      if (!this.inSpace) return; // 已經用別的方式落地
       const u = Math.min(1, (now - t0) / duration);
       let cx, cy, z, br = 0, pt = 0, pad = 0;
       if (u < A) {
@@ -293,9 +307,7 @@ class GlCarMap {
       m.jumpTo({ center: [cx, cy], zoom: z, bearing: br, pitch: pt, padding: { top: pad, bottom: 0, left: 0, right: 0 } });
       if (u < 1) { requestAnimationFrame(step); return; }
       // 落地：回到平面地圖（這個高度看起來完全一樣，不會跳）、恢復文字與高解析度
-      try { m.setProjection({ type: 'mercator' }); m.setSky({ 'atmosphere-blend': 0 }); } catch { /* ignore */ }
-      m.getContainer().classList.remove('space');
-      this.lite(false);
+      this.land();
       onDone?.();
     };
     requestAnimationFrame(step);

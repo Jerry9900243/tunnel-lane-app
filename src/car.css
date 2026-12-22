@@ -539,7 +539,8 @@ body.nav-on:not(.compact) .alert, body.nav-on:not(.compact) .gps-weak { top:calc
 /* OBD 斷線中：OBD 的數值變暗 */
 body.obd-stale .clu-cool, body.obd-stale .clu-oilp, body.obd-stale .clu-volt, body.obd-stale .clu-odo, body.obd-stale .clu-fuel, body.obd-stale .obdp-box { opacity:.35; transition: opacity .4s; }
 /* 預留看板空間時，換頁小點也跟著內容區置中，並貼到最右邊不壓到電瓶 % */
-body.obd-res .clu-dots, body.obd-res .obdp-dots { top: calc((100% - var(--ledres, 64px)) / 2); right:1px; }
+body.obd-res .obdp-dots { top: calc((100% - var(--ledres, 64px)) / 2); right:1px; }
+body.obd-res .clu-dots { right:1px; }
 .clu-dots, .obdp-dots { gap:4px; }
 .clu-dots i, .obdp-dots i { width:4px; height:4px; }
 .clu-dots i.on, .obdp-dots i.on { height:11px; }
@@ -559,3 +560,12 @@ body.obd-res .clu-dots, body.obd-res .obdp-dots { top: calc((100% - var(--ledres
 /* 模塊二、三左邊排滿數字：左側三角形移到下方預留的空白區；看板佔用那一區時只留紅光 */
 body:has(.obdp:not([hidden])) .blis.l svg { top:77%; }
 body:has(.obdp:not([hidden])):has(#ledBoard:not([hidden])) .blis.l svg { display:none; }
+
+/* ── 模塊一（Android）：沒有電子看板，中間整組放大（見 cluster.js 的 layout），油量列放大 ── */
+.clu-mid { position:absolute; left:0; top:0; width:391px; height:242px; transform-origin:0 0; }
+body.no-led #ledBoard { display:none; }
+.clu.big .clu-odo { top:207px; }
+.clu.big .clu-fuel { left:auto; right:9px; top:208px; width:104px; gap:6px; }
+.clu.big .clu-fuel svg { width:17px; height:18px; }
+.clu.big .clu-fuel .bar { height:7px; border-radius:4px; }
+.clu.big .clu-fuel span { font-size:14px; min-width:31px; }

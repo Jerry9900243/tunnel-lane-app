@@ -250,6 +250,8 @@ function syncPages() {
   state.pagesKey = key;
   // 接了 OBD：左側模塊底部預留看板的空間（模塊內容縮在看板上方）
   if (document.body.classList.contains('obd-res') !== avail) { document.body.classList.toggle('obd-res', avail); requestAnimationFrame(() => { clu.layout(); pages.layout(); }); }
+  // 模塊一不放電子看板（空間給儀表；測速照相等提醒照樣語音播報）；國道車道畫面、模塊二／三照常顯示。只有 Android
+  document.body.classList.toggle('no-led', visible && page === 1);
   pages.show(page, visible);
   clu.setDots(page, avail && visible);
 }
@@ -584,7 +586,7 @@ function evaluate() {
   state.adv = state.driving ? adv : null;
   if (state.match && m.dirKnown && state.dir !== m.dir) {
     state.dir = m.dir;
-    if (MODE === 'car') { $('#dirBtn').textContent = dirName(m.dir); renderMap(); }
+    if (MODE === 'car') { renderMap(); }
   }
   if (!state.match || !m.dirKnown) return;
   // 示範資料不播報（避免假路況）
@@ -607,11 +609,6 @@ function speak(text) {
 }
 
 // ══ 以下為車機畫面 ═════════════════════════════════
-const dirName = (d) => {
-  const r = state.match?.road;
-  return r ? roadDirLabel(r, d) : d === 'S' ? '南下・東向' : '北上・西向';
-};
-
 // iPhone 車載模式：右側改放路況條（時速錶維持在左邊，跟 Android Auto 一樣：平面道路在中間、上國道縮到右上角）
 function initStrip() {
   document.body.classList.add('nomap');
@@ -657,7 +654,6 @@ function initLeafletMap() {
 
 function initGlMap(gl) {
   state.gl = gl; window.__gl = gl;
-  renderSharp();
   gl.on('dragstart', () => setFollow(false));
   gl.on('zoomend', () => renderMap());
   if (intro.hold) gl.earth(state.loc?.lat, state.loc?.lon);
@@ -688,7 +684,7 @@ function initUi() {
       .catch((e) => { console.warn(e); return null; })
       .then((gl) => {
         if (gl) { initGlMap(gl); return; }
-        initLeafletMap(); renderSharp();
+        initLeafletMap();
         state.mapKey = ''; renderMap(); if (state.loc) updateCarMarker();
       });
   } else initLeafletMap();
@@ -700,7 +696,6 @@ function initUi() {
   $('#modeKey')?.addEventListener('click', switchLeftMode);
   $('#backAuto').addEventListener('click', () => { state.manual = null; setFollow(true); setTab('main'); });
   $('#followBtn').addEventListener('click', () => { setFollow(true); });
-  $('#dirBtn').addEventListener('click', () => { state.dir = state.dir === 'S' ? 'N' : 'S'; $('#dirBtn').textContent = dirName(state.dir); renderMap(); renderPanel(); });
   $('#alert').addEventListener('click', () => { $('#alert').hidden = true; });
   $('#camViewClose').addEventListener('click', () => state.closeCamView?.());
   $('#layerBtn').addEventListener('click', () => {
@@ -710,7 +705,6 @@ function initUi() {
     evaluate(); renderPanel();
     if (state.voice) speak(info.layer === 'ground' ? '已切換到高架' : '已切換到平面');
   });
-  $('#dirBtn').textContent = dirName(state.dir);
   $('#northBtn').addEventListener('click', () => {
     state.view = { '3d': '2d', '2d': 'north', north: '3d' }[state.view] || '3d';
     state.perfReset = true; // 手動切換：效能統計重新算（不會一切回 3D 就馬上又被自動切走）
@@ -721,18 +715,11 @@ function initUi() {
     else if (state.gl) { if (state.northUp) state.gl.flat(); }
     else { if (state.northUp) state.map.setBearing(0); state.pitch = state.view === '3d' ? 50 : 0; state.map.setPitch(state.pitch); }
   });
-  $('#sharpBtn').addEventListener('click', () => {
-    state.sharp = !state.sharp;
-    localStorage.setItem('car-sharp', state.sharp ? '1' : '0');
-    renderSharp();
-    if (state.gl) state.gl.setBig(!state.sharp); else state.setTiles?.();
-  });
-  renderSharp();
   if (NOMAP) initStrip();
   else initNav();
   setInterval(renderGpsWeak, 2000);
   if ($('#viewMain')) {
-    state.clu = new Cluster($('#viewMain'));
+    state.clu = new Cluster($('#viewMain'), { big: !!N });
     watchBattery((p) => { if (!obdFresh('soc', 60_000)) state.clu.setBattery(p); });
     // 模塊二、三（OBD）：點一下左側儀表區（不是按鈕）就換下一個模塊；車機沒有拖曳手勢，所以用點的
     if (N) {
@@ -854,8 +841,6 @@ function drTick() {
 }
 function stopDr() { DR.on = false; DR.h0 = null; renderGpsWeak(); }
 
-function renderSharp() { const b = $('#sharpBtn'); if (b) b.textContent = state.gl ? (state.sharp ? 'Aa 標準字' : 'Aa 大字') : state.sharp ? '🔍 清晰' : '🔍 大字'; }
-
 function renderNorth() {
   const b = $('#northBtn');
   if (b) b.textContent = { '3d': '🧭 3D 車頭朝上', '2d': '🧭 2D 車頭朝上', north: '🧭 北方朝上' }[state.view];
@@ -947,6 +932,7 @@ function followView(force = true, frameDt = 0) {
 
 // 向量地圖：一次設定中心、縮放、方向、傾斜；車子固定在畫面 72%（3D 78%）高度
 function followGl(pos, up, force, frameDt) {
+  state.gl.land(); // 開始跟隨時一定已經離開「太空」狀態（不然車子箭頭、路名會一直藏著）
   const wantPitch = state.view === '3d' ? 50 : 0;
   if (Math.abs(state.pitch - wantPitch) > 0.2) {
     const a = force && !frameDt ? 1 : 1 - Math.exp(-(frameDt || 0.033) / 0.18);
@@ -2252,7 +2238,7 @@ function startIntro() {
     if (state.gl?.loaded && state.loc) { flyIntro(); return; }
     // 沒有向量地圖（改用點陣地圖）或 25 秒都沒定位：放棄開場飛行，照常跟隨
     if (!state.gl && state.map) { intro.hold = false; intro.onLanded?.(); return; }
-    if (performance.now() - t0 > 25_000) { intro.hold = false; intro.onLanded?.(); if (state.loc) followView(true); return; }
+    if (performance.now() - t0 > 25_000) { intro.hold = false; state.gl?.land(!state.loc); intro.onLanded?.(); if (state.loc) followView(true); return; }
     setTimeout(tryFly, 200);
   };
   setTimeout(tryFly, BOOT_MS + SWEEP_MS + 100);   // 甩表完才開始飛（不跟甩表搶效能）
@@ -2270,7 +2256,7 @@ function flyIntro() {
   });
   // 提示音＋「GPS已啟動」約 1.7 秒：讓它剛好在落地時唸完
   setTimeout(() => { intro.gps = true; if (N?.chimeSay) N.chimeSay('GPS已啟動'); else speak('GPS已啟動'); }, FLY_MS - 1700);
-  setTimeout(() => { if (intro.hold) { intro.hold = false; intro.flown = true; } }, FLY_MS + 1500); // 保險
+  setTimeout(() => { if (intro.hold) { intro.hold = false; intro.flown = true; state.gl?.land(); intro.onLanded?.(); } }, FLY_MS + 1500); // 保險
 }
 function sweepGauge() {
   const clu = state.clu;
