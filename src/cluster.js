@@ -72,6 +72,9 @@ const IC_FUEL = `<g fill="none" stroke="${C}" stroke-width="1.3" stroke-linejoin
 
 const svg = (cls, vb, inner) => `<svg class="${cls}" viewBox="${vb}" aria-hidden="true">${inner}</svg>`;
 
+// 接了 OBD 時，底部預留電子看板的高度（背景照樣鋪滿到底，只有內容往上縮）
+const ledReserve = () => (document.body.classList.contains('obd-res') ? parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ledres')) || 64 : 0);
+
 export class Cluster {
   constructor(host) {
     this.host = host;
@@ -118,7 +121,7 @@ export class Cluster {
   // 等比縮放：391×242 放進左側區塊，置中（稍微偏上）
   layout() {
     // 用儀表自己的大小（底部可能預留了看板空間）
-    const W = this.el.clientWidth || this.host.clientWidth, H = this.el.clientHeight || this.host.clientHeight;
+    const W = this.el.clientWidth || this.host.clientWidth, H = (this.el.clientHeight || this.host.clientHeight) - ledReserve();
     if (!W || !H) return;
     const s = Math.min(W / W0, (H * 0.92) / H0);
     const ox = (W - W0 * s) / 2, oy = Math.max(0, (H - H0 * s) / 2 - H * 0.03);

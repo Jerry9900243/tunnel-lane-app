@@ -44,6 +44,9 @@ const CELLS = [
   ['rpm', '轉速', 'rpm'], ['boost', '渦輪增壓', 'bar'], ['spd', '車速', 'km/h'],
 ];
 
+// 接了 OBD 時，底部預留電子看板的高度（背景照樣鋪滿到底，只有內容往上縮）
+const ledReserve = () => (document.body.classList.contains('obd-res') ? parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ledres')) || 64 : 0);
+
 export class ObdPages {
   constructor(host) {
     this.host = host;
@@ -70,7 +73,7 @@ export class ObdPages {
   }
 
   layout() {
-    const W = this.el.clientWidth || this.host.clientWidth, H = this.el.clientHeight || this.host.clientHeight;
+    const W = this.el.clientWidth || this.host.clientWidth, H = (this.el.clientHeight || this.host.clientHeight) - ledReserve();
     if (!W || !H) return;
     const s = Math.min(W / W0, H / H0);
     const ox = (W - W0 * s) / 2, oy = (H - H0 * s) / 2;

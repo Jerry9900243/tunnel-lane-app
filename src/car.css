@@ -529,7 +529,11 @@ body.nav-on:not(.compact) .alert, body.nav-on:not(.compact) .gps-weak { top:calc
 /* 換模塊滑動時，超出左側區塊的部分裁掉（不蓋到標題列、下排按鈕） */
 #viewMain { overflow:hidden; }
 
-/* 接了 OBD：左側模塊（儀表、模塊二、三）底部預留電子看板的高度 */
-body.obd-res #viewMain .clu, body.obd-res #viewMain .obdp { bottom: var(--ledres, 64px); }
+/* 接了 OBD：左側模塊底部預留電子看板的高度（背景照樣鋪滿，只有內容往上縮，見 cluster.js／obdpages.js 的 layout） */
 /* OBD 斷線中：OBD 的數值變暗 */
 body.obd-stale .clu-cool, body.obd-stale .clu-volt, body.obd-stale .clu-odo, body.obd-stale .clu-fuel, body.obd-stale .obdp-box { opacity:.35; transition: opacity .4s; }
+/* 預留看板空間時，換頁小點也跟著內容區置中，並貼到最右邊不壓到電瓶 % */
+body.obd-res .clu-dots, body.obd-res .obdp-dots { top: calc((100% - var(--ledres, 64px)) / 2); right:1px; }
+.clu-dots, .obdp-dots { gap:4px; }
+.clu-dots i, .obdp-dots i { width:4px; height:4px; }
+.clu-dots i.on, .obdp-dots i.on { height:11px; }
