@@ -38,6 +38,9 @@ public final class ObdLink {
     public static void saveBlis(Context c, boolean on) { c.getApplicationContext().getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putBoolean("blis", on).apply(); }
     private static boolean blisOn(Context c) { return c.getSharedPreferences(PREF, Context.MODE_PRIVATE).getBoolean("blis", false); }
 
+    /** 這顆接收器能不能問引擎以外的電腦（照接收器分開記，換一顆會重新試） */
+    public static void saveModules(Context c, String addr, boolean ok) { c.getApplicationContext().getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putBoolean("modules:" + addr, ok).apply(); }
+
     private static Context appCtx;
     private static boolean wanted;      // 車機畫面開著＝要讀
 
@@ -99,6 +102,7 @@ public final class ObdLink {
         int i = 0;
         long lastVerySlow = 0, lastBcm = SystemClock.elapsedRealtime() - 50_000;
         int bad = 0;
+        if (!appCtx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getBoolean("modules:" + addr, true)) bcmFails = 3;   // 已知不會切換：不去白問
         final boolean blis = blisOn(appCtx);
         while (!stopped) {
             // 連續 5 輪轉速都讀不到（接收器的 CAN 卡住）→ 拋出去重新連線、重置
@@ -139,6 +143,7 @@ public final class ObdLink {
                 if (r.hex != null && r.u8() <= 100) { data.put("soc", r.u8()); got = true; }
             }
         } finally { modules.close(); }   // 一定換回引擎電腦，不然後面全部讀不到
+        if (modules.fakeSwitch && modules.style < 0) { saveModules(appCtx, addr, false); bcmFails = 3; return; }
         bcmFails = got ? 0 : bcmFails + 1;
         if (bcmFails >= 3) data.put("soc", JSONObject.NULL);   // 送 null：畫面退回手機電量，不留舊數字
     }

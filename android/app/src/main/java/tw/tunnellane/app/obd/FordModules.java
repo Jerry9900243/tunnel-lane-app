@@ -30,6 +30,8 @@ final class FordModules {
     private final Io io;
     private final Consumer<String> log;
     int style = -1;                       // 有效的切換寫法；-1＝還沒找到
+    /** 接收器回「OK」但沒真的切換：指定問別台，回答的卻是引擎電腦（7E8） */
+    boolean fakeSwitch;
 
     FordModules(Io io, Consumer<String> log) { this.io = io; this.log = log; }
 
@@ -42,6 +44,7 @@ final class FordModules {
                 Reply r = read(probe, rax);
                 log.accept("　寫法 " + (i + 1) + "（" + how + "）22" + probe + " → " + r.raw);
                 if (r.answered()) { style = i; return true; }
+                if (!rax.equals("7E8") && r.raw.replace(" ", "").startsWith("7E8")) fakeSwitch = true;
             }
         }
         return false;

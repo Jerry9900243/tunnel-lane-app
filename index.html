@@ -128,7 +128,8 @@
         <button class="secondary" id="aaTest">🔊 測試播報（背景跑 10 分鐘）</button>
         <div id="camSec">
           <h3 class="sec">📹 行車記錄器測試（寶麗萊 DS202WGS）</h3>
-          <p class="sub">記錄器開機、Wi-Fi 打開（記錄器選單裡的 Wi-Fi 功能）。按「開始」後手機會跳出選 Wi-Fi 的視窗，選記錄器那一個。只讀取，不改記錄器設定；測完自動斷開。</p>
+          <p class="sub">記錄器開機、Wi-Fi 打開（記錄器選單裡的 Wi-Fi 功能）。先填記錄器的 Wi-Fi 密碼（記錄器選單或說明書上有；沒密碼就留空），按「開始」後手機會跳出選 Wi-Fi 的視窗，選記錄器那一個。只讀取，不改記錄器設定；測完自動斷開。</p>
+          <div class="st-actions"><input id="camPass" class="obd-sel" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="記錄器 Wi-Fi 密碼" /></div>
           <div class="st-actions"><button class="secondary" id="camProbe">開始探測記錄器</button><button class="secondary" id="camCopy">複製結果</button></div>
           <pre id="camOut" class="st-result" style="white-space:pre-wrap;max-height:320px;overflow:auto;font-size:12px"></pre>
         </div>

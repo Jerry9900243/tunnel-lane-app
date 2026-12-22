@@ -193,9 +193,9 @@ public class LaneAutoPlugin extends Plugin {
     /** 行車記錄器探測：連記錄器 Wi-Fi（只在本機用），試常見的畫面傳輸方式 */
     @PluginMethod
     public void dashcamProbe(PluginCall call) {
-        String ssid = call.getString("ssid", "");
+        String ssid = call.getString("ssid", ""), pass = call.getString("pass", "");
         new Thread(() -> {
-            new tw.tunnellane.app.cam.DashcamProbe(getContext(), line -> { JSObject ev = new JSObject(); ev.put("line", line); notifyListeners("camLine", ev); }).run(ssid);
+            new tw.tunnellane.app.cam.DashcamProbe(getContext(), line -> { JSObject ev = new JSObject(); ev.put("line", line); notifyListeners("camLine", ev); }).run(ssid, pass);
             call.resolve();
         }, "dashcam-probe").start();
     }
@@ -208,7 +208,9 @@ public class LaneAutoPlugin extends Plugin {
         if (addr.isEmpty()) { call.reject("沒有選接收器"); return; }
         tw.tunnellane.app.obd.ObdLink.pause();
         new Thread(() -> {
-            new tw.tunnellane.app.obd.ObdTester(line -> { JSObject ev = new JSObject(); ev.put("line", line); notifyListeners("obdLine", ev); }).runModules(addr);
+            tw.tunnellane.app.obd.ObdTester mt = new tw.tunnellane.app.obd.ObdTester(line -> { JSObject ev = new JSObject(); ev.put("line", line); notifyListeners("obdLine", ev); });
+            mt.runModules(addr);
+            if (mt.modulesOk != null) tw.tunnellane.app.obd.ObdLink.saveModules(getContext(), addr, mt.modulesOk);
             tw.tunnellane.app.obd.ObdLink.resume();
             call.resolve();
         }, "obd-brake").start();

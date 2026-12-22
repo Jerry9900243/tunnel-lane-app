@@ -237,7 +237,8 @@ public final class ObdTester {
             m = new FordModules(this::cmd, out);
             out.accept("── 車身電腦（BCM）──");
             boolean bcm = m.open("726", "72E", "4028", "2813", "F188");
-            if (!bcm) out.accept("❌ 四種寫法都連不到車身電腦");
+            if (!bcm) out.accept(m.fakeSwitch ? "❌ 這顆接收器不會切換到別台電腦（回 OK 但永遠是引擎電腦在回答），讀不到胎壓、電瓶電量、煞車" : "❌ 四種寫法都連不到車身電腦");
+            modulesOk = bcm ? Boolean.TRUE : m.fakeSwitch ? Boolean.FALSE : null;
             else {
                 show(m, "72E", "4028", "電瓶電量", r -> r.u8() + "%");
                 show(m, "72E", "402A", "電瓶電壓（電瓶感測器）", r -> String.format(Locale.US, "%.2f V", r.u8() / 20f + 6));
@@ -281,6 +282,8 @@ public final class ObdTester {
     }
 
     /** 盲點・廣播訊號測試：先看哪些廣播收得到，收得到盲點就連續記錄 5 分鐘的變化（開車前按下、停好車再看結果） */
+    /** 接收器能不能切換到車身電腦：true／false；null＝沒測出來 */
+    public Boolean modulesOk;
     /** 測試結果：true＝收得到盲點、false＝車子有回應但收不到、null＝沒測成 */
     public Boolean blisFound;
     @SuppressLint("MissingPermission")
@@ -294,6 +297,11 @@ public final class ObdTester {
             cmd("ATZ", 4000); SystemClock.sleep(1500);
             cmd("ATE0", 1500); cmd("ATL0", 1500); cmd("ATS0", 1500); cmd("ATH0", 1500); cmd("ATSP6", 1500);
             if (!ok(cmd("0100", 6000), "4100")) { out.accept("❌ 讀不到車子（引擎要發動；拔插接收器再試）"); return; }
+            // 先確認接收器真的會「只聽指定編號」：設成只聽 3A6 後，引擎電腦（7E8）的回應應該要被擋掉
+            cmd("ATCRA3A6", 1500);
+            boolean fake = ok(cmd("0100", 3000), "4100");
+            cmd("ATCRA7E8", 1500);
+            if (fake) { out.accept("❌ 這顆接收器不會過濾訊息（回 OK 但沒作用），無法用它判斷車子有沒有送盲點訊號"); return; }
             cb = new CanBroadcast(this::cmd);
             cb.begin();
             out.accept("── OBD 孔收得到哪些廣播 ──");

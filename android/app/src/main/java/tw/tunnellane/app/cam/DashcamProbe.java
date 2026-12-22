@@ -34,7 +34,13 @@ public final class DashcamProbe {
 
     public DashcamProbe(Context c, Consumer<String> out) { this.ctx = c.getApplicationContext(); this.out = out; }
 
-    public void run(String ssid) {
+    /** 任何錯誤都寫進結果，不讓 App 閃退 */
+    public void run(String ssid, String pass) {
+        try { probe(ssid, pass); }
+        catch (Throwable e) { out.accept("❌ 錯誤：" + e.getClass().getSimpleName() + " " + e.getMessage()); }
+    }
+
+    private void probe(String ssid, String pass) {
         if (Build.VERSION.SDK_INT < 29) { out.accept("❌ 手機系統太舊（需要 Android 10 以上）"); return; }
         WifiManager wm = ctx.getSystemService(WifiManager.class);
         boolean dual = Build.VERSION.SDK_INT >= 31 && wm != null && wm.isStaConcurrencyForLocalOnlyConnectionsSupported();
@@ -42,7 +48,9 @@ public final class DashcamProbe {
         ConnectivityManager cm = ctx.getSystemService(ConnectivityManager.class);
         WifiNetworkSpecifier.Builder sb = new WifiNetworkSpecifier.Builder();
         if (ssid != null && !ssid.isEmpty()) sb.setSsidPattern(new PatternMatcher(ssid, PatternMatcher.PATTERN_PREFIX));
-        else sb.setSsidPattern(new PatternMatcher("", PatternMatcher.PATTERN_PREFIX));
+        else sb.setSsidPattern(new PatternMatcher(".+", PatternMatcher.PATTERN_ADVANCED_GLOB)); // 任何「有名稱」的；Android 不准用「全部都可以」，會直接丟例外
+        // 有密碼的 Wi-Fi 要先給密碼，系統的選單才會列出來
+        if (pass != null && pass.length() >= 8) sb.setWpa2Passphrase(pass);
         NetworkRequest req = new NetworkRequest.Builder()
                 .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
                 .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
@@ -52,7 +60,7 @@ public final class DashcamProbe {
             @Override public void onAvailable(Network n) { synchronized (lock) { net = n; lock.notifyAll(); } }
             @Override public void onUnavailable() { synchronized (lock) { lock.notifyAll(); } }
         };
-        out.accept("請在跳出的視窗選記錄器的 Wi-Fi（密碼照記錄器說明書，常見 12345678）…");
+        out.accept("請在跳出的視窗選記錄器的 Wi-Fi（一直沒出現：確認記錄器 Wi-Fi 有開、密碼正確、手機定位有開）…");
         cm.requestNetwork(req, cb, 120_000);
         synchronized (lock) { try { if (net == null) lock.wait(125_000); } catch (InterruptedException ignored) { } }
         if (net == null) { out.accept("❌ 沒有連上記錄器 Wi-Fi（取消或逾時）"); try { cm.unregisterNetworkCallback(cb); } catch (Exception ignored) { } return; }

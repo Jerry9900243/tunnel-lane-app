@@ -599,12 +599,13 @@ function initCam() {
   if (!sec) return;
   if (!isAndroidApp()) { sec.remove(); return; }
   const outEl = $('#camOut');
+  $('#camPass').value = localStorage.getItem('cam-pass') || ''; // 只存在這支手機，不進備份
   let lines = [], on = false;
   LaneAuto.addListener('camLine', ({ line }) => { if (!on) return; lines.push(line); outEl.textContent = lines.join('\n'); outEl.scrollTop = outEl.scrollHeight; });
   $('#camProbe').addEventListener('click', async () => {
     lines = []; on = true; outEl.textContent = '開始…';
     const b = $('#camProbe'); b.disabled = true; b.textContent = '探測中…';
-    try { await LaneAuto.dashcamProbe({}); } catch (e) { lines.push(`❌ ${e.message || e}`); outEl.textContent = lines.join('\n'); }
+    try { localStorage.setItem('cam-pass', $('#camPass').value); await LaneAuto.dashcamProbe({ pass: $('#camPass').value.trim() }); } catch (e) { lines.push(`❌ ${e.message || e}`); outEl.textContent = lines.join('\n'); }
     on = false; b.disabled = false; b.textContent = '開始探測記錄器';
   });
   $('#camCopy').addEventListener('click', async () => {
