@@ -260,21 +260,36 @@ public final class ObdTester {
             cmd("ATZ", 4000); SystemClock.sleep(1500);
             cmd("ATE0", 1500); cmd("ATL0", 1500); cmd("ATS0", 1500); cmd("ATH0", 1500); cmd("ATSP6", 1500);
             if (!ok(cmd("0100", 6000), "4100")) { out.accept("❌ 讀不到車子（引擎要發動）"); return; }
-            cmd("ATAT2", 1500); cmd("ATST19", 1500); // 沒回應的代碼快一點跳過
-            out.accept("✅ 第 1 步：掃描中，請「不要」踩煞車（約 2～3 分鐘）…");
-            String[][] ranges = { { "7E0", "引擎電腦", "11" }, { "7E0", "引擎電腦", "16" }, { "7E0", "引擎電腦", "2B" }, { "7E0", "引擎電腦", "04" },
-                                  { "760", "ABS", "2B" }, { "760", "ABS", "20" }, { "760", "ABS", "40" }, { "760", "ABS", "41" } };
+            // 溫和掃描：便宜接收器被連續猛問上千次會卡住（CAN 當掉）→ 範圍縮小、每次之間留空檔、隨時檢查接收器還活著
+            out.accept("✅ 第 1 步：掃描中，請「不要」踩煞車（約 2～3 分鐘，每 64 個代碼回報一次進度）…");
+            String[][] ranges = { { "7E0", "引擎電腦", "2B" }, { "7E0", "引擎電腦", "11" }, { "760", "ABS", "2B" }, { "760", "ABS", "20" } };
             java.util.List<String[]> found = new java.util.ArrayList<>();   // {header, did, 不踩值}
             String hdr = "";
+            int dead = 0;
             for (String[] rg : ranges) {
                 if (!rg[0].equals(hdr)) { cmd("ATSH" + rg[0], 1500); hdr = rg[0]; }
                 int n0 = found.size();
                 for (int i = 0; i < 256; i++) {
                     String did = rg[2] + String.format(Locale.US, "%02X", i);
-                    String h = payload(cmd("22" + did, 600), "62" + did);
+                    SystemClock.sleep(40);
+                    String r = cmd("22" + did, 800);
+                    String h = payload(r, "62" + did);
                     if (h != null) found.add(new String[]{ rg[0], did, h });
+                    // 有任何回應（資料或「不支援」）＝接收器還活著；連續 20 次完全沒回應／CAN 錯誤 → 先救再說
+                    String c = clean(r);
+                    boolean alive = h != null || c.contains("7F22");
+                    dead = alive ? 0 : dead + 1;
+                    if (dead >= 20 || c.contains("CAN ERROR") || c.contains("UNABLE")) {
+                        out.accept("⚠️ 接收器沒反應了，暫停救回中…");
+                        cmd("ATPC", 1500); cmd("ATWS", 3000); SystemClock.sleep(1000);
+                        cmd("ATE0", 1500); cmd("ATL0", 1500); cmd("ATS0", 1500); cmd("ATH0", 1500); cmd("ATSP6", 1500);
+                        cmd("ATSH7E0", 1500);
+                        if (!ok(cmd("0100", 6000), "4100")) { out.accept("❌ 接收器卡住救不回來：請把接收器拔掉 10 秒再插回去"); return; }
+                        cmd("ATSH" + rg[0], 1500);
+                        dead = 0;
+                    }
+                    if ((i & 63) == 63) out.accept(String.format(Locale.US, "　%s %s__：%d／256，目前找到 %d 項", rg[1], rg[2], i + 1, found.size() - n0));
                 }
-                out.accept(String.format(Locale.US, "　%s %s__：找到 %d 項", rg[1], rg[2], found.size() - n0));
             }
             if (found.isEmpty()) { out.accept("❌ 這幾段範圍都沒有資料回應"); return; }
             out.accept("🦶 第 2 步：現在「踩住煞車」不要放（5 秒後開始讀，讀完會再通知）");
