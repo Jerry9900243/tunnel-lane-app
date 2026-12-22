@@ -263,8 +263,9 @@ public final class RearCam {
 
     private void fit(int w, int h) {
         if (panel == null || w <= 0 || h <= 0 || panel.getWidth() == 0) return;
-        float s = Math.min(panel.getWidth() / (float) w, panel.getHeight() / (float) h);
-        video.setLayoutParams(new FrameLayout.LayoutParams(Math.round(w * s), Math.round(h * s), Gravity.CENTER));
+        // 填滿整個畫面、對齊上緣，多的只從下緣裁掉：記錄器印在最下面的時間和型號（約占 6%）至少要裁掉 8%。錄影檔不受影響
+        float s = Math.max(panel.getWidth() / (float) w, panel.getHeight() / (h * 0.92f));
+        video.setLayoutParams(new FrameLayout.LayoutParams(Math.round(w * s), Math.round(h * s), Gravity.TOP | Gravity.CENTER_HORIZONTAL));
         video.setScaleX(CamIo.prefs(ctx).getBoolean("flip", true) ? -1f : 1f);     // 跟後照鏡一樣左右相反
     }
 
