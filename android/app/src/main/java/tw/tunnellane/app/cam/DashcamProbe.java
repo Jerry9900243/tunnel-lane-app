@@ -46,6 +46,15 @@ public final class DashcamProbe {
         boolean dual = Build.VERSION.SDK_INT >= 31 && wm != null && wm.isStaConcurrencyForLocalOnlyConnectionsSupported();
         out.accept("手機支援同時連兩個 Wi-Fi：" + (dual ? "✅ 是（連記錄器時無線 Android Auto 不會斷）" : "❌ 否（連記錄器會斷開 smartBox）"));
         ConnectivityManager cm = ctx.getSystemService(ConnectivityManager.class);
+        // 手機平常就會自動連上記錄器：先找現成的連線，找到就直接用，不用再選一次、也不會動到連線
+        Network have = findConnected(cm);
+        if (have != null) {
+            net = have;
+            probeNet(cm);
+            out.accept("✅ 記錄器探測完成（沿用手機原本的連線，沒有斷開）");
+            return;
+        }
+        out.accept("手機目前沒有連著記錄器 Wi-Fi，改用手動選擇");
         WifiNetworkSpecifier.Builder sb = new WifiNetworkSpecifier.Builder();
         if (ssid != null && !ssid.isEmpty()) sb.setSsidPattern(new PatternMatcher(ssid, PatternMatcher.PATTERN_PREFIX));
         else sb.setSsidPattern(new PatternMatcher(".+", PatternMatcher.PATTERN_ADVANCED_GLOB)); // 任何「有名稱」的；Android 不准用「全部都可以」，會直接丟例外
@@ -65,19 +74,73 @@ public final class DashcamProbe {
         synchronized (lock) { try { if (net == null) lock.wait(125_000); } catch (InterruptedException ignored) { } }
         if (net == null) { out.accept("❌ 沒有連上記錄器 Wi-Fi（取消或逾時）"); try { cm.unregisterNetworkCallback(cb); } catch (Exception ignored) { } return; }
         try {
-            LinkProperties lp = cm.getLinkProperties(net);
-            String me = "", gw = "192.168.1.254";
-            if (lp != null) {
-                for (LinkAddress la : lp.getLinkAddresses()) if (la.getAddress() instanceof Inet4Address) me = la.getAddress().getHostAddress();
-                for (android.net.RouteInfo r : lp.getRoutes()) { InetAddress g = r.getGateway(); if (g instanceof Inet4Address && !g.isAnyLocalAddress()) gw = g.getHostAddress(); }
-            }
-            out.accept("✅ 已連上記錄器 Wi-Fi：手機 " + me + "，記錄器 " + gw);
-            String[] hosts = gw.equals("192.168.1.254") ? new String[]{ gw } : new String[]{ gw, "192.168.1.254" };
-            for (String h : hosts) probeHost(h);
+            probeNet(cm);
         } finally {
             try { cm.unregisterNetworkCallback(cb); } catch (Exception ignored) { }
             out.accept("✅ 記錄器探測完成（已中斷記錄器 Wi-Fi）");
         }
+    }
+
+    private static String[] addr(ConnectivityManager cm, Network n) {
+        LinkProperties lp = cm.getLinkProperties(n);
+        String me = "", gw = "";
+        if (lp != null) {
+            for (LinkAddress la : lp.getLinkAddresses()) if (la.getAddress() instanceof Inet4Address) me = la.getAddress().getHostAddress();
+            for (android.net.RouteInfo r : lp.getRoutes()) { InetAddress g = r.getGateway(); if (g instanceof Inet4Address && !g.isAnyLocalAddress()) gw = g.getHostAddress(); }
+            // 記錄器沒給閘道時，用 DHCP 伺服器的位址
+            if (gw.isEmpty() && Build.VERSION.SDK_INT >= 30 && lp.getDhcpServerAddress() != null) gw = lp.getDhcpServerAddress().getHostAddress();
+        }
+        return new String[]{ me, gw.isEmpty() ? "192.168.1.254" : gw };
+    }
+
+    private void probeNet(ConnectivityManager cm) {
+        String[] a = addr(cm, net);
+        out.accept("✅ 記錄器 Wi-Fi：手機 " + a[0] + "，記錄器 " + a[1]);
+        String[] hosts = a[1].equals("192.168.1.254") ? new String[]{ a[1] } : new String[]{ a[1], "192.168.1.254" };
+        for (String h : hosts) probeHost(h);
+    }
+
+    /**
+     * 列出手機現在連著的 Wi-Fi，找出記錄器那一個。
+     * 車機的無線盒（smartBox）和能上網的 Wi-Fi 都不是記錄器，跳過不去碰。
+     */
+    private Network findConnected(ConnectivityManager cm) {
+        final java.util.Map<Network, NetworkCapabilities> nets = new java.util.concurrent.ConcurrentHashMap<>();
+        ConnectivityManager.NetworkCallback cb = Build.VERSION.SDK_INT >= 31
+            ? new ConnectivityManager.NetworkCallback(ConnectivityManager.NetworkCallback.FLAG_INCLUDE_LOCATION_INFO) { // 要這個旗標才看得到 Wi-Fi 名稱
+                @Override public void onCapabilitiesChanged(Network n, NetworkCapabilities c) { nets.put(n, c); } }
+            : new ConnectivityManager.NetworkCallback() {
+                @Override public void onCapabilitiesChanged(Network n, NetworkCapabilities c) { nets.put(n, c); } };
+        // 記錄器的 Wi-Fi 沒有網際網路：不要求「能上網」才找得到
+        cm.registerNetworkCallback(new NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(), cb);
+        try { Thread.sleep(1500); } catch (InterruptedException ignored) { }
+        try { cm.unregisterNetworkCallback(cb); } catch (Exception ignored) { }
+        if (nets.isEmpty()) out.accept("手機現在沒有連任何 Wi-Fi");
+        Network cam = null;
+        for (java.util.Map.Entry<Network, NetworkCapabilities> e : nets.entrySet()) {
+            NetworkCapabilities c = e.getValue();
+            String name = Build.VERSION.SDK_INT >= 29 && c.getTransportInfo() instanceof android.net.wifi.WifiInfo ? ((android.net.wifi.WifiInfo) c.getTransportInfo()).getSSID() : "";
+            name = name == null || name.contains("unknown ssid") ? "" : name.replace("\"", "");
+            String[] a = addr(cm, e.getKey());
+            boolean online = c.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+            boolean box = name.toLowerCase(java.util.Locale.US).matches(".*(smartbox|carplay|android ?auto|aawireless|carlinkit|ottocast).*");
+            String kind = box ? "車機無線盒，跳過" : online ? "可以上網，不是記錄器，跳過" : null;
+            if (kind == null) {
+                net = e.getKey();
+                boolean ok = isCam(a[1]);
+                if (ok && cam == null) cam = e.getKey();
+                kind = ok ? "✅ 是記錄器" : "看起來不是記錄器";
+            }
+            out.accept("手機連著的 Wi-Fi：" + (name.isEmpty() ? "（看不到名稱，請確認手機定位有開）" : name) + "，" + a[1] + " → " + kind);
+        }
+        net = null;
+        return cam;
+    }
+
+    /** 記錄器的特徵：有聯詠的指令回應，或開著影像用的埠 */
+    private boolean isCam(String h) {
+        if (get("http://" + h + "/?custom=1&cmd=3016").contains("<Cmd>")) return true;
+        return tcp(h, 554) || tcp(h, 8192) || tcp(h, 7878) || tcp(h, 6666);
     }
 
     private void probeHost(String h) {
