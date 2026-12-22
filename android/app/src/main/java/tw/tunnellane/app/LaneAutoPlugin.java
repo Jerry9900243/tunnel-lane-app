@@ -237,6 +237,22 @@ public class LaneAutoPlugin extends Plugin {
         }, "obd-broadcast").start();
     }
 
+    /** 接收器切換測試（停車 P 檔，約 1 分鐘） */
+    @PluginMethod
+    public void obdSwitch(PluginCall call) {
+        String addr = call.getString("address", "");
+        if (!addr.equals("usb") && !btOk()) { call.reject("需要「附近的裝置」權限"); return; }
+        if (addr.isEmpty()) { call.reject("沒有選接收器"); return; }
+        tw.tunnellane.app.obd.ObdLink.pause();
+        new Thread(() -> {
+            tw.tunnellane.app.car.CarDiag.log(getContext(), "OBD 測試開始：接收器切換");
+            new tw.tunnellane.app.obd.ObdTester(getContext(), line -> { JSObject ev = new JSObject(); ev.put("line", line); notifyListeners("obdLine", ev); }).runSwitch(addr);
+            tw.tunnellane.app.car.CarDiag.log(getContext(), "OBD 測試結束：接收器切換");
+            tw.tunnellane.app.obd.ObdLink.resume();
+            call.resolve();
+        }, "obd-switch").start();
+    }
+
     /** 檔位對照測試（45 秒） */
     @PluginMethod
     public void obdGear(PluginCall call) {

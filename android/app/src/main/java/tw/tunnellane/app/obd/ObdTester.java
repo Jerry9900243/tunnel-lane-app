@@ -329,6 +329,33 @@ public final class ObdTester {
         return r.hex != null;
     }
 
+    /** 接收器切換測試：換幾種指令順序，看能不能真的問到車身電腦（停車 P 檔，約 1 分鐘） */
+    public void runSwitch(String address) {
+        try {
+            addr = address;
+            out.accept("連線中…");
+            connect();
+            cmd("ATZ", 4000); SystemClock.sleep(1500);
+            for (String c : new String[]{ "ATE0", "ATL0", "ATS0", "ATH0", "ATSP6" }) cmd(c, 1500);
+            if (!ok(cmd("0100", 6000), "4100")) { out.accept("❌ 讀不到車子（引擎要發動；拔插接收器再試）"); return; }
+            if (moving()) return;
+            cmd("ATSH7E0", 1500);
+            String g = payload(cmd("221E12", 2000), "621E12");
+            if (g == null || b(g, 0) != 0x46) { out.accept("❌ 要打在 P 檔才能做這項測試"); return; }
+            out.accept("接收器：" + clean(cmd("ATI", 2000)) + "／" + clean(cmd("AT@1", 2000)));
+            SwitchProbe p = new SwitchProbe((c, t) -> { String r = cmd(c, t); if (c.equals("ATZ")) SystemClock.sleep(1000); return r; }, out);
+            int i = p.run();
+            out.accept(i >= 0 ? "✅ 這顆接收器可以切換！把結果貼給開發者，就能加進車機"
+                : p.engineAnswered ? "❌ 換了順序還是只有引擎電腦回答：這顆接收器確定不會切換"
+                : "❌ 沒有問到車身電腦");
+        } catch (Exception e) {
+            out.accept("❌ 錯誤：" + e.getMessage());
+        } finally {
+            try { if (port != null) cmd0("ATZ", 3000); } catch (Exception ignored) { }   // 還原接收器設定
+            if (port != null) port.close();
+        }
+    }
+
     /** 會問引擎以外的電腦、或改變收發方式的測試，只准停著做 */
     private boolean moving() throws IOException {
         String v = payload(cmd("010D", 2000), "410D");
