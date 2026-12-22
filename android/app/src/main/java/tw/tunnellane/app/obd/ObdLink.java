@@ -34,6 +34,10 @@ public final class ObdLink {
     public static void saveAddress(Context c, String addr) { c.getApplicationContext().getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putString("addr", addr).apply(); }
     public static String address(Context c) { return c.getApplicationContext().getSharedPreferences(PREF, Context.MODE_PRIVATE).getString("addr", null); }
 
+    /** 「盲點訊號」測試確認 OBD 孔收得到盲點才會打開；沒測過或收不到就不花時間去聽 */
+    public static void saveBlis(Context c, boolean on) { c.getApplicationContext().getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putBoolean("blis", on).apply(); }
+    private static boolean blisOn(Context c) { return c.getSharedPreferences(PREF, Context.MODE_PRIVATE).getBoolean("blis", false); }
+
     private static Context appCtx;
     private static boolean wanted;      // 車機畫面開著＝要讀
 
@@ -95,10 +99,13 @@ public final class ObdLink {
         int i = 0;
         long lastVerySlow = 0, lastBcm = SystemClock.elapsedRealtime() - 50_000;
         int bad = 0;
+        final boolean blis = blisOn(appCtx);
         while (!stopped) {
             // 連續 5 輪轉速都讀不到（接收器的 CAN 卡住）→ 拋出去重新連線、重置
             if (!read("010C")) { if (++bad >= 5) throw new IOException("車子沒有回應（接收器可能卡住）"); } else bad = 0;
+            if (blis) readBlis();
             read("221E12"); read("010B");
+            if (blis) readBlis();
             read(slow[i++ % slow.length]);
             long now = SystemClock.elapsedRealtime();
             if (now - lastVerySlow > 30_000) { read("22DD01"); read("22054B"); lastVerySlow = now; }
@@ -107,6 +114,19 @@ public final class ObdLink {
             data.put("t", System.currentTimeMillis());
             LaneEngine.obd(data.toString());
         }
+    }
+
+    // 盲點：兩側各聽一次就馬上送給畫面（不等整輪讀完）；沒聽到就不送，畫面 4 秒沒更新會自己變灰
+    private final CanBroadcast bus = new CanBroadcast(this::cmd);
+    private void readBlis() throws IOException {
+        int[] l, r;
+        try { bus.begin(); l = bus.read("3A6"); r = bus.read("3A7"); } finally { bus.end(); }
+        sendBlis(l, r);
+    }
+    /** 送左右盲點狀態給車機畫面：0 沒車、1 燈亮、2 燈閃、3 故障、4 被遮住；null＝這次沒聽到 */
+    static void sendBlis(int[] l, int[] r) {
+        if (l == null && r == null) return;
+        LaneEngine.obd("{\"blis\":{" + (l == null ? "" : "\"l\":" + CanBroadcast.bits(l, 23, 3)) + (l != null && r != null ? "," : "") + (r == null ? "" : "\"r\":" + CanBroadcast.bits(r, 23, 3)) + "}}");
     }
 
     private int bcmFails;
@@ -200,7 +220,7 @@ public final class ObdLink {
     private String cmd(String c, long timeoutMs) throws IOException {
         if (in == null) throw new IOException("沒有連線");
         while (in.available() > 0) in.read();
-        SystemClock.sleep(60);   // 指令間留空檔：便宜晶片被連續猛讀容易卡住
+        SystemClock.sleep(c.startsWith("AT") ? 10 : 60);   // 向車子要資料之間留空檔；AT 是接收器自己的設定，不用等
         os.write((c + "\r").getBytes()); os.flush();
         StringBuilder sb = new StringBuilder();
         long end = SystemClock.elapsedRealtime() + timeoutMs;

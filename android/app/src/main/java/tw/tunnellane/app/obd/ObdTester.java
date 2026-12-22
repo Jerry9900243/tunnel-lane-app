@@ -281,6 +281,8 @@ public final class ObdTester {
     }
 
     /** 盲點・廣播訊號測試：先看哪些廣播收得到，收得到盲點就連續記錄 5 分鐘的變化（開車前按下、停好車再看結果） */
+    /** 測試結果：true＝收得到盲點、false＝車子有回應但收不到、null＝沒測成 */
+    public Boolean blisFound;
     @SuppressLint("MissingPermission")
     public void runBroadcast(String address) {
         CanBroadcast cb = null;
@@ -302,8 +304,10 @@ public final class ObdTester {
                 if (d != null) live.add(m[0]);
                 out.accept(m[1] + "（" + m[0] + "）：" + (d == null ? "收不到（" + cb.lastRaw + "）" : "✅ " + CanBroadcast.describe(m[0], d) + "　[" + cb.lastRaw + "]"));
             }
+            blisFound = live.contains("3A6") || live.contains("3A7");
             if (live.isEmpty()) { out.accept("❌ 都收不到：車上的閘道沒有把廣播送到 OBD 孔（或接收器不支援這種收法）"); return; }
             if (!live.contains("3A6") && !live.contains("3A7")) { out.accept("❌ 有收到其他廣播，但沒有盲點的"); return; }
+            out.accept("✅ 收得到盲點！車機畫面兩側的紅光已啟用，之後自動顯示");
             out.accept("🚗 開始記錄盲點 5 分鐘，只記有變化的。可以上路了，開車時不要看手機，停好車再複製結果");
             live.retainAll(java.util.Arrays.asList("3A6", "3A7", "083"));
             java.util.Map<String, String> last = new java.util.HashMap<>();
@@ -312,6 +316,7 @@ public final class ObdTester {
             while (SystemClock.elapsedRealtime() - t0 < 300_000) for (String id : live) {
                 int[] d = cb.read(id); n++;
                 if (d == null) continue;
+                if (id.equals("3A6")) ObdLink.sendBlis(d, null); else if (id.equals("3A7")) ObdLink.sendBlis(null, d);   // 車機畫面同步亮
                 String v = CanBroadcast.describe(id, d);
                 if (v.equals(last.put(id, v))) continue;
                 out.accept(String.format(Locale.US, "　%5.1f 秒｜%s：%s", (SystemClock.elapsedRealtime() - t0) / 1000f, id.equals("3A6") ? "左盲點" : id.equals("3A7") ? "右盲點" : "方向燈", v));

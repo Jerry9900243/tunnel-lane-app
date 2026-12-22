@@ -537,3 +537,19 @@ body.obd-res .clu-dots, body.obd-res .obdp-dots { top: calc((100% - var(--ledres
 .clu-dots, .obdp-dots { gap:4px; }
 .clu-dots i, .obdp-dots i { width:4px; height:4px; }
 .clu-dots i.on, .obdp-dots i.on { height:11px; }
+
+/* ── 車側盲點：螢幕邊緣紅光＋三角標誌（像後照鏡上的警示燈）── */
+.blis { position:fixed; top:0; bottom:0; width:7vw; z-index:900; pointer-events:none; opacity:0; transition: opacity .15s; }
+.blis.l { left: var(--il, 0px); background: linear-gradient(90deg, rgba(255,30,20,1) 0, rgba(255,30,20,.85) 9%, rgba(255,30,20,.3) 30%, transparent); }
+.blis.r { right: var(--ir, 0px); background: linear-gradient(270deg, rgba(255,30,20,1) 0, rgba(255,30,20,.85) 9%, rgba(255,30,20,.3) 30%, transparent); }
+.blis svg { position:absolute; top:48%; width:28px; height:26px; margin-top:-13px; fill:#ff7a1a; stroke:#fff3e6; stroke-width:1; stroke-linejoin:round; }
+.blis.l svg { left:8px; } .blis.r svg { right:8px; }
+.blis.on { opacity:1; }
+.blis.flash { animation: blisFlash .5s steps(1) infinite; }
+@keyframes blisFlash { 0%, 100% { opacity:1; } 50% { opacity:.12; } }
+/* 訊號中斷或感測器被遮住：灰色小三角，表示「不知道」，不是「沒車」 */
+.blis.na { opacity:.55; background:none; }
+.blis.na svg { fill:none; stroke:#94a3b8; stroke-width:2; width:18px; height:17px; }
+/* 模塊二、三左邊排滿數字：左側三角形移到下方預留的空白區；看板佔用那一區時只留紅光 */
+body:has(.obdp:not([hidden])) .blis.l svg { top:77%; }
+body:has(.obdp:not([hidden])):has(#ledBoard:not([hidden])) .blis.l svg { display:none; }

@@ -217,6 +217,7 @@ const CAR_SPD_MSG = { 2: '這台車沒有提供車速給 Android Auto', 3: '車�
 window.__obd = (d) => {
   if (!d) return;
   if (d.status) { state.obdStatus = d.status; return; }
+  if (d.blis) { setBlis(d.blis); return; }
   state.obd = { ...(state.obd || {}), ...d, at: performance.now() };
   state.obdSeen = true;
   const clu = state.clu;
@@ -263,6 +264,29 @@ function nextLeftPage() {
   state.clu.setDots(to, true);
   setTimeout(() => { state.pageSliding = false; state.pagesKey = ''; syncPages(); }, 500);
   return true;
+}
+// ── 車側盲點：車子的雷達說那一側有車 → 螢幕邊緣亮紅光；車子說要閃（那側有車又打方向燈）就閃 ──
+// 只顯示車子送來的狀態，不自己判斷。超過 4 秒沒更新＝不知道有沒有車 → 變灰，不能看起來像「沒車」
+const blis = {};
+function setBlis(v) {
+  for (const k of ['l', 'r']) {
+    if (v[k] == null) continue;
+    const st = v[k] === 0 ? '' : v[k] === 1 ? 'on' : v[k] === 2 ? 'on flash' : 'na';
+    drawBlis(k, st);
+    clearTimeout(blis[k + 'T']);
+    blis[k + 'T'] = setTimeout(() => drawBlis(k, 'na'), 4000);
+  }
+}
+function drawBlis(k, st) {
+  if (blis[k] === st) return;       // 狀態沒變就不動，閃爍才不會一直重來
+  blis[k] = st;
+  let el = document.querySelector(`.blis.${k}`);
+  if (!el) {
+    el = document.createElement('div');
+    el.innerHTML = '<svg viewBox="0 0 24 22" aria-hidden="true"><path d="M12 1.5 L23 20.5 H1z"/></svg>';
+    document.body.appendChild(el);
+  }
+  el.className = `blis ${k} ${st}`;
 }
 const obdFresh = (k, ms = 10_000) => state.obd && state.obd[k] != null && performance.now() - state.obd.at < ms;
 

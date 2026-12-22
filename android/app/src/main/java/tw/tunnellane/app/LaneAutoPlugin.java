@@ -222,7 +222,9 @@ public class LaneAutoPlugin extends Plugin {
         if (addr.isEmpty()) { call.reject("沒有選接收器"); return; }
         tw.tunnellane.app.obd.ObdLink.pause();
         new Thread(() -> {
-            new tw.tunnellane.app.obd.ObdTester(line -> { JSObject ev = new JSObject(); ev.put("line", line); notifyListeners("obdLine", ev); }).runBroadcast(addr);
+            tw.tunnellane.app.obd.ObdTester bt = new tw.tunnellane.app.obd.ObdTester(line -> { JSObject ev = new JSObject(); ev.put("line", line); notifyListeners("obdLine", ev); });
+            bt.runBroadcast(addr);
+            if (bt.blisFound != null) tw.tunnellane.app.obd.ObdLink.saveBlis(getContext(), bt.blisFound);
             tw.tunnellane.app.obd.ObdLink.resume();
             call.resolve();
         }, "obd-broadcast").start();
