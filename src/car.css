@@ -569,3 +569,7 @@ body.no-led #ledBoard { display:none; }
 .clu.big .clu-fuel svg { width:17px; height:18px; }
 .clu.big .clu-fuel .bar { height:7px; border-radius:4px; }
 .clu.big .clu-fuel span { font-size:14px; min-width:31px; }
+
+/* 車機第一顆：跑車＝後鏡頭 */
+#rearKey { display:flex; align-items:center; justify-content:center; color:#e2e8f0; padding:0; }
+#rearKey.lit { background:#2563eb; color:#fff; --panel2:#2563eb; }

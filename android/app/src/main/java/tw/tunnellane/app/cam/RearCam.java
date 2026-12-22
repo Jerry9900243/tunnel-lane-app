@@ -54,7 +54,7 @@ public final class RearCam {
     private long popMs;                 // 急煞跳出要顯示多久；0＝手動開的，一直顯示
     private long until, shownAt;        // 急煞：從看到畫面那一刻起算的結束時間
     private boolean auto, low;          // auto＝自動跳出的（出問題就安靜收掉，不用黑畫面擋地圖）；low＝低速顯示中
-    private long lowRetryAt;
+    private long lowRetryAt, revealedAt;
     private boolean visible, rendered;  // shown＝要顯示（可能還在載入，地圖照常）；visible＝真的蓋上去了
 
     public RearCam(Context c, Consumer<Consumer<String>> password, Consumer<String> log, Host cb) {
@@ -73,7 +73,7 @@ public final class RearCam {
         Context c = r.getContext();
         panel = new FrameLayout(c);
         panel.setBackgroundColor(Color.BLACK);
-        panel.setOnClickListener(v -> userHide());
+        panel.setOnClickListener(v -> { if (SystemClock.elapsedRealtime() - revealedAt > 800) userHide(); });   // 剛出現時的連點不算
         panel.setClickable(false);
         video = new TextureView(c);
         panel.addView(video, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
@@ -139,7 +139,11 @@ public final class RearCam {
         return true;
     }
 
-    public void toggle() { if (shown) userHide(); else { auto = false; low = false; show(0); } }
+    /** 手動打開（一直顯示到按 ✕）。連按不會關掉；正在自動載入中就改成手動 */
+    public void open() {
+        if (!shown) { auto = false; low = false; show(0); }
+        else if (!visible) { auto = false; low = false; popMs = 0; }
+    }
     public void userHide() { hide(); cb.onUserClose(); }
 
     /** 低速自動顯示的開關（手機 ⚙） */
@@ -182,7 +186,7 @@ public final class RearCam {
 
     private void reveal() {
         if (visible || !shown || panel == null) return;
-        visible = true;
+        visible = true; revealedAt = SystemClock.elapsedRealtime();
         if (popMs > 0) until = SystemClock.elapsedRealtime() + popMs;
         panel.setClickable(true);
         panel.animate().alpha(1f).setDuration(120).start();

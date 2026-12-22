@@ -507,7 +507,7 @@ async function renderAutoStatus() {
     const yt = await LaneAuto.youtubeStatus();
     $('#ytRow').classList.toggle('ok', !!yt.loggedIn);
     $('#ytLogin').textContent = yt.loggedIn ? '帳號' : '登入';
-    $('#ytRow span').textContent = `🎵 車機 YouTube${yt.loggedIn ? '（已登入）' : ''}：車機「前方」連點 5 下開啟`;
+    $('#ytRow span').textContent = `🎵 車機 YouTube${yt.loggedIn ? '（已登入）' : ''}：車機左上標題連點 5 下開啟`;
   } catch { /* 舊版原生端 */ }
   $('#aaList').querySelectorAll('[data-perm]').forEach((b) => b.addEventListener('click', async () => {
     await LaneAuto.request({ name: b.dataset.perm });

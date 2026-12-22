@@ -150,16 +150,17 @@ window.__car = {
   // 車機點擊（原生端直接呼叫，比網頁 click 可靠）：點在「前方」就算一下
   tapAt(x, y) {
     const el = document.elementFromPoint(x, y);
-    if (el?.closest('.tabs [data-tab=main]')) { state.nativeTaps = true; tapMain(1); }
+    if (el?.closest('.road-badge, .hinfo')) tapHead(1);
   },
   // YouTube 蓋在上面時，原生端通知暫停車道動畫（把效能讓給影片）
   hidden(on) { state.hiddenByNative = !!on; syncAnim(); },
   scale(x, y, f) {
     if ((!state.map && !state.gl) || !f) return;
-    // 在左側面板上的手勢（包含雙擊）不縮放地圖；雙擊「前方」= 點 2 下
+    // 在左側面板上的手勢（包含雙擊）不縮放地圖；快速連點會被車機當成雙擊送來
     const el = x >= 0 && y >= 0 ? document.elementFromPoint(x, y) : null;
     if (el?.closest('#panel')) {
-      if (f > 1.5 && el.closest('.tabs [data-tab=main]')) { tapMain(2); if (state.tab !== 'main') setTab('main'); }
+      if (f > 1.5 && el.closest('.road-badge, .hinfo')) tapHead(2);
+      else if (f > 1.5 && el.closest('#rearKey')) openRear();
       return;
     }
     if (state.follow) { zoomBy(Math.log2(f)); return; }
@@ -688,9 +689,16 @@ function initUi() {
         state.mapKey = ''; renderMap(); if (state.loc) updateCarMarker();
       });
   } else initLeafletMap();
-  document.querySelectorAll('.tabs [data-tab]').forEach((b) => b.addEventListener('click', () => setTab(b.dataset.tab)));
-  // 「前方」連點 5 下 → YouTube
-  document.querySelector('.tabs [data-tab=main]').addEventListener('click', () => { if (!N) tapMain(1); });
+  document.querySelectorAll('.tabs [data-tab]').forEach((b) => b.addEventListener('click', () => {
+    // 「隧道」再點一下就關閉，回到主畫面
+    setTab(b.dataset.tab === 'tunnel' && state.tab === 'tunnel' ? 'main' : b.dataset.tab);
+  }));
+  // 車機：第一顆是跑車 → 打開後鏡頭（iPhone／瀏覽器沒有這個功能，維持「前方」）
+  if (N?.rearCam) {
+    const b = document.querySelector('.tabs [data-tab=main]');
+    b.id = 'rearKey'; b.title = '後鏡頭'; b.classList.remove('active'); b.innerHTML = ICON_CAR;
+    b.addEventListener('click', openRear);
+  }
   $('#voiceBtn').addEventListener('click', toggleVoice);
   $('#autoKey')?.addEventListener('click', toggleLeftAuto);
   $('#modeKey')?.addEventListener('click', switchLeftMode);
@@ -761,27 +769,28 @@ function initUi() {
   renderPanel();
 }
 
-// 「前方」連點計數。車機會把快速連點當成「雙擊縮放」送來（onScale ×2），所以雙擊算 2 下。
-// 計數方式：每一下只要跟「上一下」間隔 2.5 秒內就繼續累加（不會因為點得慢，前面的被丟掉而卡在 4/5）；
-// 停超過 2.5 秒才歸零。第 2 下起在按鈕上顯示進度
+// 後鏡頭：原生端蓋上畫面（連線中地圖照常顯示），右上角 ✕ 關閉。按鈕亮一下，知道有按到
+let rearLit = 0;
+function openRear() {
+  const b = $('#rearKey');
+  b.classList.add('lit'); clearTimeout(rearLit);
+  rearLit = setTimeout(() => b.classList.remove('lit'), 1200);
+  N.rearCam();
+}
+
+// 左上標題連點 5 下 → YouTube。車機會把快速連點當成「雙擊縮放」送來（onScale ×2），所以雙擊算 2 下。
+// 每一下只要跟「上一下」間隔 2.5 秒內就繼續累加；第 2 下起在路牌上顯示進度
 let tapCount = 0, tapLast = 0, tapLblTimer = 0;
-function tapMain(n) {
+function tapHead(n) {
   if (!N?.openYouTube) return; // iPhone／瀏覽器版沒有 YouTube
   const now = Date.now();
   if (now - tapLast > 2500) tapCount = 0;
   tapLast = now;
   tapCount += n;
-  const b = document.querySelector('.tabs [data-tab=main]');
   clearTimeout(tapLblTimer);
-  if (tapCount >= 5) {
-    tapCount = 0; tapLast = 0;
-    b.textContent = '前方';
-    if (N?.openYouTube) N.openYouTube();
-    else showAlert({ title: 'YouTube', body: '只能在車機（Android Auto）上使用' });
-    return;
-  }
-  b.textContent = tapCount >= 2 ? `${tapCount} / 5` : '前方';
-  tapLblTimer = setTimeout(() => { tapCount = 0; b.textContent = '前方'; }, 2600);
+  if (tapCount >= 5) { tapCount = 0; tapLast = 0; renderHeader(); N.openYouTube(); return; }
+  if (tapCount >= 2) $('#rb').textContent = `${tapCount}/5`;
+  tapLblTimer = setTimeout(() => { tapCount = 0; renderPanel(); }, 2600);
 }
 
 function setFollow(on) {
@@ -1003,6 +1012,8 @@ function renderLeftKeys() {
 }
 const ICON_AUTO = '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 0 1-14 5.3"/><path d="M4 12a8 8 0 0 1 14-5.3"/><path d="M18 3v4h-4"/><path d="M6 21v-4h4"/></svg>';
 const ICON_LOCK = '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>';
+// 跑車側面
+const ICON_CAR = '<svg viewBox="0 0 48 20" width="44" height="19" aria-hidden="true"><path fill="currentColor" d="M2.2 14.6c-.9-.3-1.3-1-1.2-2l.3-2.6c.1-.8.6-1.3 1.4-1.5l-.9-2.3 5.2.6 1.2 1C12 5 16.500 2.600 21.800 2.600c5 0 8.600 1.700 12.300 4.900 4.700.5 8.600 1.400 11.300 3 1 .6 1.500 1.400 1.500 2.500v.7c0 .7-.4 1.100-1.100 1.100h-2.600a5.300 5.300 0 0 0-10.500 0H16.400a5.300 5.300 0 0 0-10.500 0H4.300z"/><path fill="var(--panel2)" d="M13.200 7.600c2.300-1.900 4.900-2.900 7.900-3.100l.5 3.400zM23.200 4.500c3 .1 5.400 1.200 7.700 3.200l-7.200.2z"/><circle cx="11.150" cy="15.300" r="3.700" fill="none" stroke="currentColor" stroke-width="1.900"/><circle cx="37.950" cy="15.300" r="3.700" fill="none" stroke="currentColor" stroke-width="1.900"/></svg>';
 const ICON_GAUGE = '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.9 18.5a9 9 0 1 1 14.2 0"/><path d="M12 14l4-5"/><circle cx="12" cy="14" r="1.4" fill="currentColor"/></svg>';
 const ICON_LANES = '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M8 3L4 21"/><path d="M16 3l4 18"/><path d="M12 4v3M12 11v3M12 18v3"/></svg>';
 function toggleLeftAuto() {
@@ -1019,7 +1030,7 @@ function switchLeftMode() {
 
 function setTab(tab) {
   state.tab = tab;
-  document.querySelectorAll('.tabs [data-tab]').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
+  document.querySelectorAll('.tabs [data-tab]').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab && b.id !== 'rearKey'));
   renderPanel();
 }
 

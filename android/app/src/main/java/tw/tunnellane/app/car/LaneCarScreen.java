@@ -117,7 +117,7 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
         String why = "車機畫面沒有開著";
         for (LaneCarScreen sc : list) if (sc.rear != null) {
             if (lowSpeed && !tw.tunnellane.app.cam.RearCam.lowAuto(sc.getCarContext())) { why = "先把「低速自動顯示」打開"; continue; }
-            if (!sc.rear.ready()) { why = "車機還沒連上記錄器：先在車機按一次攝影機按鈕，也要先設定後鏡頭"; continue; }
+            if (!sc.rear.ready()) { why = "車機還沒連上記錄器：先在車機按一次左下的跑車按鈕，也要先設定後鏡頭"; continue; }
             why = null; sc.main.post(() -> { if (sc.rear == null) return; if (lowSpeed) sc.simLow(); else sc.rear.pop(8000); }); }
         return why;
     }
@@ -205,10 +205,6 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
                 .addAction(new Action.Builder()
                         .setIcon(icon(R.drawable.ic_car_my_location))
                         .setOnClickListener(() -> cmd("recenter"))
-                        .build())
-                .addAction(new Action.Builder()
-                        .setIcon(icon(R.drawable.ic_car_rear_cam))
-                        .setOnClickListener(() -> { if (rear != null) rear.toggle(); })
                         .build())
                 .build();
         // （行駛中只會顯示使用者指定的後鏡頭）
@@ -307,6 +303,7 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
                 else release();
             });
             engine.setYouTubeOpener(this::showYouTube);
+            engine.setRearOpener(() -> { if (rear != null) rear.open(); });   // 左下的跑車按鈕
             engine.setNavTripListener(this::onNavTrip);
             root = new FrameLayout(presentation.getContext());
             root.addView(engine.getView(), new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
