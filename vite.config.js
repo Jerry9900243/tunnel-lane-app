@@ -1,7 +1,11 @@
 import { defineConfig } from 'vite';
 import { resolve } from 'node:path';
 
+// 版本＝打包時間（台灣）：下載網址永遠一樣，靠這個分辨裝的是哪一版
+const BUILD = new Date(Date.now() + 8 * 3600e3).toISOString().slice(5, 16).replace('-', '/').replace('T', ' ');
+
 export default defineConfig({
+  define: { __BUILD__: JSON.stringify(BUILD) },
   base: './',
   build: {
     outDir: 'dist',

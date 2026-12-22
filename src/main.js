@@ -614,6 +614,8 @@ function initCam() {
   });
 }
 
+$('#appBuild').textContent = `目前版本：${__BUILD__}`;
+
 // 🔧 OBD 測試：選已配對的藍牙接收器 → 跑一次 → 結果可複製給開發者
 async function initObd() {
   const sec = $('#obdSec');
@@ -666,7 +668,7 @@ async function initObd() {
     b.disabled = false; b.textContent = '盲點訊號';
   });
   $('#obdCopy').addEventListener('click', async () => {
-    try { await navigator.clipboard.writeText(`OBD 測試結果\n${outEl.textContent}`); $('#obdCopy').textContent = '✅ 已複製'; } catch { $('#obdCopy').textContent = '❌ 無法複製'; }
+    try { await navigator.clipboard.writeText(`OBD 測試結果（版本 ${__BUILD__}）\n${outEl.textContent}`); $('#obdCopy').textContent = '✅ 已複製'; } catch { $('#obdCopy').textContent = '❌ 無法複製'; }
     setTimeout(() => { $('#obdCopy').textContent = '複製結果'; }, 2000);
   });
 }
@@ -683,7 +685,7 @@ async function initCarDiag() {
   $('#settingsBtn').addEventListener('click', status);
   $('#carDiagCopy').addEventListener('click', async () => {
     const log = await status();
-    try { await navigator.clipboard.writeText(`車機畫面紀錄\n${log}`); $('#carDiagCopy').textContent = '✅ 已複製'; } catch { $('#carDiagCopy').textContent = '❌ 無法複製'; }
+    try { await navigator.clipboard.writeText(`車機畫面紀錄（版本 ${__BUILD__}）\n${log}`); $('#carDiagCopy').textContent = '✅ 已複製'; } catch { $('#carDiagCopy').textContent = '❌ 無法複製'; }
     setTimeout(() => { $('#carDiagCopy').textContent = '複製'; }, 2000);
   });
 }
