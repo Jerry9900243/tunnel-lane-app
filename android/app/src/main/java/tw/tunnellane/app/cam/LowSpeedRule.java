@@ -12,6 +12,13 @@ public final class LowSpeedRule {
     private long since = -1, farSince = -1, at = -1;
     private double v = -1, slope;
 
+    /** 儀表上顯示的時速（已經補過延遲、一次只走 1）：照數字判斷就好，不用再推算 */
+    public boolean feedShown(int kmh, long ms) {
+        if (kmh < 0) return on;
+        v = -1; slope = 0; at = -1;
+        return judge(kmh, kmh, 35, 0, ms);
+    }
+
     public boolean feed(double kmh, long ms) {
         if (kmh < 0) return on;                 // 不知道車速：維持現狀
         if (kmh != v) {
@@ -20,17 +27,21 @@ public final class LowSpeedRule {
             v = kmh; at = ms;
         } else if (ms - at > 1600) slope = 0;    // 很久沒變：不是在減速
         double now = kmh < 16 && slope < 0 ? kmh + Math.max(slope, -15) * Math.min(1.4, 0.3 + (ms - at) / 1000.0) : kmh;   // 0.3＝車速傳過來本身的延遲
+        return judge(kmh, now, kmh + slope * 1.5 < 30 ? 45 : 30, 150, ms);
+    }
+
+    private boolean judge(double kmh, double now, double nearBelow, long confirm, long ms) {
         if (kmh > 15) armed = true;
 
         if (!armed) near = false;
-        else if (kmh < 30 || kmh < 45 && kmh + slope * 1.5 < 30) { near = true; farSince = -1; }
-        else if (kmh > 38) { if (farSince < 0) farSince = ms; if (ms - farSince > 5000) near = false; }
+        else if (kmh < nearBelow) { near = true; farSince = -1; }
+        else if (kmh > 45) { if (farSince < 0) farSince = ms; if (ms - farSince > 5000) near = false; }
         else farSince = -1;
 
         boolean change = on ? kmh > 15 : armed && now < 10;
         if (!change) { since = -1; return on; }
         if (since < 0) since = ms;
-        if (ms - since >= (on ? 1000 : 150)) { on = !on; since = -1; }
+        if (ms - since >= (on ? 1000 : confirm)) { on = !on; since = -1; }
         return on;
     }
     /** 快要低速了：先把畫面載好 */

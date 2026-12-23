@@ -146,6 +146,9 @@ public class LaneEngine {
 
     public WebView getView() { return web; }
     public void setYouTubeOpener(Runnable r) { youtubeOpener = r; }
+    private java.util.function.IntConsumer shownSpeedListener;
+    /** 左邊儀表顯示的時速（-1＝沒有） */
+    public void setShownSpeedListener(java.util.function.IntConsumer l) { shownSpeedListener = l; }
     public void setRearOpener(Runnable r) { rearOpener = r; }
     /** 車機畫面：收到導航狀態（JSON）→ 送到儀表板／抬頭顯示器 */
     public void setNavTripListener(java.util.function.Consumer<String> l) { navTripListener = l; }
@@ -434,6 +437,9 @@ public class LaneEngine {
 
         @JavascriptInterface
         public void navTrip(String json) { main.post(() -> { if (navTripListener != null && !destroyed) navTripListener.accept(json); }); }
+
+        @JavascriptInterface
+        public void shownSpeed(int kmh) { main.post(() -> { if (shownSpeedListener != null && !destroyed) shownSpeedListener.accept(kmh); }); }
 
         @JavascriptInterface
         public void rearCam() { main.post(() -> { if (rearOpener != null && !destroyed) rearOpener.run(); }); }

@@ -153,7 +153,7 @@ window.__car = {
     if (el?.closest('.road-badge, .hinfo')) tapHead(1);
   },
   // YouTube 蓋在上面時，原生端通知暫停車道動畫（把效能讓給影片）
-  hidden(on) { state.hiddenByNative = !!on; syncAnim(); },
+  hidden(on) { state.hiddenByNative = !!on; syncAnim(); if (!on) drawGauge(); },
   scale(x, y, f) {
     if ((!state.map && !state.gl) || !f) return;
     // 在左側面板上的手勢（包含雙擊）不縮放地圖；快速連點會被車機當成雙擊送來
@@ -1878,7 +1878,7 @@ const gauge = { shown: null, disp: null, v: null, slope: 0, at: 0, st: null, buf
 const GAUGE_LEAD = 0.6, GAUGE_WIN = 1.3, GAUGE_AHEAD = 1.2;   // 落後補償、趨勢取樣範圍、最多往前推幾秒（實車影片比對調出來的）
 function setGaugeTarget(kmh, jump, sampleT) {
   const now = performance.now();
-  if (kmh == null) { gauge.shown = null; gauge.disp = null; gauge.v = null; gauge.slope = 0; gauge.buf = []; gauge.st = null; drawGauge(); return; }
+  if (kmh == null) { gauge.shown = null; gauge.disp = null; gauge.v = null; gauge.slope = 0; gauge.buf = []; gauge.st = null; drawGauge(); tellSpeed(); return; }
   // 同一筆資料重複送進來（例如 GPS 更新時順便重畫）不算新資料，不然趨勢會被拉成 0、推估也會重來
   if (sampleT != null && sampleT === gauge.st && !jump) { if (!gauge.raf) { gauge.last = now; gauge.raf = requestAnimationFrame(gaugeStep); } return; }
   gauge.st = sampleT ?? now;
@@ -1908,6 +1908,14 @@ function gaugeTarget(t) {
   const ahead = Math.min(age + GAUGE_LEAD, GAUGE_AHEAD) * fade;
   return Math.max(0, gauge.v + gauge.slope * ahead);
 }
+// 儀表上現在的數字告訴原生端：低速後鏡頭用同一個數字判斷，看到多少就是多少
+function tellSpeed() {
+  if (!N?.shownSpeed) return;
+  const now = performance.now(), v = gauge.disp == null ? -1 : Math.max(0, gauge.disp);
+  if (v === gauge.told && now - gauge.toldAt < 800) return;
+  gauge.told = v; gauge.toldAt = now;
+  N.shownSpeed(v);
+}
 function gaugeStep(t) {
   gauge.raf = 0;
   if (gauge.v == null || gauge.shown == null) return;
@@ -1917,6 +1925,12 @@ function gaugeStep(t) {
   // 加速中不往回掉、減速中不往上跳（新資料跟推估差一點點時先停住，等車速追上來）
   if (gauge.slope > 0.5 && target < gauge.shown && gauge.shown - target < 1.5) target = gauge.shown;
   if (gauge.slope < -0.5 && target > gauge.shown && target - gauge.shown < 1.5) target = gauge.shown;
+  if (state.hiddenByNative) {       // 後鏡頭蓋著：不用畫，只把數字算好
+    gauge.shown = target; gauge.disp = Math.round(target); gauge.brk = 0;
+    tellSpeed();
+    if (t - gauge.at < 2200) gauge.raf = setTimeout(() => gaugeStep(performance.now()), 100);
+    return;
+  }
   const d = target - gauge.shown;
   // 追趕速度：差越多追越快，但每一格最多 0.9（數字一定一個一個走）
   const rate = Math.max(3, Math.abs(d) / 0.15);
@@ -1931,9 +1945,10 @@ function gaugeStep(t) {
   const want = gauge.v < 1 ? 0 : Math.min(1, Math.max(0, (dec - 0.4) / 4.1));
   gauge.brk += (want - gauge.brk) * Math.min(1, dt * (want > gauge.brk ? 7 : 2.5));
   drawGauge();
+  tellSpeed();
   const age = (t - gauge.at) / 1000;
   const moving = Math.abs(d) > 0.02 || gauge.brk > 0.005 || (motionFresh() && gauge.slope < -0.3) || Math.abs(gauge.disp - gauge.shown) > 0.6 || (Math.abs(gauge.slope) > 0.3 && age < 2.2);
-  if (moving && !document.hidden && !state.hiddenByNative) gauge.raf = requestAnimationFrame(gaugeStep);
+  if (moving && !document.hidden) gauge.raf = requestAnimationFrame(gaugeStep);
 }
 function drawGauge() {
   if (intro.sweep) return; // 開場甩表中：先不要蓋掉

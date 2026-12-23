@@ -87,9 +87,15 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
     private long carSpeedFedAt, simUntil;
     private float carKmh = -1f;
     private final tw.tunnellane.app.cam.LowSpeedRule lowRule = new tw.tunnellane.app.cam.LowSpeedRule();
-    private void feedLow(float kmh) {
+    private int shownKmh = -1;          // 左邊儀表顯示的時速
+    private long shownAt = -10_000;
+    private void onShownSpeed(int kmh) {
+        shownKmh = kmh; shownAt = SystemClock.elapsedRealtime();
+        if (kmh >= 0 && shownAt >= simUntil) applyLow(lowRule.feedShown(kmh, shownAt));     // 數字一變就判斷
+    }
+    private void feedLow(float kmh) { applyLow(lowRule.feed(kmh, SystemClock.elapsedRealtime())); }
+    private void applyLow(boolean want) {
         if (rear == null) return;
-        boolean want = lowRule.feed(kmh, SystemClock.elapsedRealtime());
         boolean en = tw.tunnellane.app.cam.RearCam.lowAuto(getCarContext());
         rear.setLow(want && en, en && lowRule.near());
     }
@@ -153,7 +159,10 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
             if (engine == null) return;
             long now = SystemClock.elapsedRealtime();
             float kmh = engine.speedKmh();
-            if (now >= simUntil) feedLow(now - carSpeedFedAt < 3000 || kmh < 0 ? carKmh : kmh);
+            if (now < simUntil) { }
+            else if (shownKmh >= 0 && now - shownAt < 3000) applyLow(lowRule.feedShown(shownKmh, now));
+            else feedLow(     // 儀表沒有數字時才自己推算
+                now - carSpeedFedAt < 3000 || kmh < 0 ? carKmh : kmh);
             main.postDelayed(this, 200);
         }
     };
@@ -296,6 +305,7 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
             });
             engine.setYouTubeOpener(this::showYouTube);
             engine.setRearOpener(() -> { if (rear != null) rear.open(); });   // 左下的跑車按鈕
+            engine.setShownSpeedListener(this::onShownSpeed);
             engine.setNavTripListener(this::onNavTrip);
             root = new FrameLayout(presentation.getContext());
             root.addView(engine.getView(), new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
