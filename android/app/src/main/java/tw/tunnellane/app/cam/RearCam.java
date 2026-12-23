@@ -296,7 +296,10 @@ public final class RearCam {
         if (net == null || video == null) return;
         lastFrame = 0; rendered = false; playAt = SystemClock.elapsedRealtime();
         final ExoPlayer me = player = CamIo.player(ctx, net, host, udp);
-        me.setVideoFrameMetadataListener((pts, release, format, mediaFormat) -> main.post(() -> { if (player == me) lastFrame = lastGood = SystemClock.elapsedRealtime(); }));
+        me.setVideoFrameMetadataListener((pts, release, format, mediaFormat) -> {
+            final long wait = Math.max(0, (release - System.nanoTime()) / 1_000_000);      // 這一格真正上螢幕的時間
+            main.postDelayed(() -> { if (player == me) { lastFrame = lastGood = SystemClock.elapsedRealtime(); CamIo.frame(me); } }, Math.min(wait, 100));
+        });
         me.setVideoTextureView(video);
         me.addListener(new Player.Listener() {
             @Override public void onVideoSizeChanged(VideoSize v) { fit(v.width, v.height); }

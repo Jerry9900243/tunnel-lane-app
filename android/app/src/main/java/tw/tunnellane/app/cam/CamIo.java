@@ -55,7 +55,7 @@ final class CamIo {
     /** 低延遲、不出聲的即時畫面播放器（還沒開始播，畫面輸出和監聽由呼叫的人接） */
     static ExoPlayer player(Context ctx, Network net, String host, boolean udp) {
         ExoPlayer p = new ExoPlayer.Builder(ctx, fastDecode(ctx))
-            .setLoadControl(new DefaultLoadControl.Builder().setBufferDurationsMs(500, 5000, 120, 200).setPrioritizeTimeOverSizeThresholds(true).build()).build();
+            .setLoadControl(new DefaultLoadControl.Builder().setBufferDurationsMs(1000, 5000, 200, 330).setPrioritizeTimeOverSizeThresholds(true).build()).build();
         p.setTrackSelectionParameters(p.getTrackSelectionParameters().buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true).build()); // 不要聲音，也不搶音樂
         p.setMediaSource(new RtspMediaSource.Factory().setSocketFactory(new RtspNameFix(net.getSocketFactory())).setForceUseRtpTcp(!udp).setTimeoutMs(4000)
             .createMediaSource(MediaItem.fromUri("rtsp://" + host + "/xxx.mov")));
@@ -80,7 +80,12 @@ final class CamIo {
         float want = c.feed(p.getTotalBufferedDuration(), SystemClock.elapsedRealtime());
         if (p.getPlaybackParameters().speed != want) p.setPlaybackSpeed(want);
     }
-    static String pace(ExoPlayer p) { LivePace c = PACE.get(p); return c == null ? "" : c.summary(); }
+    static void frame(ExoPlayer p) { LivePace c = PACE.get(p); if (c != null) c.frame(SystemClock.elapsedRealtime()); }
+    static String pace(ExoPlayer p) { LivePace c = PACE.get(p); if (c == null) return "";
+        androidx.media3.exoplayer.DecoderCounters d = p.getVideoDecoderCounters();
+        androidx.media3.common.Format f = p.getVideoFormat();
+        return c.summary() + (d == null ? "" : "、丟掉 " + d.droppedBufferCount + " 格") + (f == null ? "" : "、" + f.width + "×" + f.height);
+    }
 
     /** 解碼器支援的話用低延遲模式：解完一格就馬上給，不先囤幾格 */
     private static DefaultRenderersFactory fastDecode(Context ctx) {

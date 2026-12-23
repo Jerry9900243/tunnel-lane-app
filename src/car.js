@@ -1933,7 +1933,7 @@ function gaugeStep(t) {
   drawGauge();
   const age = (t - gauge.at) / 1000;
   const moving = Math.abs(d) > 0.02 || gauge.brk > 0.005 || (motionFresh() && gauge.slope < -0.3) || Math.abs(gauge.disp - gauge.shown) > 0.6 || (Math.abs(gauge.slope) > 0.3 && age < 2.2);
-  if (moving && !document.hidden) gauge.raf = requestAnimationFrame(gaugeStep);
+  if (moving && !document.hidden && !state.hiddenByNative) gauge.raf = requestAnimationFrame(gaugeStep);
 }
 function drawGauge() {
   if (intro.sweep) return; // 開場甩表中：先不要蓋掉
