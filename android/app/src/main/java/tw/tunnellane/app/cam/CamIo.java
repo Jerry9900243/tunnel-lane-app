@@ -50,7 +50,7 @@ final class CamIo {
         ExoPlayer p = new ExoPlayer.Builder(ctx)
             .setLoadControl(new DefaultLoadControl.Builder().setBufferDurationsMs(500, 5000, 120, 200).setPrioritizeTimeOverSizeThresholds(true).build()).build();
         p.setTrackSelectionParameters(p.getTrackSelectionParameters().buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true).build()); // 不要聲音，也不搶音樂
-        p.setMediaSource(new RtspMediaSource.Factory().setSocketFactory(new RtspNameFix(net.getSocketFactory())).setForceUseRtpTcp(!udp).setTimeoutMs(6000)
+        p.setMediaSource(new RtspMediaSource.Factory().setSocketFactory(new RtspNameFix(net.getSocketFactory())).setForceUseRtpTcp(!udp).setTimeoutMs(4000)
             .createMediaSource(MediaItem.fromUri("rtsp://" + host + "/xxx.mov")));
         p.setPlayWhenReady(true);
         return p;

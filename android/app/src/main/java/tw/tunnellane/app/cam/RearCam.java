@@ -51,6 +51,8 @@ public final class RearCam {
     private boolean shown, connecting, udp, dead;
     private int fails;
     private volatile long lastFrame;
+    private long playAt, lastGood;      // lastGood＝最後一次真的有畫面；重連時不歸零，短暫斷訊才不會馬上蓋字
+    private boolean worked;             // 這次連線成功播過：不再換別的傳輸方式亂試
     private long popMs;                 // 急煞跳出要顯示多久；0＝手動開的，一直顯示
     private long until, shownAt;        // 急煞：從看到畫面那一刻起算的結束時間
     private boolean auto, low;          // auto＝自動跳出的（出問題就安靜收掉，不用黑畫面擋地圖）；low＝低速顯示中
@@ -186,6 +188,7 @@ public final class RearCam {
             final Network n = net; final String h = host;
             if (n == null || dead) return;
             main.postDelayed(this, 15_000);
+            if (lastGood > 0 && SystemClock.elapsedRealtime() - lastGood < 3000) { beatFails = 0; return; }   // 影像正在來就不用打擾它
             io.execute(() -> {
                 boolean ok = !CamIo.http(n, h, "/?custom=1&cmd=3016").startsWith("失敗");
                 main.post(() -> {
@@ -219,7 +222,7 @@ public final class RearCam {
 
     private void show(long ms) {
         if (panel == null || dead) return;
-        popMs = ms; until = 0; stallAt = 0; shown = true; visible = false; rendered = false; udp = false; fails = 0;
+        popMs = ms; until = 0; stallAt = 0; lastGood = 0; shown = true; visible = false; rendered = false; udp = false; fails = 0;
         shownAt = SystemClock.elapsedRealtime();
         cover.setVisibility(View.GONE);
         // 先透明地疊著讓影像載入（完全隱藏就收不到畫面），地圖照常看得到、也點得到；第一格到了才蓋上去
@@ -268,15 +271,20 @@ public final class RearCam {
             if (until > 0 && now >= until) { hide(); return; }
             if (auto && !visible && now - shownAt > 4000) { log.accept("後鏡頭：4 秒內沒有畫面，不顯示"); hide(); return; }
             if (!auto && !visible && now - shownAt > 3000) cover("連接記錄器中…");
+            long gap = lastGood > 0 ? now - lastGood : 0;
+            if (gap > 1500) {                                    // 畫面超過 1.5 秒沒更新：一定要蓋掉，不能讓人以為是即時的
+                if (stallAt == 0) { stallAt = lastGood; stalls++; log.accept("後鏡頭第 " + stalls + " 次卡住，這次播了 " + (lastGood - playAt) / 1000 + " 秒" + signal()); }
+                if (cover.getVisibility() != View.VISIBLE) cover("後鏡頭畫面中斷，重新連接中…");
+                if (!shown) return;
+            }
             if (player != null) {
                 CamIo.catchUp(player);
                 if (rendered && lastFrame > 0) {
-                    boolean stale = now - lastFrame > 1500;
-                    if (stale && stallAt == 0) { stallAt = lastFrame; stalls++; log.accept("後鏡頭第 " + stalls + " 次卡住" + signal()); }
-                    else if (!stale && stallAt > 0) { log.accept("後鏡頭恢復，停了 " + (lastFrame - stallAt) / 100 / 10.0 + " 秒"); stallAt = 0; }
-                    if (stale) cover("後鏡頭畫面中斷，重新連接中…"); else { cover.setVisibility(View.GONE); reveal(); }
-                    if (!shown) return;
-                    if (now - lastFrame > 3500) { log.accept("後鏡頭畫面停住，重播"); play(); }
+                    if (now - lastFrame <= 1500) {
+                        if (stallAt > 0) { log.accept("後鏡頭恢復，停了 " + (lastFrame - stallAt) / 100 / 10.0 + " 秒"); stallAt = 0; }
+                        cover.setVisibility(View.GONE); reveal();
+                    }
+                    if (now - lastFrame > 2500) { log.accept("後鏡頭畫面停住，重播"); play(); }
                 }
             }
             main.postDelayed(this, 200);
@@ -286,23 +294,23 @@ public final class RearCam {
     private void play() {
         stopPlayer();
         if (net == null || video == null) return;
-        lastFrame = 0; rendered = false;
+        lastFrame = 0; rendered = false; playAt = SystemClock.elapsedRealtime();
         final ExoPlayer me = player = CamIo.player(ctx, net, host, udp);
-        me.setVideoFrameMetadataListener((pts, release, format, mediaFormat) -> lastFrame = SystemClock.elapsedRealtime());
+        me.setVideoFrameMetadataListener((pts, release, format, mediaFormat) -> main.post(() -> { if (player == me) lastFrame = lastGood = SystemClock.elapsedRealtime(); }));
         me.setVideoTextureView(video);
         me.addListener(new Player.Listener() {
             @Override public void onVideoSizeChanged(VideoSize v) { fit(v.width, v.height); }
-            @Override public void onRenderedFirstFrame() { if (player != me) return; fails = 0; rendered = true; if (cover != null) cover.setVisibility(View.GONE); reveal(); }
+            @Override public void onRenderedFirstFrame() { if (player != me) return; fails = 0; rendered = worked = true; if (cover != null) cover.setVisibility(View.GONE); reveal(); }
             @Override public void onPlayerError(PlaybackException e) {
                 if (player != me) return;
-                log.accept("後鏡頭播放錯誤：" + e.getErrorCodeName());
-                boolean had = lastFrame > 0;
+                log.accept("後鏡頭播放錯誤：" + e.getErrorCodeName() + "，這次播了 " + (SystemClock.elapsedRealtime() - playAt) / 1000 + " 秒" + signal());
                 stopPlayer();
                 if (!shown) return;
                 if (++fails > 4) { cover("後鏡頭目前沒有畫面\n（點一下關閉）"); forget(); return; }
-                cover("後鏡頭畫面中斷，重新連接中…");
-                if (!had) udp = !udp;
-                main.postDelayed(() -> { if (shown && player == null && net != null) play(); }, 800);
+                if (lastGood == 0) cover("後鏡頭畫面中斷，重新連接中…");       // 剛剛還有畫面：先快速重連，超過 1.5 秒才由 tick 蓋字
+                if (!shown) return;
+                if (!worked) udp = !udp;
+                main.postDelayed(() -> { if (shown && player == null && net != null) play(); }, fails == 1 ? 100 : 800);
             }
         });
         me.prepare();
@@ -357,7 +365,7 @@ public final class RearCam {
             connecting = false;
             if (dead || paused) { if (got != null) io.execute(() -> { restore(got, at[0]); p.leave(); }); return; }
             if (got == null) { if (!byUser && !p.otherWifi) autoFails++; if (shown) cover(m != null ? m : "連不上記錄器\n確認記錄器 Wi-Fi 有開、手機上有填密碼"); return; }
-            net = got; host = at[0]; link = p; autoFails = 0; main.removeCallbacks(seek);
+            net = got; host = at[0]; link = p; worked = false; udp = false; autoFails = 0; main.removeCallbacks(seek);
             log.accept("後鏡頭已連上" + signal()); awake(true);
             if (shown) play();
         });
