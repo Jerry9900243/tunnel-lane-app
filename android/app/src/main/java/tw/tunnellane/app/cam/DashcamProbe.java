@@ -82,6 +82,7 @@ public final class DashcamProbe {
     }
 
     private ConnectivityManager.NetworkCallback held;
+    volatile String signal = "";      // 目前訊號，斷訊時寫進紀錄用來判斷原因
 
     /**
      * App 自己連記錄器（只有這個 App 用，手機其他功能照走行動網路）。
@@ -126,6 +127,7 @@ public final class DashcamProbe {
         @Override public void onCapabilitiesChanged(Network n, NetworkCapabilities c) {     // 記住是哪一台（只存名稱，不存密碼）
             if (Build.VERSION.SDK_INT < 29 || !(c.getTransportInfo() instanceof android.net.wifi.WifiInfo)) return;
             android.net.wifi.WifiInfo w = (android.net.wifi.WifiInfo) c.getTransportInfo();
+            signal = "訊號 " + w.getRssi() + " dBm、" + w.getFrequency() + " MHz、" + w.getLinkSpeed() + " Mbps";
             String s = w.getSSID() == null ? "" : w.getSSID().replace("\"", ""), b = w.getBSSID();
             if (s.startsWith("5G-PERNIS") && b != null && !b.startsWith("02:00:00")) CamIo.prefs(ctx).edit().putString("ssid", s).putString("bssid", b).apply();
         }

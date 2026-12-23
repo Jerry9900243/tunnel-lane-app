@@ -150,6 +150,54 @@ public final class RearCam {
     public static boolean lowAuto(Context c) { return CamIo.prefs(c).getBoolean("low", false); }
     public static void setLowAuto(Context c, boolean on) { CamIo.prefs(c).edit().putBoolean("low", on).apply(); }
 
+    /** 左右翻轉（跟後照鏡一樣）。車機正在顯示就馬上套用 */
+    public static boolean flipped(Context c) { return CamIo.prefs(c).getBoolean("flip", true); }
+    public static void setFlip(Context c, boolean on) {
+        CamIo.prefs(c).edit().putBoolean("flip", on).apply();
+        new Handler(Looper.getMainLooper()).post(() -> { if (active != null) active.applyFlip(); });
+    }
+    private void applyFlip() { if (video != null) video.setScaleX(flipped(ctx) ? -1f : 1f); }
+
+    // ── 連線品質：連著記錄器時不讓手機 Wi-Fi 省電，並定時打招呼 ──
+    private final java.util.List<android.net.wifi.WifiManager.WifiLock> locks = new java.util.ArrayList<>();
+    private int beatFails, stalls;
+    private long stallAt;
+
+    @SuppressWarnings("deprecation")
+    private void awake(boolean on) {
+        try {
+            if (on && locks.isEmpty()) {
+                android.net.wifi.WifiManager wm = ctx.getSystemService(android.net.wifi.WifiManager.class);
+                // 低延遲模式要 App 在前景才有效，手機螢幕關著時靠高效能模式，所以兩種都拿
+                int[] modes = android.os.Build.VERSION.SDK_INT >= 29
+                    ? new int[]{ android.net.wifi.WifiManager.WIFI_MODE_FULL_LOW_LATENCY, android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF }
+                    : new int[]{ android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF };
+                for (int m : modes) { android.net.wifi.WifiManager.WifiLock l = wm.createWifiLock(m, "tm:rearcam"); l.setReferenceCounted(false); l.acquire(); locks.add(l); }
+            } else if (!on) { for (android.net.wifi.WifiManager.WifiLock l : locks) if (l.isHeld()) l.release(); locks.clear(); }
+        } catch (Exception e) { log.accept("Wi-Fi 省電設定失敗：" + e); }
+        main.removeCallbacks(beat);
+        beatFails = 0;
+        if (on) main.postDelayed(beat, 15_000);
+    }
+
+    /** 每 15 秒打一次招呼：記錄器不會以為沒人用；沒回應就先重連，不要等到要看時才發現 */
+    private final Runnable beat = new Runnable() {
+        @Override public void run() {
+            final Network n = net; final String h = host;
+            if (n == null || dead) return;
+            main.postDelayed(this, 15_000);
+            io.execute(() -> {
+                boolean ok = !CamIo.http(n, h, "/?custom=1&cmd=3016").startsWith("失敗");
+                main.post(() -> {
+                    if (net != n || dead) return;
+                    if (ok) { beatFails = 0; return; }
+                    if (++beatFails >= 2 && !shown) { log.accept("記錄器沒有回應，重新連線"); forget(); }
+                });
+            });
+        }
+    };
+    private String signal() { DashcamProbe p = link; return p == null || p.signal.isEmpty() ? "" : "（" + p.signal + "）"; }
+
     /** 低速狀態：車速判斷每次更新都會呼叫。手動開的不去動它 */
     public void setLow(boolean want) {
         if (want) {
@@ -171,7 +219,7 @@ public final class RearCam {
 
     private void show(long ms) {
         if (panel == null || dead) return;
-        popMs = ms; until = 0; shown = true; visible = false; rendered = false; udp = false; fails = 0;
+        popMs = ms; until = 0; stallAt = 0; shown = true; visible = false; rendered = false; udp = false; fails = 0;
         shownAt = SystemClock.elapsedRealtime();
         cover.setVisibility(View.GONE);
         // 先透明地疊著讓影像載入（完全隱藏就收不到畫面），地圖照常看得到、也點得到；第一格到了才蓋上去
@@ -224,9 +272,11 @@ public final class RearCam {
                 CamIo.catchUp(player);
                 if (rendered && lastFrame > 0) {
                     boolean stale = now - lastFrame > 1500;
+                    if (stale && stallAt == 0) { stallAt = lastFrame; stalls++; log.accept("後鏡頭第 " + stalls + " 次卡住" + signal()); }
+                    else if (!stale && stallAt > 0) { log.accept("後鏡頭恢復，停了 " + (lastFrame - stallAt) / 100 / 10.0 + " 秒"); stallAt = 0; }
                     if (stale) cover("後鏡頭畫面中斷，重新連接中…"); else { cover.setVisibility(View.GONE); reveal(); }
                     if (!shown) return;
-                    if (now - lastFrame > 5000) { log.accept("後鏡頭畫面停住，重播"); play(); }
+                    if (now - lastFrame > 3500) { log.accept("後鏡頭畫面停住，重播"); play(); }
                 }
             }
             main.postDelayed(this, 200);
@@ -260,7 +310,7 @@ public final class RearCam {
 
     /** 連線看起來已經沒用了：放掉，下次打開時重新連 */
     private void forget() {
-        final DashcamProbe p = link; net = null; link = null;
+        final DashcamProbe p = link; net = null; link = null; awake(false);
         if (p != null) io.execute(p::leave);
         main.postDelayed(this::warmUp, 5000);
     }
@@ -270,7 +320,7 @@ public final class RearCam {
         // 填滿整個畫面、對齊上緣，多的只從下緣裁掉：記錄器印在最下面的時間和型號（約占 6%）至少要裁掉 8%。錄影檔不受影響
         float s = Math.max(panel.getWidth() / (float) w, panel.getHeight() / (h * 0.92f));
         video.setLayoutParams(new FrameLayout.LayoutParams(Math.round(w * s), Math.round(h * s), Gravity.TOP | Gravity.CENTER_HORIZONTAL));
-        video.setScaleX(CamIo.prefs(ctx).getBoolean("flip", true) ? -1f : 1f);     // 跟後照鏡一樣左右相反
+        applyFlip();     // 跟後照鏡一樣左右相反
     }
 
     private void stopPlayer() { if (player != null) { ExoPlayer p = player; player = null; p.release(); } }
@@ -308,7 +358,7 @@ public final class RearCam {
             if (dead || paused) { if (got != null) io.execute(() -> { restore(got, at[0]); p.leave(); }); return; }
             if (got == null) { if (!byUser && !p.otherWifi) autoFails++; if (shown) cover(m != null ? m : "連不上記錄器\n確認記錄器 Wi-Fi 有開、手機上有填密碼"); return; }
             net = got; host = at[0]; link = p; autoFails = 0; main.removeCallbacks(seek);
-            log.accept("後鏡頭已連上");
+            log.accept("後鏡頭已連上" + signal()); awake(true);
             if (shown) play();
         });
     }
@@ -316,11 +366,11 @@ public final class RearCam {
     /** 記錄器斷線（關機、訊號不好）：正在看就重連；沒在看就等一下悄悄重連一次 */
     private void lost(DashcamProbe p) {
         if (link != p) return;
-        log.accept("記錄器 Wi-Fi 斷線");
-        p.leave(); link = null; net = null; stopPlayer();
+        log.accept("記錄器 Wi-Fi 斷線" + signal());
+        p.leave(); link = null; net = null; awake(false); stopPlayer();
         if (dead || paused) return;
         if (shown) { cover("記錄器斷線，重新連接中…"); connect(true); }
-        main.postDelayed(this::warmUp, 15_000);
+        main.postDelayed(this::warmUp, 4_000);
     }
 
     private void restore(Network n, String h) { CamIo.http(n, h, "/?custom=1&cmd=3028&par=" + (original == null ? "0" : original)); }
@@ -328,7 +378,7 @@ public final class RearCam {
     private void drop() {
         hide();
         final Network n = net; final DashcamProbe p = link; final String h = host;
-        net = null; link = null;
+        net = null; link = null; awake(false);
         if (n != null && !io.isShutdown()) io.execute(() -> { restore(n, h); p.leave(); });
     }
 

@@ -48,7 +48,7 @@ final class CamIo {
     /** 低延遲、不出聲的即時畫面播放器（還沒開始播，畫面輸出和監聽由呼叫的人接） */
     static ExoPlayer player(Context ctx, Network net, String host, boolean udp) {
         ExoPlayer p = new ExoPlayer.Builder(ctx)
-            .setLoadControl(new DefaultLoadControl.Builder().setBufferDurationsMs(300, 1500, 50, 100).setPrioritizeTimeOverSizeThresholds(true).build()).build();
+            .setLoadControl(new DefaultLoadControl.Builder().setBufferDurationsMs(500, 5000, 120, 200).setPrioritizeTimeOverSizeThresholds(true).build()).build();
         p.setTrackSelectionParameters(p.getTrackSelectionParameters().buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true).build()); // 不要聲音，也不搶音樂
         p.setMediaSource(new RtspMediaSource.Factory().setSocketFactory(new RtspNameFix(net.getSocketFactory())).setForceUseRtpTcp(!udp).setTimeoutMs(6000)
             .createMediaSource(MediaItem.fromUri("rtsp://" + host + "/xxx.mov")));
@@ -56,9 +56,10 @@ final class CamIo {
         return p;
     }
 
-    /** 累積太多就稍微加快，避免越播越慢 */
+    /** 訊號卡過之後會積一段舊畫面：積越多追越快，幾秒內回到即時 */
+    static float speedFor(long buffered) { return buffered > 1500 ? 2f : buffered > 900 ? 1.5f : buffered > 500 ? 1.15f : 1f; }
     static void catchUp(ExoPlayer p) {
-        float want = p.getTotalBufferedDuration() > 500 ? 1.15f : 1f;
+        float want = speedFor(p.getTotalBufferedDuration());
         if (p.getPlaybackParameters().speed != want) p.setPlaybackSpeed(want);
     }
 }

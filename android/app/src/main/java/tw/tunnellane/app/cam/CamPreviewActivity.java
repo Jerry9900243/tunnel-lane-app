@@ -76,9 +76,12 @@ public class CamPreviewActivity extends Activity {
             note("✅ 已把鏡頭 " + (lens + 1) + " 設為後鏡頭，車機會顯示這個"); flip();
         }));
         bar.addView(button("左右翻轉", v -> {
+            int rear = CamIo.prefs(this).getInt("rear", -1);
+            if (rear < 0) { note("先按鏡頭 1～4 找到後鏡頭，再按「設為後鏡頭」"); return; }
             boolean f = !CamIo.prefs(this).getBoolean("flip", true);
-            CamIo.prefs(this).edit().putBoolean("flip", f).apply();
-            flip(); note("車機後鏡頭左右翻轉：" + (f ? "開（跟後照鏡一樣）" : "關"));
+            RearCam.setFlip(this, f);
+            if (lens != rear) view(rear); else flip();      // 不是在看後鏡頭就切過去，才看得到翻轉的樣子
+            note("車機後鏡頭左右翻轉：" + (f ? "開（跟後照鏡一樣）" : "關"));
         }));
         bar.addView(button("複製結果", v -> copy()));
         bar.addView(button("關閉", v -> finish()));
@@ -123,7 +126,11 @@ public class CamPreviewActivity extends Activity {
         original = CamIo.value(set, "3028");
         note("錄影狀態（播放前）：" + rec(set) + "；鏡頭設定：" + (original == null ? "讀不到" : original));
         note("影像格式：" + describe());
-        ui.post(() -> { if (!closed) play(); });
+        ui.post(() -> {
+            if (closed) return;
+            if (lens < 0 && original != null) try { lens = Integer.parseInt(original); flip(); } catch (NumberFormatException ignored) { }   // 一進來就知道在看哪一顆
+            play();
+        });
     }
 
     private static String rec(String xml) {

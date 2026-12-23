@@ -228,7 +228,9 @@ public class LaneAutoPlugin extends Plugin {
     public void rearLow(PluginCall call) {
         Boolean v = call.getBoolean("low");
         if (v != null) tw.tunnellane.app.cam.RearCam.setLowAuto(getContext(), v);
-        JSObject r = new JSObject(); r.put("low", tw.tunnellane.app.cam.RearCam.lowAuto(getContext())); call.resolve(r);
+        Boolean f = call.getBoolean("flip");
+        if (f != null) tw.tunnellane.app.cam.RearCam.setFlip(getContext(), f);
+        JSObject r = new JSObject(); r.put("low", tw.tunnellane.app.cam.RearCam.lowAuto(getContext())); r.put("flip", tw.tunnellane.app.cam.RearCam.flipped(getContext())); call.resolve(r);
     }
 
     /** 模擬急煞：讓車機跳出後鏡頭 8 秒 */
