@@ -90,7 +90,8 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
     private void feedLow(float kmh) {
         if (rear == null) return;
         boolean want = lowRule.feed(kmh, SystemClock.elapsedRealtime());
-        rear.setLow(want && tw.tunnellane.app.cam.RearCam.lowAuto(getCarContext()));
+        boolean en = tw.tunnellane.app.cam.RearCam.lowAuto(getCarContext());
+        rear.setLow(want && en, en && lowRule.near());
     }
     /** 手機 ⚙ 的「模擬低速」：20 → 5（10 秒）→ 20 km/h */
     private void simLow() {
@@ -143,8 +144,17 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
             }
             if (yt != null) yt.setMoving(moving);
             if (now - carSpeedFedAt > 3000) feedBrake(kmh, true);   // 車子沒給車速才用 GPS
-            if (now >= simUntil) feedLow(now - carSpeedFedAt < 3000 || kmh < 0 ? carKmh : kmh);
             main.postDelayed(this, 500);
+        }
+    };
+    /** 低速後鏡頭：檢查得比較勤，才不會車都快停了才出現 */
+    private final Runnable lowTick = new Runnable() {
+        @Override public void run() {
+            if (engine == null) return;
+            long now = SystemClock.elapsedRealtime();
+            float kmh = engine.speedKmh();
+            if (now >= simUntil) feedLow(now - carSpeedFedAt < 3000 || kmh < 0 ? carKmh : kmh);
+            main.postDelayed(this, 200);
         }
     };
 
@@ -299,7 +309,7 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
             engine.getView().onResume();
             engine.getView().resumeTimers();
             CarDiag.log(getCarContext(), "畫面已顯示（presentation " + presentation.isShowing() + "）");
-            main.postDelayed(speedTick, 1000);
+            main.postDelayed(speedTick, 1000); main.postDelayed(lowTick, 1000);
             DriveService.setCarScreenActive(getCarContext(), true);
             watchFrames(3000);
         } catch (Exception e) {
@@ -785,7 +795,7 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
         navStarted = false;
         stopCarSpeed();
         boolean wasActive = engine != null;
-        main.removeCallbacks(speedTick);
+        main.removeCallbacks(speedTick); main.removeCallbacks(lowTick);
         if (pendingUp != null) { main.removeCallbacks(pendingUp); pendingUp = null; }
         if (rear != null) rear.detach();
         if (yt != null) { yt.destroy(); yt = null; }

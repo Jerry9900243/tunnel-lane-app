@@ -92,7 +92,7 @@ public final class RearCam {
     public void detach() {
         stopPlayer();
         main.removeCallbacks(tick);
-        shown = false; low = false; auto = false;
+        shown = false; low = false; auto = false; hold = false;
         if (visible) { visible = false; cb.onShown(false); }
         if (root != null && panel != null) root.removeView(panel);
         root = null; panel = null;
@@ -143,7 +143,8 @@ public final class RearCam {
 
     /** 手動打開（一直顯示到按 ✕）。連按不會關掉；正在自動載入中就改成手動 */
     public void open() {
-        if (!shown) { auto = false; low = false; show(0); }
+        if (!shown) { auto = false; low = false; hold = false; show(0); }
+        else if (hold) { auto = false; low = false; popMs = 0; showHeld(); }
         else if (!visible) { auto = false; low = false; popMs = 0; }
     }
     public void userHide() { hide(); cb.onUserClose(); }
@@ -201,23 +202,51 @@ public final class RearCam {
     };
     private String signal() { DashcamProbe p = link; return p == null || p.signal.isEmpty() ? "" : "（" + p.signal + "）"; }
 
-    /** 低速狀態：車速判斷每次更新都會呼叫。手動開的不去動它 */
-    public void setLow(boolean want) {
+    /** 低速狀態：車速判斷每次更新都會呼叫。near＝快要低速了，先在背景載好（看不見）。手動開的不去動它 */
+    public void setLow(boolean want, boolean near) {
+        long now = SystemClock.elapsedRealtime();
         if (want) {
-            if (shown) { if (auto && !low && visible) { low = true; popMs = 0; until = 0; } return; }   // 急煞跳出後車速已經很低：接著顯示，不要收掉又跳出來
-            long now = SystemClock.elapsedRealtime();
+            if (shown) {
+                if (hold) { auto = true; low = true; popMs = 0; showHeld(); }
+                else if (auto && !low && visible) { low = true; popMs = 0; until = 0; }   // 急煞跳出後車速已經很低：接著顯示，不要收掉又跳出來
+                return;
+            }
             if (rear() < 0 || net == null || paused || now < lowRetryAt) return;
-            lowRetryAt = now + 15_000;                  // 沒畫面時不要一直重試
-            auto = true; low = true; show(0);
-        } else { lowRetryAt = 0; if (shown && low) hide(); }
+            lowRetryAt = now + 6_000;                  // 沒畫面時不要一直重試
+            auto = true; low = true; hold = false; show(0);
+            return;
+        }
+        lowRetryAt = 0;
+        if (shown && low) { if (near && visible) conceal(); else hide(); return; }
+        if (near) {
+            if (shown || rear() < 0 || net == null || paused || now < preRetryAt) return;
+            preRetryAt = now + 10_000;
+            auto = true; low = false; hold = true; show(0);
+        } else { preRetryAt = 0; if (shown && hold) hide(); }
+    }
+    private boolean hold;               // 已經在背景播、還沒讓人看到
+    private long preRetryAt;
+
+    /** 背景載好的畫面拿出來：有新鮮的畫面就立刻顯示，沒有就等下一格 */
+    private void showHeld() {
+        hold = false; until = 0; shownAt = SystemClock.elapsedRealtime();
+        if (rendered && shownAt - lastFrame <= 1500) reveal();
+    }
+    /** 收起來但繼續在背景播，馬上又低速時可以立刻再顯示 */
+    private void conceal() {
+        visible = false; low = false; auto = true; hold = true; popMs = 0; until = 0;
+        cover.setVisibility(View.GONE);
+        panel.animate().cancel(); panel.setClickable(false); panel.setAlpha(0.004f);
+        cb.onShown(false);
     }
 
     /** 急煞：跳出 ms 毫秒；已經手動開著就不動，還在急煞就延長 */
     public void pop(long ms) {
+        if (shown && hold) { log.accept("急煞 → 顯示後鏡頭"); auto = true; low = false; popMs = ms; showHeld(); return; }
         if (shown) { if (popMs > 0 && visible) until = SystemClock.elapsedRealtime() + ms; return; }
         if (rear() < 0 || net == null) { log.accept("急煞：後鏡頭還沒連上，不跳出"); return; }  // 沒畫面就不要擋住地圖
         log.accept("急煞 → 顯示後鏡頭");
-        auto = true; low = false; show(ms);
+        auto = true; low = false; hold = false; show(ms);
     }
 
     private void show(long ms) {
@@ -236,7 +265,7 @@ public final class RearCam {
     }
 
     private void reveal() {
-        if (visible || !shown || panel == null) return;
+        if (visible || !shown || hold || panel == null) return;
         visible = true; revealedAt = SystemClock.elapsedRealtime();
         if (popMs > 0) until = SystemClock.elapsedRealtime() + popMs;
         panel.setClickable(true);
@@ -251,7 +280,7 @@ public final class RearCam {
         main.removeCallbacks(tick);
         stopPlayer();
         if (!shown) return;
-        shown = false; until = 0; low = false; auto = false;
+        shown = false; until = 0; low = false; auto = false; hold = false;
         if (panel != null) { panel.animate().cancel(); panel.setClickable(false); panel.setVisibility(View.GONE); root.requestLayout(); root.invalidate(); }
         if (visible) { visible = false; cb.onShown(false); }
     }
@@ -269,10 +298,11 @@ public final class RearCam {
             if (!shown) return;
             long now = SystemClock.elapsedRealtime();
             if (until > 0 && now >= until) { hide(); return; }
-            if (auto && !visible && now - shownAt > 4000) { log.accept("後鏡頭：4 秒內沒有畫面，不顯示"); hide(); return; }
+            if (hold && !rendered && now - Math.max(shownAt, playAt) > 8000) { log.accept("後鏡頭預先載入沒有畫面，晚點再試"); hide(); return; }
+            if (auto && !hold && !visible && now - shownAt > 4000) { log.accept("後鏡頭：4 秒內沒有畫面，不顯示"); hide(); return; }
             if (!auto && !visible && now - shownAt > 3000) cover("連接記錄器中…");
             long gap = lastGood > 0 ? now - lastGood : 0;
-            if (gap > 1500) {                                    // 畫面超過 1.5 秒沒更新：一定要蓋掉，不能讓人以為是即時的
+            if (gap > 1500 && !hold) {                                    // 畫面超過 1.5 秒沒更新：一定要蓋掉，不能讓人以為是即時的
                 if (stallAt == 0) { stallAt = lastGood; stalls++; log.accept("後鏡頭第 " + stalls + " 次卡住，這次播了 " + (lastGood - playAt) / 1000 + " 秒" + signal()); }
                 if (cover.getVisibility() != View.VISIBLE) cover("後鏡頭畫面中斷，重新連接中…");
                 if (!shown) return;
@@ -303,7 +333,7 @@ public final class RearCam {
         me.setVideoTextureView(video);
         me.addListener(new Player.Listener() {
             @Override public void onVideoSizeChanged(VideoSize v) { fit(v.width, v.height); }
-            @Override public void onRenderedFirstFrame() { if (player != me) return; fails = 0; rendered = worked = true; if (cover != null) cover.setVisibility(View.GONE); reveal(); }
+            @Override public void onRenderedFirstFrame() { if (player != me) return; fails = 0; rendered = worked = true; log.accept("後鏡頭載入花 " + (SystemClock.elapsedRealtime() - playAt) + " 毫秒" + (hold ? "（背景先載好）" : "")); if (cover != null) cover.setVisibility(View.GONE); reveal(); }
             @Override public void onPlayerError(PlaybackException e) {
                 if (player != me) return;
                 log.accept("後鏡頭播放錯誤：" + e.getErrorCodeName() + "，這次播了 " + (SystemClock.elapsedRealtime() - playAt) / 1000 + " 秒" + signal());
