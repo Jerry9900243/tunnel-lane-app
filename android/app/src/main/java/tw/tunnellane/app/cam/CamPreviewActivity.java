@@ -170,7 +170,7 @@ public class CamPreviewActivity extends Activity {
         @Override public void run() {
             if (player == null) return;
             CamIo.catchUp(player);
-            ui.postDelayed(this, 500);
+            ui.postDelayed(this, 200);
         }
     };
 

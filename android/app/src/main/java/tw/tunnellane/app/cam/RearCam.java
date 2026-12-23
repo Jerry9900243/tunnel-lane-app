@@ -331,7 +331,7 @@ public final class RearCam {
         applyFlip();     // 跟後照鏡一樣左右相反
     }
 
-    private void stopPlayer() { if (player != null) { ExoPlayer p = player; player = null; p.release(); } }
+    private void stopPlayer() { if (player != null) { ExoPlayer p = player; player = null; if (rendered) log.accept("後鏡頭這段：" + CamIo.pace(p)); p.release(); } }
 
     private void connect(boolean byUser) {
         if (connecting || dead || paused || net != null) return;
