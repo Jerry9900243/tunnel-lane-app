@@ -55,7 +55,7 @@ final class CamIo {
     /** 低延遲、不出聲的即時畫面播放器（還沒開始播，畫面輸出和監聽由呼叫的人接） */
     static ExoPlayer player(Context ctx, Network net, String host, boolean udp) {
         ExoPlayer p = new ExoPlayer.Builder(ctx, fastDecode(ctx))
-            .setLoadControl(new DefaultLoadControl.Builder().setBufferDurationsMs(1000, 5000, 200, 330).setPrioritizeTimeOverSizeThresholds(true).build()).build();
+            .setLoadControl(new DefaultLoadControl.Builder().setBufferDurationsMs(1000, 5000, 200, 250).setPrioritizeTimeOverSizeThresholds(true).build()).build();
         p.setTrackSelectionParameters(p.getTrackSelectionParameters().buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true).build()); // 不要聲音，也不搶音樂
         p.setMediaSource(new RtspMediaSource.Factory().setSocketFactory(new RtspNameFix(net.getSocketFactory())).setForceUseRtpTcp(!udp).setTimeoutMs(4000)
             .createMediaSource(MediaItem.fromUri("rtsp://" + host + "/xxx.mov")));
