@@ -56,7 +56,7 @@
     <div id="tripList" class="trip-list"></div>
     <h3 class="sec">🛣 全台國道（點選移動地圖，再點路段看車道）</h3>
     <div id="roadChips" class="road-chips"></div>
-    <h3 class="sec">🛤 省道・快速公路（TDX）</h3>
+    <h3 class="sec">🛤 省道・快速公路</h3>
     <div id="hwChips" class="road-chips"></div>
     <h3 class="sec">國3 北二高隧道</h3>
     <div id="otherList" class="trip-list"></div>
@@ -107,7 +107,7 @@
       <div class="modal-head">
         <div>
           <h2>⚙ 設定</h2><div class="sub" id="appBuild"></div>
-          <div class="sub">行車推播、省道・快速公路（TDX 金鑰）</div>
+          <div class="sub">行車推播、省道・快速公路</div>
         </div>
         <button class="close" data-close>✕</button>
       </div>
@@ -167,23 +167,14 @@
       <div id="tripStats" class="trip-stats"></div>
       <div class="st-actions"><button class="secondary" id="tripClear">清除行車紀錄</button></div>
       <h3 class="sec">💾 備份與還原</h3>
-      <p class="sub">把家／公司、最近搜尋的地點、行車紀錄、回報紀錄、高架習慣與畫面設定存成一個備份檔。按「備份」後選 Google 雲端硬碟、iCloud 雲碟或 LINE Keep 存起來；換手機時按「還原」選那個檔案。（TDX 金鑰不會放進備份）</p>
+      <p class="sub">把家／公司、最近搜尋的地點、行車紀錄、回報紀錄、高架習慣與畫面設定存成一個備份檔。按「備份」後選 Google 雲端硬碟、iCloud 雲碟或 LINE Keep 存起來；換手機時按「還原」選那個檔案。</p>
       <div class="st-actions"><button class="secondary" id="bkSave">備份</button><button class="secondary" id="bkLoad">還原</button></div>
       <input type="file" id="bkFile" accept="application/json,.json" hidden />
       <div class="st-result" id="bkStatus"></div>
-      <h3 class="sec">🛤 省道・快速公路（TDX）</h3>
+      <h3 class="sec">🛤 省道・快速公路</h3>
       <label class="st-row"><input type="checkbox" id="stEnabled" /> 顯示省道・快速公路車道車速</label>
-      <label class="st-label" for="stId">Client Id</label>
-      <input class="st-input" id="stId" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="貼上 TDX 的 Client Id" />
-      <label class="st-label" for="stSecret">Client Secret</label>
-      <input class="st-input" id="stSecret" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="貼上 TDX 的 Client Secret" />
-      <label class="st-row small"><input type="checkbox" id="stShow" /> 顯示 Secret</label>
-      <div class="st-actions">
-        <button class="secondary" id="stTest">測試連線</button>
-        <button class="primary" id="stSave">儲存</button>
-      </div>
       <div class="st-result" id="stResult"></div>
-      <p class="sub">金鑰只存在這支手機，不會上傳。取得方式：tdx.transportdata.tw 註冊 → 會員中心 → API 金鑰。</p>
+      <p class="sub">資料來自交通部公開資料，不用申請金鑰。</p>
     </div>
   </div>
 

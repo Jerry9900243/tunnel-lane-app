@@ -62,7 +62,7 @@ const limits = new SpeedLimits();
 const CITY_DEFAULT_LIMIT = 50; // 市區道路沒有限速資料時的基準
 const levels = new LevelTracker();
 
-// ── 原生 HTTP：GET 走同源代理（串流、無 CORS），POST（TDX 登入）走 JS bridge ──
+// ── 原生 HTTP：GET 走同源代理（串流、無 CORS），POST走 JS bridge ──
 function installNativeFetch() {
   if (!N) return;
   const orig = window.fetch.bind(window);

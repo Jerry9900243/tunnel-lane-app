@@ -7,7 +7,7 @@ import { TextToSpeech } from '@capacitor-community/text-to-speech';
 import { TunnelRenderer } from './tunnel-renderer.js';
 import { config, getTraffic } from './data/index.js';
 import { summarize, dirGroup } from './data/freeway.js';
-import { getTdxSettings, saveTdxSettings, testTdx } from './data/tdx.js';
+import { highwayOn, setHighwayOn } from './data/highway.js';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { matchRoad, aheadAdvice, Notifier, looksDriving, RoadLock, GpsFilter, LevelTracker } from './driving.js';
 import { getIncidents } from './data/incidents.js';
@@ -89,7 +89,7 @@ async function init() {
     if (spec) openSection(spec);
   });
   await refresh();
-  // 背景暫停：App 切到背景 / 螢幕關閉時不更新（省 TDX 用量與流量、電量），回到前景立刻補抓
+  // 背景暫停：App 切到背景 / 螢幕關閉時不更新（省流量、電量），回到前景立刻補抓
   startTracking();
   setInterval(() => { if (!document.hidden) refresh(); }, REFRESH_MS);
   document.addEventListener('visibilitychange', () => {
@@ -470,10 +470,9 @@ function renderRoadChips() {
     return `<button class="road-chip" data-road="${esc(r.name)}" style="--c:${c}"><b>${esc(r.short)}</b><span>${roadDirLabel(r, state.dir)}・${note}</span></button>`;
   };
   const fw = all.filter((r) => r.kind !== 'highway'), hw = all.filter((r) => r.kind === 'highway');
-  const tdx = getTdxSettings();
   $('#roadChips').innerHTML = fw.map(chip).join('') || '<div class="sub">載入中…</div>';
   $('#hwChips').innerHTML = hw.length ? hw.map(chip).join('')
-    : `<div class="sub">${tdx.enabled ? (state.traffic?.tdxError ? `⚠ ${esc(state.traffic.tdxError)}` : '載入中…') : '尚未設定 TDX 金鑰。'} <button class="link-btn" data-open-settings>⚙ 設定</button></div>`;
+    : `<div class="sub">${highwayOn() ? (state.traffic?.tdxError ? `⚠ ${esc(state.traffic.tdxError)}` : '載入中…') : '省道已關閉。'} <button class="link-btn" data-open-settings>⚙ 設定</button></div>`;
   $('#hwChips').querySelector('[data-open-settings]')?.addEventListener('click', openSettings);
   document.querySelectorAll('.road-chip').forEach((el) => el.addEventListener('click', () => {
     const r = state.traffic.roads[el.dataset.road];
@@ -483,7 +482,6 @@ function renderRoadChips() {
   }));
 }
 
-// ── 設定：TDX 金鑰（只存在本機）────────────────────
 // ── Android Auto（僅 Android App）──────────────────
 const isAndroidApp = () => Capacitor.getPlatform() === 'android';
 async function renderAutoStatus() {
@@ -898,20 +896,15 @@ function initSettings() {
     },
   }));
   $('#settingsBtn').addEventListener('click', openSettings);
-  $('#stShow').addEventListener('change', (e) => { $('#stSecret').type = e.target.checked ? 'text' : 'password'; });
-  const read = () => ({ enabled: $('#stEnabled').checked, clientId: $('#stId').value.trim(), clientSecret: $('#stSecret').value.trim() });
   const readDrive = () => ({ autoLocate: $('#dvAuto').checked, notify: $('#dvNotify').checked, background: $('#dvBg').checked, voice: $('#dvVoice').checked });
-  $('#stTest').addEventListener('click', async () => {
-    const s = read();
-    if (!s.clientId || !s.clientSecret) { $('#stResult').textContent = '請先填入 Client Id 與 Client Secret'; return; }
-    $('#stResult').textContent = '連線測試中…（約 10–30 秒）';
-    $('#stTest').disabled = true;
-    try {
-      const r = await testTdx(s);
-      $('#stResult').innerHTML = `✅ 連線成功：${r.roads} 條省道／快速公路、${r.points} 個偵測點、${r.cctvs} 支監視器`;
-    } catch (e) {
-      $('#stResult').innerHTML = `❌ ${esc(e.message || e)}`;
-    } finally { $('#stTest').disabled = false; }
+  $('#stEnabled').addEventListener('change', async (e) => {
+    setHighwayOn(e.target.checked);
+    $('#stResult').textContent = e.target.checked ? '載入中…' : '已關閉';
+    while (state.refreshing) await new Promise((r) => setTimeout(r, 200));   // 剛好在更新：等它結束再重抓一次
+    await refresh();
+    if (highwayOn() !== e.target.checked || !e.target.checked) return;
+    const hw = Object.values(state.traffic?.roads || {}).filter((r) => r.kind === 'highway');
+    $('#stResult').textContent = state.traffic?.tdxError ? `❌ ${state.traffic.tdxError}` : `✅ ${hw.length} 條省道／快速公路`;
   });
   // 行車模式的勾選：一勾就立刻存（以前要按最下面「儲存」才存，按 ✕ 關掉就沒記住）
   for (const id of ['#dvAuto', '#dvNotify', '#dvBg', '#dvVoice']) {
@@ -921,22 +914,10 @@ function initSettings() {
       if (JSON.stringify(getDrive()) !== before && id !== '#dvVoice') startTracking();
     });
   }
-  $('#stSave').addEventListener('click', async () => {
-    saveTdxSettings(read());
-    const before = JSON.stringify(getDrive());
-    saveDrive(readDrive());
-    if (JSON.stringify(getDrive()) !== before) startTracking();
-    closeModal($('#settingsModal'));
-    $('#updated').textContent = '重新載入中…';
-    await refresh();
-  });
 }
 
 function openSettings() {
-  const s = getTdxSettings();
-  $('#stEnabled').checked = s.enabled || !s.clientId;
-  $('#stId').value = s.clientId;
-  $('#stSecret').value = s.clientSecret;
+  $('#stEnabled').checked = highwayOn();
   $('#stResult').textContent = '';
   const d = getDrive();
   $('#dvAuto').checked = d.autoLocate; $('#dvNotify').checked = d.notify; $('#dvBg').checked = d.background; $('#dvVoice').checked = d.voice;

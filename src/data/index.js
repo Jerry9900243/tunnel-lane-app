@@ -1,5 +1,5 @@
 import { getFreewayRaw, buildResult } from './freeway.js';
-import { getHighwayRaw, getTdxSettings } from './tdx.js';
+import { getHighwayRaw, highwayOn } from './highway.js';
 import { getDemoRaw, DEMO_SECTIONS, DEMO_CMS } from './demo.js';
 import { TUNNELS, SPEED_LEVELS, TRIP_TO_YILAN } from './tunnels.js';
 import { getIncidents, demoIncidents } from './incidents.js';
@@ -11,14 +11,13 @@ export const config = {
 };
 
 /**
- * 國道（高公局）＋ 省道/快速公路（TDX，有設定金鑰才抓）。
+ * 國道（高公局）＋ 省道/快速公路（公路局，免金鑰，可在 ⚙ 關掉）。
  * 任一來源失敗不影響另一個；國道失敗時改用示範資料。
  */
 export async function getTraffic({ forceDemo = false } = {}) {
-  const tdx = getTdxSettings();
   const [fw, hw, inc] = await Promise.allSettled([
     forceDemo ? Promise.reject(new Error('示範模式')) : getFreewayRaw(),
-    tdx.enabled ? getHighwayRaw(tdx) : Promise.resolve(null),
+    highwayOn() ? getHighwayRaw() : Promise.resolve(null),
     forceDemo ? Promise.resolve(null) : getIncidents(),
   ]);
   const sources = [];
@@ -43,7 +42,7 @@ export async function getTraffic({ forceDemo = false } = {}) {
     if (hw.value.latest && (!latest || hw.value.latest > latest)) latest = hw.value.latest;
     sources.push('公路局');
   } else if (hw.status === 'rejected') {
-    console.warn('TDX 省道資料失敗', hw.reason);
+    console.warn('省道資料失敗', hw.reason);
     errors.push(`省道：${hw.reason?.message || hw.reason}`);
   }
   // 即時事件（事故、施工、散落物…）：失敗不影響路況；示範模式用假事件

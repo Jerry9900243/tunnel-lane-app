@@ -17,6 +17,11 @@ export default defineConfig({
     host: true,
     // 瀏覽器開發時代理高公局資料（App 內則由原生 HTTP 直連）
     proxy: {
+      '/highway': {
+        target: 'https://traffic.transportdata.tw/MOTC/v2/Road/Traffic',
+        changeOrigin: true,
+        rewrite: (p) => p.replace(/^\/highway/, ''),
+      },
       '/freeway': {
         target: process.env.FREEWAY_TARGET || 'https://tisvcloud.freeway.gov.tw',
         changeOrigin: true,
