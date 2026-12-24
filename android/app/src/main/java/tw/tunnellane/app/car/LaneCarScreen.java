@@ -96,8 +96,22 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
     private void feedLow(float kmh) { applyLow(lowRule.feed(kmh, SystemClock.elapsedRealtime())); }
     private void applyLow(boolean want) {
         if (rear == null) return;
+        if (SystemClock.elapsedRealtime() >= simUntil && reversing()) return;
         boolean en = tw.tunnellane.app.cam.RearCam.lowAuto(getCarContext());
         rear.setLow(want && en, en && lowRule.near());
+    }
+    // R 檔：原廠倒車畫面會接手，我們的後鏡頭先收掉；倒完車要再開過 15 km/h 才會自動出現
+    private boolean inR;
+    private boolean reversing() {
+        boolean r = tw.tunnellane.app.obd.ObdLink.inReverse();
+        if (r && !inR) dropRear("打 R 檔");
+        return inR = r;
+    }
+    private void dropRear(String why) {
+        lowRule.dismissed();
+        if (rear == null) return;
+        if (rear.isShown()) CarDiag.log(getCarContext(), why + " → 收起後鏡頭");
+        rear.hide();
     }
     /** 手機 ⚙ 的「模擬低速」：20 → 5（10 秒）→ 20 km/h */
     private void simLow() {
@@ -111,7 +125,7 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
         } });
     }
     private void feedBrake(float kmh, boolean gps) {
-        if (brake.feed(kmh, SystemClock.elapsedRealtime(), gps) && rear != null) rear.pop(8000);
+        if (brake.feed(kmh, SystemClock.elapsedRealtime(), gps) && rear != null && !reversing()) rear.pop(8000);
     }
     /** 手機 ⚙ 的「模擬急煞」：成功回 null，不行回原因 */
     public static String testRear(boolean lowSpeed) {
@@ -159,6 +173,7 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
             if (engine == null) return;
             long now = SystemClock.elapsedRealtime();
             float kmh = engine.speedKmh();
+            reversing();
             if (now < simUntil) { }
             else if (shownKmh >= 0 && now - shownAt < 3000) applyLow(lowRule.feedShown(shownKmh, now));
             else feedLow(     // 儀表沒有數字時才自己推算
@@ -474,6 +489,12 @@ public class LaneCarScreen extends Screen implements SurfaceCallback, DefaultLif
         surfaceGoneAt = SystemClock.elapsedRealtime();
         CarDiag.log(getCarContext(), "畫布被收走");
         if (display != null) { try { display.setSurface(null); } catch (Exception ignored) { } }
+    }
+
+    /** 車機切到別的畫面（有些車打 R 檔、出現原廠倒車畫面時也會）：自動出現的後鏡頭收掉，回來時看到的是地圖 */
+    @Override
+    public void onStop(@NonNull LifecycleOwner owner) {
+        if (rearShown()) dropRear("車機切到別的畫面");
     }
 
     @Override

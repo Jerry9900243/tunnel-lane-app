@@ -317,7 +317,7 @@ public final class RearCam {
                     if (now - lastFrame > 2500) { log.accept("後鏡頭畫面停住，重播"); play(); }
                 }
             }
-            main.postDelayed(this, 200);
+            main.postDelayed(this, 100);
         }
     };
 

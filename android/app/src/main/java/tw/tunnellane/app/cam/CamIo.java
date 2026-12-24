@@ -61,6 +61,9 @@ final class CamIo {
             .createMediaSource(MediaItem.fromUri("rtsp://" + host + "/xxx.mov")));
         final LivePace pace = new LivePace();
         PACE.put(p, pace);
+        p.addAnalyticsListener(new androidx.media3.exoplayer.analytics.AnalyticsListener() {
+            @Override public void onVideoDecoderInitialized(EventTime t, String name, long at, long ms) { pace.decoder = name; }
+        });
         p.addListener(new Player.Listener() {
             private boolean was;
             @Override public void onPlaybackStateChanged(int s) {
@@ -77,6 +80,8 @@ final class CamIo {
     static void catchUp(ExoPlayer p) {
         LivePace c = PACE.get(p);
         if (c == null || p.getPlaybackState() != Player.STATE_READY) return;
+        androidx.media3.exoplayer.DecoderCounters d = p.getVideoDecoderCounters();
+        if (d != null) c.dropped(d.droppedBufferCount, SystemClock.elapsedRealtime());
         float want = c.feed(p.getTotalBufferedDuration(), SystemClock.elapsedRealtime());
         if (p.getPlaybackParameters().speed != want) p.setPlaybackSpeed(want);
     }
@@ -84,22 +89,39 @@ final class CamIo {
     static String pace(ExoPlayer p) { LivePace c = PACE.get(p); if (c == null) return "";
         androidx.media3.exoplayer.DecoderCounters d = p.getVideoDecoderCounters();
         androidx.media3.common.Format f = p.getVideoFormat();
-        return c.summary() + (d == null ? "" : "、丟掉 " + d.droppedBufferCount + " 格") + (f == null ? "" : "、" + f.width + "×" + f.height);
+        return c.summary() + "、解碼器 " + c.decoder + (d == null ? "" : "、丟掉 " + d.droppedBufferCount + " 格") + (f == null ? "" : "、" + f.width + "×" + f.height);
     }
 
     /** 解碼器支援的話用低延遲模式：解完一格就馬上給，不先囤幾格 */
     private static DefaultRenderersFactory fastDecode(Context ctx) {
-        return new DefaultRenderersFactory(ctx) {
+        DefaultRenderersFactory made = new DefaultRenderersFactory(ctx) {
             @Override protected MediaCodecAdapter.Factory getCodecAdapterFactory() {
                 MediaCodecAdapter.Factory f = super.getCodecAdapterFactory();
                 return conf -> {
                     try {
                         if (Build.VERSION.SDK_INT >= 30 && conf.codecInfo.capabilities != null
                             && conf.codecInfo.capabilities.isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_LowLatency)) conf.mediaFormat.setInteger(MediaFormat.KEY_LOW_LATENCY, 1);
+                        if (conf.codecInfo.name.contains(".qti.") || conf.codecInfo.name.contains(".qcom.")) {      // 高通：照解碼順序馬上輸出（不認得的設定會被忽略）
+                            conf.mediaFormat.setInteger("vendor.qti-ext-dec-low-latency.enable", 1);
+                            conf.mediaFormat.setInteger("vendor.qti-ext-dec-picture-order.enable", 1);
+                        }
                     } catch (Exception ignored) { }
                     return f.createAdapter(conf);
                 };
             }
         };
+        // 高通手機的低延遲解碼器是另外一顆，要自己排到最前面；開不起來就退回一般的
+        made.setEnableDecoderFallback(true);
+        made.setMediaCodecSelector((mime, secure, tunnel) -> {
+            java.util.List<androidx.media3.exoplayer.mediacodec.MediaCodecInfo> all = new java.util.ArrayList<>(
+                androidx.media3.exoplayer.mediacodec.MediaCodecSelector.DEFAULT.getDecoderInfos(mime, secure, tunnel));
+            if (Build.VERSION.SDK_INT >= 30) all.sort((x, y) -> Boolean.compare(fast(y), fast(x)));     // 穩定排序：其他順序不變
+            return all;
+        });
+        return made;
+    }
+    private static boolean fast(androidx.media3.exoplayer.mediacodec.MediaCodecInfo i) {
+        return i.hardwareAccelerated && i.capabilities != null && Build.VERSION.SDK_INT >= 30
+            && i.capabilities.isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_LowLatency);
     }
 }

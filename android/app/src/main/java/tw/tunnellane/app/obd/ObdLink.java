@@ -88,6 +88,11 @@ public final class ObdLink {
         }
     }
 
+    private static volatile String gearNow = "";
+    private static volatile long gearAt = -100_000;
+    /** 現在是不是 R 檔（接著 OBD、而且 3 秒內讀到過才算） */
+    public static boolean inReverse() { return "R".equals(gearNow) && SystemClock.elapsedRealtime() - gearAt < 3000; }
+
     private final String[] slow = { "0105", "220415", "012F", "0142", "0146", "221E1C", "220415", "0133", "0134", "010F", "0111", "220415", "015E", "0104", "010D" };   // 機油壓力變化快：一輪讀 3 次
 
     private void poll() throws IOException, org.json.JSONException {
@@ -143,7 +148,7 @@ public final class ObdLink {
             case "0104": data.put("load", Math.round(b(h, 0) * 100 / 255f)); break;
             case "0142": data.put("volt", Math.round((b(h, 0) * 256 + b(h, 1)) / 10f) / 100.0); break;
             case "015E": data.put("fuelRate", Math.round((b(h, 0) * 256 + b(h, 1)) / 2f) / 10.0); break;
-            case "221E12": data.put("gear", gear(b(h, 0))); break;
+            case "221E12": { String g = gear(b(h, 0)); data.put("gear", g); gearNow = g; gearAt = SystemClock.elapsedRealtime(); break; }
             case "0134": data.put("lambda", Math.round((b(h, 0) * 256 + b(h, 1)) * 2000.0 / 65536) / 1000.0); break; // 寬頻含氧：λ（×14.7＝空燃比）
             case "010D": data.put("speed", b(h, 0)); break;
             case "221E1C": data.put("trans", Math.round((b(h, 0) * 256 + b(h, 1)) / 1.6f) / 10.0); break;
