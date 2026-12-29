@@ -93,7 +93,7 @@ public final class ObdLink {
     /** 現在是不是 R 檔（接著 OBD、而且 3 秒內讀到過才算） */
     public static boolean inReverse() { return "R".equals(gearNow) && SystemClock.elapsedRealtime() - gearAt < 3000; }
 
-    private final String[] slow = { "0105", "220415", "012F", "0142", "0146", "221E1C", "220415", "0133", "0134", "010F", "0111", "220415", "015E", "0104", "010D" };   // 機油壓力變化快：一輪讀 3 次
+    private final String[] slow = { "0105", "220415", "012F", "0142", "0146", "221E1C", "220415", "0133", "0134", "010F", "0111", "220415", "015E", "0104" };   // 機油壓力變化快：一輪讀 3 次
 
     private void poll() throws IOException, org.json.JSONException {
         int i = 0;
@@ -103,8 +103,9 @@ public final class ObdLink {
         bcmFails = appCtx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getBoolean("modules:" + port.id, false) ? 0 : 3;   // 預設不問：背景只問引擎電腦；手動測試確認這顆接收器真的能切換，才問車身電腦
         while (!stopped) {
             // 連續 5 輪轉速都讀不到（接收器的 CAN 卡住）→ 拋出去重新連線、重置
-            if (!read("010C")) { if (++bad >= 5) throw new IOException("車子沒有回應（接收器可能卡住）"); } else bad = 0;
+            if (!readFast()) { if (++bad >= 5) throw new IOException("車子沒有回應（接收器可能卡住）"); } else bad = 0;
             read("221E12"); read("010B");
+            readFast();          // 車速、轉速一輪讀兩次：時速錶才跟得上儀表板
             read(slow[i++ % slow.length]);
             long now = SystemClock.elapsedRealtime();
             if (now - lastVerySlow > 30_000) { read("22DD01"); read("22054B"); lastVerySlow = now; }
@@ -113,6 +114,30 @@ public final class ObdLink {
             data.put("t", System.currentTimeMillis());
             LaneEngine.obd(data.toString());
         }
+    }
+
+    private int comboFails, speedNo;
+    /** 轉速＋車速一次問完（標準允許一個指令問多項，回應還在同一個封包裡）；車子或接收器不支援就分開問。讀到馬上送給畫面 */
+    private boolean readFast() throws IOException, org.json.JSONException {
+        boolean ok = false, spd = false;
+        if (comboFails < 3) {
+            String h = payload(cmd("010C0D", 1500), "410C");
+            if (h != null && h.length() >= 8 && h.startsWith("0D", 4)) {
+                data.put("rpm", (b(h, 0) * 256 + b(h, 1)) / 4); data.put("speed", b(h, 3));
+                ok = spd = true; comboFails = 0;
+            }
+        }
+        if (!ok) {
+            ok = read("010C");
+            if (ok && comboFails < 3) comboFails++;
+            if (ok) spd = read("010D");
+        }
+        if (spd) {
+            JSONObject o = new JSONObject();
+            o.put("rpm", data.get("rpm")); o.put("speed", data.get("speed")); o.put("sn", ++speedNo);
+            LaneEngine.obd(o.toString());
+        }
+        return ok;
     }
 
     private int bcmFails;
