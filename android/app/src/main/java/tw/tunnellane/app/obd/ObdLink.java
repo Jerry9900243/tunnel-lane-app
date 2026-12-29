@@ -31,6 +31,10 @@ public final class ObdLink {
     /** 這顆接收器能不能問引擎以外的電腦（照接收器分開記，換一顆會重新試） */
     public static void saveModules(Context c, String addr, boolean ok) { c.getApplicationContext().getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putBoolean("modules:" + addr, ok).apply(); }
 
+    /** 時速錶用 OBD 車速（預設關）：每輪多問一次車速，其他數值更新會稍慢 */
+    public static boolean fastSpeed(Context c) { return c.getApplicationContext().getSharedPreferences(PREF, Context.MODE_PRIVATE).getBoolean("fastSpeed", false); }
+    public static void setFastSpeed(Context c, boolean on) { c.getApplicationContext().getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putBoolean("fastSpeed", on).apply(); }
+
     private static Context appCtx;
     private static boolean wanted;      // 車機畫面開著＝要讀
 
@@ -105,6 +109,8 @@ public final class ObdLink {
             // 連續 5 輪轉速都讀不到（接收器的 CAN 卡住）→ 拋出去重新連線、重置
             if (!read("010C")) { if (++bad >= 5) throw new IOException("車子沒有回應（接收器可能卡住）"); } else bad = 0;
             read("221E12"); read("010B");
+            // 開關打開才多問車速，而且等所有數值都出來過一輪才開始：不影響剛上車的速度
+            if (i >= slow.length && fastSpeed(appCtx)) readSpeed();
             read(slow[i++ % slow.length]);
             long now = SystemClock.elapsedRealtime();
             if (now - lastVerySlow > 30_000) { read("22DD01"); read("22054B"); lastVerySlow = now; }
@@ -113,6 +119,15 @@ public final class ObdLink {
             data.put("t", System.currentTimeMillis());
             LaneEngine.obd(data.toString());
         }
+    }
+
+    private int speedNo;
+    /** 車速單獨送一次給時速錶（單項指令，跟其他數值問法一樣） */
+    private void readSpeed() throws IOException, org.json.JSONException {
+        if (!read("010D")) return;
+        JSONObject o = new JSONObject();
+        o.put("speed", data.get("speed")); o.put("sn", ++speedNo);
+        LaneEngine.obd(o.toString());
     }
 
     private int bcmFails;

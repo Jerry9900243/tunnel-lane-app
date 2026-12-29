@@ -677,6 +677,10 @@ async function initObd() {
   };
   $('#obdRefresh').addEventListener('click', load);
   $('#settingsBtn').addEventListener('click', load, { once: true });
+  let spdOn = false;
+  const showSpd = (r) => { spdOn = !!r.on; $('#obdSpdSw').textContent = `即時時速（OBD）：${spdOn ? '開' : '關'}`; };
+  LaneAuto.obdSpeed({}).then(showSpd).catch(() => {});
+  $('#obdSpdSw').addEventListener('click', () => LaneAuto.obdSpeed({ on: !spdOn }).then(showSpd).catch(() => {}));
   let lines = [];
   LaneAuto.addListener('obdLine', ({ line }) => { lines.push(line); outEl.textContent = lines.join('\n'); outEl.scrollTop = outEl.scrollHeight; });
   $('#obdStart').addEventListener('click', async () => {

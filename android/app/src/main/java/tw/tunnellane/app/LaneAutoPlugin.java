@@ -233,6 +233,14 @@ public class LaneAutoPlugin extends Plugin {
         JSObject r = new JSObject(); r.put("low", tw.tunnellane.app.cam.RearCam.lowAuto(getContext())); r.put("flip", tw.tunnellane.app.cam.RearCam.flipped(getContext())); call.resolve(r);
     }
 
+    /** 時速錶用 OBD 車速的開關；帶 on 就設定，回傳目前狀態 */
+    @PluginMethod
+    public void obdSpeed(PluginCall call) {
+        Boolean v = call.getBoolean("on");
+        if (v != null) tw.tunnellane.app.obd.ObdLink.setFastSpeed(getContext(), v);
+        JSObject r = new JSObject(); r.put("on", tw.tunnellane.app.obd.ObdLink.fastSpeed(getContext())); call.resolve(r);
+    }
+
     /** 模擬急煞：讓車機跳出後鏡頭 8 秒 */
     @PluginMethod
     public void rearTest(PluginCall call) {
