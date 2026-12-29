@@ -84,7 +84,7 @@ public final class ObdLink {
                 diag("OBD 中斷：" + e.getMessage());
             } finally { close(); }
             fails++;
-            SystemClock.sleep(fails < 3 ? 2000 : fails < 20 ? 4000 : 15000);   // 拔掉重插：很快就重試
+            SystemClock.sleep(fails < 3 ? 4000 : 15000);
         }
     }
 
@@ -93,7 +93,7 @@ public final class ObdLink {
     /** 現在是不是 R 檔（接著 OBD、而且 3 秒內讀到過才算） */
     public static boolean inReverse() { return "R".equals(gearNow) && SystemClock.elapsedRealtime() - gearAt < 3000; }
 
-    private final String[] slow = { "0105", "220415", "012F", "0142", "0146", "221E1C", "220415", "0133", "0134", "010F", "0111", "220415", "015E", "0104" };   // 機油壓力變化快：一輪讀 3 次
+    private final String[] slow = { "0105", "220415", "012F", "0142", "0146", "221E1C", "220415", "0133", "0134", "010F", "0111", "220415", "015E", "0104", "010D" };   // 機油壓力變化快：一輪讀 3 次
 
     private void poll() throws IOException, org.json.JSONException {
         int i = 0;
@@ -101,46 +101,19 @@ public final class ObdLink {
         int bad = 0;
         modules = new FordModules(this::cmd, l -> { });       // 可能換了接收器：切換方式重新找
         bcmFails = appCtx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getBoolean("modules:" + port.id, false) ? 0 : 3;   // 預設不問：背景只問引擎電腦；手動測試確認這顆接收器真的能切換，才問車身電腦
-        long badAt = 0;
-        boolean first = true;
         while (!stopped) {
-            // 轉速連續讀不到（接收器拔掉、CAN 卡住）→ 這輪其他的不用問，5 次就重新連線、重置
-            if (!read("010C")) {
-                long t = SystemClock.elapsedRealtime();
-                if (bad++ == 0) badAt = t;
-                if (bad >= 5 && t - badAt > 4000) throw new IOException("車子沒有回應（接收器可能卡住）");
-                SystemClock.sleep(200);
-                continue;
-            }
-            bad = 0;
+            // 連續 5 輪轉速都讀不到（接收器的 CAN 卡住）→ 拋出去重新連線、重置
+            if (!read("010C")) { if (++bad >= 5) throw new IOException("車子沒有回應（接收器可能卡住）"); } else bad = 0;
             read("221E12"); read("010B");
-            if (first) {
-                // 剛接上：所有數值先連續讀一遍，讀到一個就顯示一個（約 3 秒全部出來），之後才開始加讀車速
-                first = false;
-                push();
-                java.util.Set<String> done = new java.util.HashSet<>();
-                for (String c : slow) if (!stopped && done.add(c)) { read(c); push(); }
-            } else {
-                readSpeed();
-                read(slow[i++ % slow.length]);
-            }
+            read(slow[i++ % slow.length]);
             long now = SystemClock.elapsedRealtime();
             if (now - lastVerySlow > 30_000) { read("22DD01"); read("22054B"); lastVerySlow = now; }
             // 電瓶電量在車身電腦：每 60 秒過去問一次（約 2 秒），連續 3 次連不到就不再試，免得白白打斷轉速、檔位
             if (bcmFails < 3 && now - lastBcm > 60_000) { readBcm(); lastBcm = SystemClock.elapsedRealtime(); }
-            push();
+            data.put("t", System.currentTimeMillis());
+            LaneEngine.obd(data.toString());
         }
     }
-
-    private int speedNo;
-    /** 車速單獨送一次給時速錶（只用接收器一直都正常的單項指令，不合併） */
-    private void readSpeed() throws IOException, org.json.JSONException {
-        if (!read("010D")) return;
-        JSONObject o = new JSONObject();
-        o.put("speed", data.get("speed")); o.put("sn", ++speedNo);
-        LaneEngine.obd(o.toString());
-    }
-    private void push() throws org.json.JSONException { data.put("t", System.currentTimeMillis()); LaneEngine.obd(data.toString()); }
 
     private int bcmFails;
     private FordModules modules = new FordModules(this::cmd, l -> { });

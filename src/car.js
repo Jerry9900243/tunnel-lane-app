@@ -19,7 +19,6 @@ import { playBootAnim, BOOT_MS } from './bootanim.js';
 import { ObdPages } from './obdpages.js';
 import { cameraAhead, beep } from './cameras.js';
 import { SpeedLimits } from './speedlimit.js';
-import { ObdSpeed } from './obdspeed.js';
 import { Cluster, outsideTemp, watchBattery, currentWeather } from './cluster.js';
 import { isHazard } from './data/incidents.js';
 import { camsNear, liveSnapshot, liveSrc } from './cctv.js';
@@ -216,18 +215,12 @@ function diagHtml() {
 const CAR_SPD_MSG = { 2: '這台車沒有提供車速給 Android Auto', 3: '車速暫時無法取得', 0: '車速狀態未知', '-1': '車機的 Android Auto 版本太舊', '-2': '還沒允許「車輛資訊」權限（手機 App ⚙ 設定 → Android Auto → 按「允許」，再重新開車機畫面）', '-3': '讀取車速失敗', '-4': '車子沒有回應車速' };
 // ── OBD（藍牙 ELM327）：原生端背景讀取，每輪送一次 ──
 // 檔位用車子的真檔位（取代用車速猜的）；外氣溫度用車子的（取代天氣網站）；其他值先存著給車況模塊用
-const obdSpd = new ObdSpeed();
 window.__obd = (d) => {
   if (!d) return;
   if (d.status) { state.obdStatus = d.status; return; }
   if (d.blis) { setBlis(d.blis); return; }
   state.obd = { ...(state.obd || {}), ...d, at: performance.now() };
   state.obdSeen = true;
-  // OBD 車速比 Android Auto 快很多：左邊儀表直接用它（已經有在顯示時速時才更新）
-  if (obdSpd.push(d.speed, d.sn, performance.now()) && gauge.shown != null && carSpeedSeen()) {
-    const o = obdSpd.now(performance.now());
-    if (o) setGaugeTarget(o.v, false, o.t, true);
-  }
   const clu = state.clu;
   if (clu && d.gear) {
     state.obdGearAt = performance.now();
@@ -304,7 +297,6 @@ window.__carSpeed = (v, status, note) => {
   const ok = status === 1 && v >= 0;
   if (ok) {
     state.carSpd = { v, t: performance.now() };
-    if (String(note || '').startsWith('disp')) obdSpd.learn(v * 3.6, performance.now());   // 只跟「儀表顯示車速」比對
     // 車速來源（儀表顯示車速／原始車速）與更新頻率：每 10 秒記一次給手機 ⚙ 設定看
     const [src, hz] = String(note || '').split('|');
     if (src && performance.now() - (state.carSpdSrcAt || 0) > 10000) {
@@ -1811,8 +1803,7 @@ function updateBadge(small) {
   // 有車輛車速時一律用車速（每秒最多 10 次，跟儀表一致；GPS 還沒定位、訊號弱、進隧道都照樣顯示）
   const fromCar = carSpeedFresh() || (!state.loc && carSpeedSeen());
   if (!state.loc && !fromCar) { b.hidden = true; clu?.hideNow(); state.cluMode = null; return; }
-  const fast = fromCar ? obdSpd.now(performance.now()) : null;    // OBD 車速（校正過）：比 Android Auto 即時
-  const ms = fast ? fast.v / 3.6 : fromCar ? state.carSpd.v : state.loc.speed;
+  const ms = fromCar ? state.carSpd.v : state.loc.speed;
   const kmh = ms != null ? Math.round(ms * 3.6) : null;
   b.classList.toggle('from-car', !!fromCar);
   setText($('#spdUnit'), fromCar ? 'km/h 車' : 'km/h');
@@ -1831,7 +1822,7 @@ function updateBadge(small) {
     else if (state.loc) clu.setTemp(outsideTemp(state.loc, (c) => { if (!obdFresh('ambient', 60_000)) clu.setTemp(c); }));
   }
   // 數字與光條像儀表指針一樣平滑追上新車速（一個數字一個數字走）
-  setGaugeTarget(ms != null ? ms * 3.6 : null, first, fast ? fast.t : fromCar ? state.carSpd.t : state.loc?.tp ?? state.loc?.t, !!fast);
+  setGaugeTarget(ms != null ? ms * 3.6 : null, first, fromCar ? state.carSpd.t : state.loc?.tp ?? state.loc?.t);
   const mode = small ? 'lanes' : 'city';
   if (!clu) { // 沒有儀表板（保險）：照舊只用雙圓
     state.badgeSmall = small; b.hidden = false; placeBadge(); return;
@@ -1881,13 +1872,12 @@ function badgeGeom() {
 // 1. 依最近的加減速趨勢往前推估「現在」的車速（補上兩筆資料之間的空檔，不會有延遲感）
 // 2. 顯示值往推估值追，但數字一次只走 1：一個數字一個數字往上加、往下降，不會跳號
 // 3. 減速度（公尺/秒²）換算煞車力道，給儀表右側的煞車弧
-const gauge = { shown: null, disp: null, v: null, slope: 0, at: 0, st: null, buf: [], raf: 0, last: 0, brk: 0, fast: false };
+const gauge = { shown: null, disp: null, v: null, slope: 0, at: 0, st: null, buf: [], raf: 0, last: 0, brk: 0 };
 // 車子送到 App 的車速大約慢 0.6 秒（車機 → Android Auto → 手機），而且約每秒才一筆：
 // 用最近 2 秒的資料算加減速趨勢，往前多推 LEAD 秒，數字就會跟儀表板同步
-const GAUGE_LEAD = 0.6, GAUGE_WIN = 1.3, GAUGE_AHEAD = 1.2, OBD_LEAD = 0.1;   // 落後補償、趨勢取樣範圍、最多往前推幾秒（實車影片比對調出來的）
-function setGaugeTarget(kmh, jump, sampleT, fast = false) {
+const GAUGE_LEAD = 0.6, GAUGE_WIN = 1.3, GAUGE_AHEAD = 1.2;   // 落後補償、趨勢取樣範圍、最多往前推幾秒（實車影片比對調出來的）
+function setGaugeTarget(kmh, jump, sampleT) {
   const now = performance.now();
-  if (fast !== gauge.fast) { gauge.fast = fast; gauge.buf = []; gauge.st = null; }   // 換來源：兩種車速的延遲不同，趨勢重新算
   if (kmh == null) { gauge.shown = null; gauge.disp = null; gauge.v = null; gauge.slope = 0; gauge.buf = []; gauge.st = null; drawGauge(); tellSpeed(); return; }
   // 同一筆資料重複送進來（例如 GPS 更新時順便重畫）不算新資料，不然趨勢會被拉成 0、推估也會重來
   if (sampleT != null && sampleT === gauge.st && !jump) { if (!gauge.raf) { gauge.last = now; gauge.raf = requestAnimationFrame(gaugeStep); } return; }
@@ -1915,7 +1905,7 @@ function gaugeTarget(t) {
   const age = (t - gauge.at) / 1000;
   // 最多往前推 GAUGE_AHEAD 秒；超過 1.2 秒沒有新車速（車子沒再送）就不再相信趨勢，0.8 秒內退回最後一筆
   const fade = age <= 1.2 ? 1 : Math.max(0, 1 - (age - 1.2) / 0.8);
-  const ahead = Math.min(age + (gauge.fast ? OBD_LEAD : GAUGE_LEAD), GAUGE_AHEAD) * fade;
+  const ahead = Math.min(age + GAUGE_LEAD, GAUGE_AHEAD) * fade;
   return Math.max(0, gauge.v + gauge.slope * ahead);
 }
 // 儀表上現在的數字告訴原生端：低速後鏡頭用同一個數字判斷，看到多少就是多少
