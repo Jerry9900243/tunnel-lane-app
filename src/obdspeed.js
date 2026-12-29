@@ -1,4 +1,4 @@
-// OBD 車速（每秒約 3 筆、幾乎沒有延遲）→ 校正成「儀表板顯示的車速」
+// OBD 車速（每秒約 1 筆、但幾乎沒有延遲）→ 校正成「儀表板顯示的車速」
 // Android Auto 給的車速跟儀表板一致，但每秒才 1 筆又慢半秒以上，起步加速時會落後好幾 km/h。
 // 作法：定速時兩邊比對，學出「儀表 ÷ OBD」的比例；學到之後時速錶就改用 OBD 車速 × 比例。
 const KEY = 'obd-speed-ratio';
@@ -13,13 +13,13 @@ export class ObdSpeed {
     if (!(kmh >= 0) || sn == null || sn === this.sn) return false;
     this.sn = sn; this.v = kmh; this.at = now;
     this.hist.push({ t: now, v: kmh });
-    while (this.hist.length && now - this.hist[0].t > 2500) this.hist.shift();
+    while (this.hist.length && now - this.hist[0].t > 3200) this.hist.shift();
     return true;
   }
   /** Android Auto 的儀表車速：定速時拿來校正 */
   learn(dash, now) {
     const h = this.hist;
-    if (now - this.at > 700 || h.length < 5 || h[h.length - 1].t - h[0].t < 1800) return;
+    if (now - this.at > 1100 || h.length < 3 || h[h.length - 1].t - h[0].t < 1700) return;
     const vs = h.map((x) => x.v), lo = Math.min(...vs), hi = Math.max(...vs);
     if (hi - lo > 1 || lo < 30) return;                         // 只在 30 km/h 以上、車速穩定時比對
     const r = dash / (vs.reduce((a, b) => a + b, 0) / vs.length);
@@ -31,7 +31,7 @@ export class ObdSpeed {
   }
   /** 現在可以用的車速（儀表刻度）；不能用回 null（退回 Android Auto 車速） */
   now(now) {
-    if (this.n < MIN_N || this.bad >= 3 || now - this.at > 1000) return null;
+    if (this.n < MIN_N || this.bad >= 3 || now - this.at > 1700) return null;
     return { v: this.v * this.k, t: this.at };
   }
 }
